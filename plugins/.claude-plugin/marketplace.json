@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ws",
+  "description": "Plugins shared by the workspaces under ~/ws, enabled by each workspace's .claude/settings.json",
+  "owner": {
+    "name": "caioaamaral",
+    "email": "caioaamaral@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "ws",
+      "description": "Workspace workflow: end-of-task wrap-up, amending past commits, slide decks, the sanity check of ~/ws, and the session hooks (git/gh steering, peers, refresh requests)",
+      "source": "./ws"
+    },
+    {
+      "name": "linter",
+      "description": "Markdown and mermaid checks before committing or finishing (linter:markdown, linter:mermaid)",
+      "source": "./linter"
+    }
+  ]
+}
