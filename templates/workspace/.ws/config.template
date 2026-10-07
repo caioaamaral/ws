@@ -1,0 +1,11 @@
+# The workspace's settings, read by ws (git config format): ws config --list, ws config --edit.
+# Written by ws new from ~/ws/templates/workspace/.ws/config.template (the template itself is no workspace).
+[workspace]
+	name = {{name}}
+	kind = {{kind}}
+	group = {{group}}
+{{#unreal-dev}}
+# The manifest group whose sources this workspace follows (unreal-dev vcs update <group>):
+#[unreal-dev]
+#	sources = :<group>:
+{{/unreal-dev}}
