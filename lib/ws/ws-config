@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# ws: read or change settings: the workspace's (.ws/config) or, with --global, those of ws itself
+#
+# Usage: ws config [--local|--global] [<git config options>] [<key> [<value>]]
+# A thin wrapper over `git config -f <file>`: every git config option passes through (--get, --get-all, --list,
+# --add, --unset, --unset-all, --edit, --show-origin...). --local, the default, is the active workspace's .ws/config
+# (or -C <workspace>); --global is ~/.config/ws/config. Keys: workspace.name, workspace.kind, workspace.group,
+# unreal-dev.sources (local); ws.search (global, several values allowed: globs where workspaces are found).
+# Computed, read-only keys (local): workspace.root (the folder holding .ws/config) and workspace.active (true when
+# it is the active workspace of this shell); they answer reads and appear in --list.
+
+set -euo pipefail
+
+# shellcheck source=common.sh
+. "$(dirname "$(readlink -f "$0")")/common.sh"
+
+usage() { sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'; }
+COMPUTED=(workspace.root workspace.active)
+
+scope=local args=()
+for arg in "$@"; do
+  case $arg in
+    -h|--help) usage; exit 0 ;;
+    --global) scope=global ;;
+    --local) scope=local ;;
+    --system|--worktree|--file|--file=*|-f|--blob|--blob=*)
+      echo "ws config: $arg is not for ws; use --local (the workspace) or --global (~/.config/ws/config)" >&2; exit 2 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+[[ ${#args[@]} -gt 0 ]] || { usage >&2; exit 2; }
+
+if [[ $scope == global ]]; then
+  file=$WS_GLOBAL_CONFIG
+  for arg in "${args[@]}"; do
+    case $arg in
+      -l|--list) [[ -f $file ]] || exit 0 ;;
+      -e|--edit) mkdir -p "$(dirname "$file")" ;;
+    esac
+  done
+  [[ -f $file ]] || mkdir -p "$(dirname "$file")"
+  exec git config -f "$file" "${args[@]}"
+fi
+
+ws_require config || exit 2
+root=$WS_TARGET
+file=$root/.ws/config
+
+computed() {  # computed <key>: its value
+  case $1 in
+    workspace.root) echo "$root" ;;
+    workspace.active)
+      if [[ -n ${WS_ACTIVE:-} && -d $WS_ACTIVE && $(readlink -f "$WS_ACTIVE") == "$root" ]]; then echo true
+      else echo false; fi ;;
+  esac
+}
+
+is_computed() {
+  local key
+  for key in "${COMPUTED[@]}"; do [[ $1 == "$key" ]] && return 0; done
+  return 1
+}
+
+# Reads of a computed key: `<key>`, `--get <key>`, `--get-all <key>`.
+key=
+case ${#args[@]} in
+  1) [[ ${args[0]} != -* ]] && key=${args[0]} ;;
+  2) [[ ${args[0]} == --get || ${args[0]} == --get-all ]] && key=${args[1]} ;;
+esac
+if [[ -n $key ]] && is_computed "$key"; then
+  computed "$key"
+  exit 0
+fi
+for arg in "${args[@]}"; do
+  if is_computed "$arg"; then
+    echo "ws config: $arg is computed (read-only)" >&2; exit 2
+  fi
+done
+
+
+list=false name_only=false null=false origin=false
+for arg in "${args[@]}"; do
+  case $arg in
+    -l|--list) list=true ;;
+    --name-only) name_only=true ;;
+    -z|--null) null=true ;;
+    --show-origin|--show-scope) origin=true ;;
+  esac
+done
+if ! $list; then
+  mkdir -p "$root/.ws"
+  exec git config -f "$file" "${args[@]}"
+fi
+
+[[ -f $file ]] && git config -f "$file" "${args[@]}"
+for name in "${COMPUTED[@]}"; do
+  line=$name
+  $name_only || { if $null; then line+=$'\n'; else line+='='; fi; line+=$(computed "$name"); }
+  $origin && line="computed"$'\t'"$line"
+  if $null; then printf '%s\0' "$line"; else printf '%s\n' "$line"; fi
+done
