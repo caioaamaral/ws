@@ -1,0 +1,105 @@
+# ws ci: the checks of a workspace and the tooling
+
+Checks to run after changing a workspace's setup or the shared tooling: `CLAUDE.md`, `.ws/`, `.claude/` (settings,
+rules, session registry), the plugins and their hooks, the `ws` CLI and its completion, the scripts, the reports. It works
+like a CI workflow run on your machine: a list of jobs, a file saying which paths trigger which jobs, and a runner
+that picks the jobs affected by what changed. Packages under `src/` have their own tests (skill `autoproj:test`).
+
+## Run it
+
+```sh
+ws ci                    # jobs affected by files changed since the last passing run
+ws ci --all              # every job
+ws ci rules hooks        # these jobs
+ws ci --list             # the workspace under test, the trigger table and the jobs
+ws ci --live             # also the jobs that call Claude (haiku, a few cents)
+ws -C robots-ue ci       # another workspace than the active one (or: ws ci -C robots-ue)
+ws ci --tooling --all    # the ws package alone, without a workspace
+```
+
+`ws ci` runs [`run`](run); `ci/run` takes the same options without the CLI. `--since <file>` compares
+against a file of your choosing instead of the last pass.
+
+It checks one workspace at a time, plus the ws package it runs from. The workspace is resolved like every workspace command
+of `ws`: `-C <name|path>`, else the active one (`WS_ACTIVE`, exported by `ws activate`), else `$CLAUDE_PROJECT_DIR`
+when it holds a `.ws/config` (a Claude Code session); with none, `ws ci` fails and says so. `--tooling` checks
+the package without a workspace: only the `~ws/` lines of the triggers count, and the jobs marked `# scope: workspace` are
+skipped.
+
+"Changed" means newer than the stamp `~/.local/state/ws/ci/<workspace name>` (`tooling` for `--tooling`), written only when every selected job
+passes, so a failure is retried next time. Running named jobs never writes it. Without a stamp, everything runs.
+`src/`, `archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed.
+A selection the runner cannot list is a failure, never an empty run that "passed".
+
+## Read a failure
+
+```text
+workspace: /home/me/ws/robots/robots-sim (robots-sim)
+== markdown
+   ../README.md:40: missing file: ci/README.md
+   lint-markdown: 47 file(s), 1 problem(s)
+   FAILED
+== rules
+   5 rules checked
+   ok
+
+failed: markdown
+```
+
+Each job prints `== <job>`, its details indented, then `ok` or `FAILED`; the last line lists the failed jobs. Fix
+what the details say, then rerun that job alone (`ws ci markdown`) until it passes, and finish with a plain
+`ws ci` so the stamp moves. A job that needs a file that does not exist says `missing <path>`.
+
+## Jobs
+
+| Job | Triggered by | Checks |
+| --- | --- | --- |
+| `markdown` | any `.md`, `~ws/scripts/linters/` | links, anchors, structure; mermaid diagrams when the Mermaid CLI is installed |
+| `claude-md` | `CLAUDE.md`, the plugins | every skill a `CLAUDE.md` names exists |
+| `settings` | `.claude/settings.json`, hooks | valid JSON; hook commands of the settings and of the `ws` plugin's `hooks.json` exist and are executable; no allow rule with a wildcard before the rest of the command |
+| `hooks` | hooks, `.claude/settings.json` | the hooks of the `ws` plugin (and of `.claude/hooks/` if any) compile; their `test-*.sh` pass |
+| `plugins` | the plugins | `claude plugin validate --strict` on the marketplace and each plugin; the skills' shell scripts parse |
+| `rules` | `.claude/rules/`, `src/` (packages added, removed, renamed) | every `src/` path of a rule matches a file; rules under ~150 lines (autoproj workspaces only; not with `--tooling`) |
+| `cli` | `~ws/bin/`, `~ws/lib/ws/`, `.claude/sessions.json`, `.ws/` | commands compile and answer, `help` in and out of a workspace; the removed commands' messages; `-C`; `activate` (a shell driven on its stdin: `env.sh`, variables, prompt, `wcd`, `deactivate`, switching), `exec`, `config` (with the computed `workspace.root` and `workspace.active`), `manifest`, `ide`; `ws claude` on a copy of the registry with a fake `claude`: refresh requests, hooks quiet during setups, parallel refresh, the fork notice, session names from `.ws/config` |
+| `relocate` | `~ws/lib/ws/ws-claude` | `ws claude relocate` (`--dry-run`, `--rename-sessions`, merge into an existing project folder, a new root inside the old one, a second run) and `ws claude rename`, on a fake `HOME` with made-up transcripts |
+| `peers` | `~ws/lib/ws/`, `.claude/sessions.json` | session bounds and peers in a sandbox with faked running sessions; `ws claude scope` and `fork --handoff` |
+| `completion` | `~ws/bin/`, `~ws/lib/ws/` | real TAB presses in an interactive bash that loads the completion file the way bash-completion does ([lib/tab.py](lib/tab.py)): outside a workspace only the commands that run anywhere, with `WS_ACTIVE` all of them and the workspace's data |
+| `scripts` | `~ws/scripts/`, `~ws/bin/` | the scripts parse, answer `--help` and are in `scripts/README.md`; `ws setup` in a sandbox `HOME` links `ws`, the completion and `lint-markdown`, `lint-mermaid`, `render-mermaid`, and a second run changes nothing |
+| `housekeeping` | `~ws/lib/ws/ws-housekeeping`, `.ws/` | `ws housekeeping` on a sandbox workspace: `--check` finds the problems and changes nothing, a plain run syncs `packages/` and creates the `COLCON_IGNORE` files, then `--check` passes |
+| `reports` | scripts under `repports/` | the report scripts parse (running them costs money or a build: by hand) |
+| `new` | `~ws/lib/ws/ws-new`, `~ws/templates/` | `ws new` into a temporary folder for both kinds: the kind's files (`.ws/config` and `.ws/manifest`, no `.ws.conf`), placeholders filled, the terminal profile runs `ws activate`, no overwrite, bootstrap commands |
+| `self` | `ci/` | the pipeline's scripts parse; every job named in `triggers` exists; the runner, in a sandbox, hands a change list of over 128 KiB to its jobs, a report's sandbox and results left out |
+| `live` | `--live` only | in a workbench: no allow-rule warning at start; `git -C src/<package> status` runs without a prompt |
+
+## The trigger file
+
+[`triggers`](triggers) is the `on: paths:` of the pipeline, one line per glob:
+
+```text
+.claude/rules/*             rules
+~ws/lib/ws/*                cli completion peers
+```
+
+A glob is a bash pattern (`*` also matches `/`). Without a prefix it is relative to the workspace under test; with
+`~ws/` it is relative to the ws package (`WS_TOOL`). A changed file runs every job of every line it matches. Lines starting with `#` are
+comments.
+
+## Add a job
+
+1. Write `jobs/<name>.sh` and make it executable. It gets `WS_ROOT` (the workspace; also as `WS_TARGET`, so `ws` commands act on it),
+   `WS_HOME` (where the workspaces are, `~/ws`), `WS_TOOL` (the ws package), `CI_DIR` (this folder) and `CHANGED_FILES_FILE`, a file
+   with one changed path per line, `~ws/` for tooling files, empty for `--all` or named jobs (a file, since a long list
+   in the environment would stop every command the runner starts). It prints details indented by three spaces and exits non-zero on failure. When
+   it needs a file that may not exist, it checks first and prints `missing <path>`.
+2. If it only makes sense for one kind of workspace, a line among its first five says so: `# kind: autoproj`. The
+   runner skips it for other kinds (`workspace.kind` of `.ws/config`). A job that needs a workspace at all says
+   `# scope: workspace`, and `--tooling` skips it; the others get an empty `WS_ROOT` with `--tooling` and check
+   only the package.
+3. Add its lines to `triggers`.
+4. Run `ws ci self <name>`.
+
+A workspace adds its own jobs in `<workspace>/ci/jobs/<name>.sh`; they run next to the shared ones and replace a
+shared job of the same name.
+
+Helpers live in `lib/`: [fake-claude](lib/fake-claude) stands in for the `claude` CLI in sandboxes, and
+[tab.py](lib/tab.py) drives bash completion on a pseudo-terminal.
