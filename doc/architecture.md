@@ -1,24 +1,154 @@
-# ws — Architecture
+# ws: Architecture
+
+How the tool is built: where its files are and how it finds the workspaces, how a command runs, how the checks pick
+their jobs, and how the Claude Code plugins reach every workspace. For using it, see the [README](../README.md).
+
+## Contents
+
+- [Purpose](#purpose)
+- [Two folders: the tool and the workspaces](#two-folders-the-tool-and-the-workspaces)
+- [Overview](#overview)
+- [Components](#components)
+  - [The command: bin/ws and lib/ws/](#the-command-binws-and-libws)
+  - [Sessions: ws claude](#sessions-ws-claude)
+  - [The checks: ci/](#the-checks-ci)
+  - [The template: templates/workspace/](#the-template-templatesworkspace)
+  - [The plugins: plugins/](#the-plugins-plugins)
+  - [Scripts: scripts/](#scripts-scripts)
+- [Flow](#flow)
+- [Decisions](#decisions)
 
 ## Purpose
 
-<!-- The problem this package solves and what is explicitly out of scope. -->
+Several workspaces, each built by its own tool, are worked on side by side, often by several Claude Code sessions at
+once. `ws` gives them one layout and one set of commands, so that moving between workspaces, checking a workspace's
+setup and starting a session work the same everywhere.
+
+Out of scope: building and testing packages (autoproj, colcon, `unreal-dev` and each package's own build do that) and
+updating sources (`aup`, `unreal-dev vcs update`).
+
+## Two folders: the tool and the workspaces
+
+The tool and the workspaces live in different places, and the code keeps them apart with two variables:
+
+- **`WS_TOOL`:** where the tool's files are, this package. Each entry point finds it from its own path with every
+  link resolved (`readlink -f`), so it is the clone, wherever it is. Code paths (`bin/`, `lib/`, `scripts/`, `ci/`,
+  `templates/`, `plugins/`) are built from it.
+- **`WS_HOME`:** where the workspaces are, `~/ws` unless set. The search for workspaces starts there, and the tool's
+  own data next to them (reports in `log/<workspace>/`) goes there.
+
+`~/ws` holds links into the package (`bin`, `lib`, `scripts`, `ci`, `templates`, `doc`, `.claude/plugins`). They exist for
+the paths written down elsewhere: `~/.local/bin/ws`, the marketplace path in every workspace's
+`.claude/settings.json`, and the `~/ws/...` paths in skills and documents all keep working whichever clone they lead
+to. The code itself never relies on them: deriving `WS_HOME` from the code's own place would make a clone outside
+`~/ws` look for workspaces inside itself.
 
 ## Overview
 
 ```text
 ws/
-├── ...                     # component: one-line role
-└── ...                     # component: one-line role
+├── bin/ws                  # parses -C, dispatches to lib/ws/ws-<command>, makes the setup links
+├── lib/ws/
+│   ├── common.sh           # shared helpers: finding and resolving workspaces, reading .ws/config
+│   ├── ws-<command>        # one executable per command (bash, or Python for ws-claude)
+│   └── completion.bash     # bash completion of ws and wcd
+├── ci/
+│   ├── run                 # picks the jobs from what changed, runs them, writes the stamp
+│   ├── triggers            # which paths trigger which jobs
+│   ├── jobs/<job>.sh       # one check each
+│   └── lib/                # a fake claude for the session tests, the completion driver
+├── templates/workspace/    # copied by ws new, with placeholders and per-kind files
+├── plugins/                # marketplace ws: plugins ws (skills, hooks) and linter (skills)
+└── scripts/                # linters, mermaid rendering, git amend, network probe, session evaluation
 ```
 
 ## Components
 
-<!-- One subsection per component: structure, responsibilities, interfaces. -->
+### The command: bin/ws and lib/ws/
+
+`bin/ws` is a small dispatcher. It reads the options that come before the command (`-C <workspace>`), then runs
+`lib/ws/ws-<command>`, the way git runs `git-<command>`. Adding a command is adding an executable whose second line is
+`# ws: <summary>`, which `ws help` shows. `ws setup` and `ws help` are the only commands inside `bin/ws`, because they
+work before anything else is installed.
+
+`common.sh` holds the rules every command shares, so they are written once:
+
+- **A workspace** is a folder holding `.ws/config`, read only through `git config -f`.
+- **The target workspace** is `-C` (exported as `WS_TARGET`), else `WS_ACTIVE` (an activated shell), else
+  `$CLAUDE_PROJECT_DIR` when it holds `.ws/config` (a Claude Code session and its hooks). Never the current folder:
+  a command run from the wrong place fails instead of acting on the wrong workspace.
+- **The search** lists `ws.search` of the global config, or by default `$WS_HOME/`, `$WS_HOME/*/` and
+  `$WS_HOME/*/*/`.
+
+`ws activate` starts a child bash with a generated rc file (the user's `~/.bashrc`, then the workspace's `env.sh`,
+then the exports and `wcd`), so leaving the shell undoes everything: no deactivation code is needed.
+
+### Sessions: ws claude
+
+`lib/ws/ws-claude` (Python) keeps the registry of a workspace's sessions in `.claude/sessions.json`: entrypoints
+(sessions prepared once and only forked) and forks (where work happens), each fork with a goal, bounds (path globs)
+and a done state. It reads Claude Code's own files to know which sessions run (`~/.claude/sessions/`) and where their
+transcripts are (`~/.claude/projects/`). The hooks of the `ws` plugin call it to tell a session its peers, the running
+sessions whose bounds overlap its own. Why sessions are organized this way: [Claude Code in the
+workspaces](claude-code.md).
+
+### The checks: ci/
+
+`ws ci` checks a workspace's setup and this package the way a CI pipeline would, on the user's machine. `ci/run`
+compares files with a stamp written after the last passing run, maps each changed file to jobs through
+`ci/triggers`, and runs those jobs:
+
+- **Triggers:** one line per glob, relative to the workspace under test, or to this package with the prefix `~ws/`.
+  `--tooling` checks the package alone, without a workspace.
+- **Jobs:** `ci/jobs/<job>.sh`, one check each, getting `WS_ROOT`, `WS_HOME`, `WS_TOOL` and `CHANGED_FILES_FILE`
+  (the change list, in a file so its length never matters). A workspace can add its own in `<workspace>/ci/jobs/`.
+- **Isolation:** the runner unsets every variable a job could resolve a real workspace from, and fails the run if a job
+  changed the workspace's session registry or rules. Jobs that need sessions use copies and a fake `claude`.
+
+The jobs, their triggers and how to add one: [ci/README.md](../ci/README.md).
+
+### The template: templates/workspace/
+
+`ws new` copies `templates/workspace/` into a new workspace, filling `{{name}}`, `{{group}}`, `{{kind}}` and the
+buildconf placeholders. Two rules let one template serve every kind: a file named `<file>@<kinds>` is copied only for
+those kinds, and lines between `{{#<kinds>}}` and `{{/<kinds>}}` are kept only for them. It never overwrites a file,
+so it can run on an existing workspace to add what is missing. The template's `.ws/config.template` loses its suffix
+when copied, so the template itself is never taken for a workspace.
+
+### The plugins: plugins/
+
+`plugins/` is a Claude Code marketplace of type `directory`, named `ws`, with two plugins:
+
+- **`ws`:** the skills of the workspaces' workflow (`ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`,
+  `ws:sanity`, `ws:remaining`) and the hooks (the git command guard, peers, refresh requests).
+- **`linter`:** `linter:markdown` and `linter:mermaid`, which run the scripts' linters.
+
+Each workspace declares the marketplace by the path `~/ws/.claude/plugins` and enables the plugins in its
+`.claude/settings.json`. Claude Code loads a directory marketplace's plugins in place, through the link: tested on
+2026-10-07 with Claude Code 2.1.292, a project whose `.claude/plugins` was a link to the marketplace got both plugins,
+their skills and their `SessionStart` hooks. An edited skill takes effect at the next session start, with no update
+step. Details: [Claude Code in the workspaces](claude-code.md#the-ws-plugins).
+
+### Scripts: scripts/
+
+Programs that run on their own, without `ws`, grouped by purpose: the markdown and mermaid linters, the mermaid
+renderer, the amend helper behind `ws:amend`, a network probe for Claude Code, and the session evaluation harness
+(`scripts/claude/eval/`). `ws setup` links the three that are used as commands (`lint-markdown`, `lint-mermaid`,
+`render-mermaid`). What each does: [scripts/README.md](../scripts/README.md).
 
 ## Flow
 
-<!-- What happens, step by step, when the package runs. -->
+What happens when a Claude Code session starts in a workspace and runs a git command:
+
+1. Claude Code reads the workspace's `.claude/settings.json`, finds the marketplace at `~/ws/.claude/plugins` (a link
+   into this package) and loads the enabled plugins with their hooks.
+2. The `SessionStart` hooks run `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` and `... claude refresh --hook`:
+   `bin/ws` resolves the workspace, `ws-claude` reads `.claude/sessions.json` and the running sessions, and prints the
+   session's goal, bounds, peers and the refresh requests of its entrypoint, which Claude Code adds to the context.
+3. On each prompt, `UserPromptSubmit` runs the peers hook again; it prints only when the peers changed or the bounds
+   are still inherited.
+4. Before each Bash command, `plugins/ws/hooks/git-gh.py` approves read-only `git -C <dir> ...` commands and refuses
+   `cd ... && git ...` with the form to use instead ([ADR-0001](adr/0001-git-permissions-hook.md)).
 
 ## Decisions
 
