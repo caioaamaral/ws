@@ -9,7 +9,8 @@
 # $CLAUDE_PROJECT_DIR when it holds .ws/config (Claude Code sessions and their hooks). Nothing else: no guess from the
 # current folder. A workspace is a folder holding .ws/config.
 # Each command is the executable lib/ws/ws-<command>; its second line ("# ws: <summary>") is what `ws help` shows.
-# `ws setup <command>` runs a command's one-time setup (`ws-<command> --ws-setup`) and records it; a command whose
+# `ws setup` also installs the built-in templates (the package's templates/) into ~/.local/share/ws/templates, where
+# ws reads them; `ws setup <command>` runs a command's one-time setup (`ws-<command> --ws-setup`) and records it; a command whose
 # file holds the line "# ws-needs-setup" runs only once set up.
 
 set -euo pipefail
@@ -50,7 +51,7 @@ removed() {
 
 summary() {
   case $1 in
-    setup) echo "install ws, its completion and the lint links; a command's one-time setup; 'setup wcd' prints wcd" ;;
+    setup) echo "install ws, its completion, the lint links and the built-in templates; a command's one-time setup; 'setup wcd' prints wcd" ;;
     help) echo "this help" ;;
     *) [[ -f $LIB/ws-$1 ]] && sed -n '2s/^# ws: //p' "$LIB/ws-$1" ;;
   esac
@@ -135,6 +136,24 @@ install_links() {
   esac
 }
 
+install_templates() {  # copies the package's templates/ to WS_DATA/templates, replacing what an older setup put there
+  local source=$WS_TOOL/templates dest=$WS_DATA/templates tmp
+  echo "$PROG setup: built-in templates"
+  if [[ -d $dest && ! -L $dest ]] && diff -rq "$source" "$dest" >/dev/null 2>&1; then
+    echo "  ok      ${dest/#$HOME/\~}"
+  else
+    mkdir -p "$(dirname "$dest")"
+    tmp=$(mktemp -d "$dest.XXXXXX")
+    cp -a "$source/." "$tmp/"
+    rm -rf "$dest"
+    mv "$tmp" "$dest"
+    echo "  install ${dest/#$HOME/\~} ($(find "$dest" -mindepth 1 -maxdepth 1 -type d -printf '%f ' | sed 's/ $//'))"
+  fi
+  if [[ -L $WS_HOME/templates && $(readlink -f "$WS_HOME/templates") == "$(readlink -f "$source")" ]]; then
+    echo "  note    ${WS_HOME/#$HOME/\~}/templates links into the package: remove the link, the instance's own templates go in a real folder there"
+  fi
+}
+
 setup_command() {
   local command=$1
   exists "$command" && [[ -x $LIB/ws-$command ]] || { echo "$PROG setup: no command '$command'" >&2; exit 2; }
@@ -149,6 +168,7 @@ setup_command() {
 setup() {
   if [[ $# -eq 0 ]]; then
     install_links
+    install_templates
     local command pending=()
     for command in "$LIB"/ws-*; do
       command=${command##*/ws-}
@@ -161,7 +181,8 @@ setup() {
   fi
   case $1 in
     -h|--help)
-      echo "usage: $PROG setup              install the ws link, its completion and the lint-* links (idempotent)"
+      echo "usage: $PROG setup              install the ws link, its completion, the lint-* links and the built-in"
+      echo "                                templates (~/.local/share/ws/templates); idempotent"
       echo "       $PROG setup <command>... a command's one-time setup"
       echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
       return ;;

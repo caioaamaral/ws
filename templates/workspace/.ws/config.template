@@ -1,5 +1,5 @@
 # The workspace's settings, read by ws (git config format): ws config --list, ws config --edit.
-# Written by ws new from ~/ws/templates/workspace/.ws/config.template (the template itself is no workspace).
+# Written by ws new from the template workspace/, .ws/config.template (the template itself is no workspace).
 [workspace]
 	name = {{name}}
 	kind = {{kind}}

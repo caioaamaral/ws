@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# ws: create a workspace from the template (~/ws/templates/workspace)
+# ws: create a workspace from the template workspace/ (the instance's, else the built-in one ws setup installs)
 #
 # Usage: ws new <group>/<name> --kind autoproj|unreal-dev|packages [--buildconf <url>] [--branch <b>] [--path <dir>]
 #               [--no-bootstrap] [--no-plugins] [--dry-run]
 # Copies the template into ~/ws/<group>/<name> (or <dir>), filling {{name}}, {{group}}, {{kind}}, {{buildconf}},
-# {{branch}}, {{buildconf_dir}}; never overwrites a file. Then installs the ws marketplace and its plugins at project
-# scope, and prints the bootstrap commands to run by hand (none for packages: each package builds on its own).
+# {{branch}}, {{buildconf_dir}}; never overwrites a file. The template is ~/ws/templates/workspace when the instance
+# has one, else the built-in ~/.local/share/ws/templates/workspace that ws setup installs (WS_TEMPLATE names another).
+# Then installs the ws marketplace and its plugins at project scope, and prints the bootstrap commands to run by hand
+# (none for packages: each package builds on its own).
 #
 # Template rules: lines between "{{#<kinds>}}" and "{{/<kinds>}}" are kept only for those kinds; a file named
 # "<file>@<kinds>" is copied as <file> only for those kinds (<kinds>: one kind, or several joined by commas, e.g.
@@ -15,11 +17,13 @@
 set -euo pipefail
 
 tool=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")}
-home=${WS_HOME:-$HOME/ws}
-template=${WS_TEMPLATE:-$tool/templates/workspace}
+# shellcheck source=common.sh
+WS_TOOL=$tool . "$tool/lib/ws/common.sh"
+home=$WS_HOME
+template=${WS_TEMPLATE:-$(ws_template workspace || true)}
 kinds=(autoproj unreal-dev packages)
 
-usage() { sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "ws new: $*" >&2; exit 2; }
 
 target= kind= buildconf= branch= path= bootstrap=1 plugins=1 dry=0
@@ -42,6 +46,7 @@ done
 [[ $target =~ ^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]] || die "expected <group>/<name>, got '$target'"
 group=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
 [[ " ${kinds[*]} " == *" $kind "* ]] || die "--kind must be one of: ${kinds[*]}"
+[[ -n $template ]] || die "no template workspace/ in $WS_HOME/templates or $WS_DATA/templates (run: ws setup)"
 [[ -d $template ]] || die "no template at $template"
 branch=${branch:-main}
 buildconf_dir=$(basename "${buildconf:-buildconf}" .git)
