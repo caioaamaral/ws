@@ -57,7 +57,7 @@ ws/
 │   ├── triggers            # which paths trigger which jobs
 │   ├── jobs/<job>.sh       # one check each
 │   └── lib/                # a fake claude for the session tests, the completion driver
-├── templates/workspace/    # copied by ws new, with placeholders and per-kind files
+├── templates/workspace/    # the built-in template ws new copies, installed by ws setup
 ├── plugins/                # marketplace ws: plugins ws (skills, hooks) and linter (skills)
 └── scripts/                # linters, mermaid rendering, git amend, network probe, session evaluation
 ```
@@ -114,6 +114,17 @@ buildconf placeholders. Two rules let one template serve every kind: a file name
 those kinds, and lines between `{{#<kinds>}}` and `{{/<kinds>}}` are kept only for them. It never overwrites a file,
 so it can run on an existing workspace to add what is missing. The template's `.ws/config.template` loses its suffix
 when copied, so the template itself is never taken for a workspace.
+
+`ws` never reads it from the package: `ws setup` copies the package's `templates/` to `~/.local/share/ws/templates/`,
+the folder for data a program installs and replaces on update, and `ws new` takes `workspace/` from there, unless the
+instance has its own `~/ws/templates/workspace/`. The reason: `~/ws/templates/` belongs to the instance, and a
+template a user put there must not land in the package's repository.
+
+**The lookup:** the helpers of `lib/ws/common.sh` resolve a role and its template for every command
+(`ws_roles`, `ws_role_get`, `ws_template_dirs`, `ws_template`). They read the roles and the policy (`lookup.scope`,
+`lookup.order`) from the instance's `~/ws/.ws/config`, a workspace's additions from its own `.ws/config`, and look for
+`templates/<role>/` in the workspace, the instance and the built-ins, in the policy's order. What the keys mean:
+[Roles and templates](../README.md#roles-and-templates).
 
 ### The plugins: plugins/
 

@@ -18,6 +18,7 @@ layout, the same commands and the same Claude Code setup.
   - [One active workspace per shell](#one-active-workspace-per-shell)
   - [Commands](#commands)
   - [Workspaces and groups](#workspaces-and-groups)
+  - [Roles and templates](#roles-and-templates)
   - [The prompt](#the-prompt)
 - [Development](#development)
 - [Docs](#docs)
@@ -34,7 +35,7 @@ layout, the same commands and the same Claude Code setup.
 
 > [!IMPORTANT]
 > The workspaces live in `$WS_HOME`, `~/ws` by default, and the package is linked from there: `~/ws/bin`, `~/ws/lib`,
-> `~/ws/scripts`, `~/ws/ci`, `~/ws/templates`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
+> `~/ws/scripts`, `~/ws/ci`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
 > and documents name those `~/ws/...` paths, so the links must exist (see [Quick start](#quick-start)).
 
 ## Quick start
@@ -42,9 +43,9 @@ layout, the same commands and the same Claude Code setup.
 Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 
 ```sh
-for d in bin lib scripts ci templates doc; do ln -s "$PWD/$d" ~/ws/$d; done
+for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
-~/ws/bin/ws setup        # links ws, its completion and the lint-* commands into ~/.local/bin
+~/ws/bin/ws setup        # links ws, its completion and the lint-* commands; installs the built-in templates
 ws ls                    # the workspaces it finds
 ```
 
@@ -55,6 +56,8 @@ ws ls                    # the workspaces it finds
   pressed.
 - **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
   the skills use.
+- **`~/.local/share/ws/templates/`:** a copy of the package's `templates/`, the built-in templates `ws` reads (see
+  [Roles and templates](#roles-and-templates)); a new `ws setup` replaces it after an update.
 
 `ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
 it.
@@ -69,7 +72,7 @@ ws/
 ├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-new...), common.sh, the bash completion
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
-├── templates/workspace/    # the skeleton ws new copies
+├── templates/workspace/    # the built-in skeleton ws new copies, installed by ws setup
 ├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
 ├── doc/                    # how it works, the Claude Code setup, the document formats, the ADRs
 ├── .editorconfig           # editor formatting rules: UTF-8, LF, indentation
@@ -102,7 +105,7 @@ Anywhere:
 | `ws ls` | Every workspace it finds: name, kind, group, path, which one is active. |
 | `ws activate [--root] <name\|path>` | A shell in the workspace, as above; a path names the deepest workspace holding it, so `ws activate .` works from any folder inside one. |
 | `ws exec <name> <command> [args...]` | One command in the workspace's environment, from any shell; the folder stays and the exit status is the command's. |
-| `ws new <group>/<name> --kind <kind>` | A workspace from [the template](templates/workspace/README.md); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
+| `ws new <group>/<name> --kind <kind>` | A workspace from the template `workspace/` ([the built-in](templates/workspace/README.md), unless the instance has its own); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
 | `ws ide [<name>]` | Opens the workspace in VS Code, through its `<name>.code-workspace` when it has one. |
 | `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
 | `ws setup [wcd]` | The links of [Quick start](#quick-start); `wcd` prints the function. |
@@ -154,6 +157,36 @@ package in `src/<package>/` builds on its own, with no shared environment. Each 
 [package "renderer"]
 	path = src/renderer
 ```
+
+### Roles and templates
+
+A **role** says how one kind of document is placed in the workspaces: where it goes, which kind of document it is,
+whether it is one file or a folder made from a template. Roles are the instance's data, in `~/ws/.ws/config` (the
+**instance** is `~/ws` itself, the folder that holds the workspaces), so another instance can place its documents
+otherwise:
+
+```ini
+[lookup]
+    scope = document        ; whose roles apply: the workspace the document goes in (or session: where it started)
+    order = inner-first     ; the workspace's role or template before the instance's (or instance-first)
+[role "plan"]
+    path = plans/<package>/<name>/
+    kind = plan             ; the kind written in the document's frontmatter
+    shape = folder          ; folder (from the template plan/) or file
+    track = true            ; a trackable file, <name>.track.md
+    final = false           ; true: a workspace may add keys to the role, not replace it
+```
+
+A workspace may add roles, or replace a role's keys, in its own `.ws/config`. A workspace with
+`workspace.isolated = true` reads nothing of the instance.
+
+A role's **template** is the folder a document of that role starts from. `ws` looks for `templates/<role>/` in three
+places, in the order `lookup.order` gives (a `final` role skips the workspace's):
+
+- **The workspace's:** `<workspace>/templates/<role>/`, for a workspace that places a document its own way.
+- **The instance's:** `~/ws/templates/<role>/`, a real folder of the instance, never touched by an install.
+- **The built-ins:** `~/.local/share/ws/templates/<role>/`, the package's `templates/` that `ws setup` installs;
+  today only `workspace/`, the skeleton `ws new` copies. `ws` never reads a template from the package's source.
 
 ### The prompt
 
