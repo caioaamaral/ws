@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# `ws new`: creates a workspace of each kind from ~/ws/templates/workspace into a temporary folder (no plugins, no
+# `ws new`: creates a workspace of each kind from the built-in template workspace/ (this package's, copied into a
+# temporary data folder as ws setup installs it, with an empty instance) into a temporary folder (no plugins, no
 # bootstrap), with the kind's files only (.ws/config and .ws/manifest, no .ws.conf), every placeholder filled, no
 # file overwritten on a second run, and the bootstrap commands printed. Kind packages: no env.sh, no COLCON_IGNORE,
 # the template's folders still made, no bootstrap and no --buildconf needed.
@@ -12,6 +13,9 @@ fail() { echo "   FAIL: $*"; status=1; }
 sandbox=$(mktemp -d)
 unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR
 trap 'rm -rf "$sandbox"' EXIT
+export WS_HOME=$sandbox/home WS_DATA=$sandbox/data
+mkdir -p "$WS_HOME" "$WS_DATA"
+cp -a "$WS_TOOL/templates" "$WS_DATA/templates"   # what ws setup installs (job templates checks the install itself)
 
 common=(README.md CLAUDE.md .ws/config .ws/manifest .claude/README.md .claude/rules/README.md .claude/handoffs/README.md
   .claude/sessions.json docs/adr/README.md)
