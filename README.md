@@ -66,7 +66,8 @@ ws ls                    # the workspaces it finds
   [Writing and moving documents](#writing-and-moving-documents)); run `ws setup` again after cloning such a
   repository.
 - **`.ws/mdquill` in mdquill's `[lookup] dirs`:** so `mdquill` finds the kinds of a workspace and of the instance
-  in their `.ws/mdquill/` alone.
+  in their `.ws/mdquill/` alone; and in `~/ws/.ws/mdquill/config`, the guards that send `mdquill write` of a plan or
+  a report to `ws document write`.
 
 `ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
 it.
@@ -219,8 +220,12 @@ ws document write issue slow-grip --package arm            # issues/arm/0003-slo
 - **mdquill's kinds:** `ws setup` adds `.ws/mdquill` to mdquill's `[lookup] dirs`, so mdquill finds the kinds of
   `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. With
   `lookup.order = instance-first`, or an isolated workspace, `ws` passes the scopes in that order instead.
-- **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`, so a scope whose config
-  says `[write] via = ws document write` sends a writer to `ws` instead.
+- **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws setup` writes
+  `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
+  plan, a report) and every kind there that extends one (a `check` report), so `mdquill write report` alone refuses
+  and names `ws document write`: started that way, the document would miss its folder, its template's other files
+  and `mdtrack init`. The other kinds (an ADR, a package's README) stay open. A variant added later is guarded at
+  the next `ws setup`.
 
 Documents link to each other across the workspaces, so moving one by hand breaks every link to it. `ws document mv`
 moves it and fixes them:
