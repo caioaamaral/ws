@@ -80,7 +80,9 @@ work before anything else is installed.
 - **The search** lists `ws.search` of the global config, or by default `$WS_HOME/`, `$WS_HOME/*/` and
   `$WS_HOME/*/*/`.
 
-`ws-document` is Python, like `ws-claude`: rewriting links needs a real parser of markdown targets, and it reads every
+`ws-document` is Python, like `ws-claude`. `write` reads the roles and templates through `common.sh`'s helpers, so
+the lookup policy is written once, and checks every kind with `mdquill kinds` before it makes anything. `mv`
+rewrites links, which needs a real parser of markdown targets, and it reads every
 markdown file of the instance (found through `grep` first, so a large workspace costs little). It plans every
 change against the files' present places, then moves, then writes, so a link is always resolved before its target
 moves.
