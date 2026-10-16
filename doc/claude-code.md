@@ -11,6 +11,7 @@ adds what is specific to it.
 - [Where knowledge lives](#where-knowledge-lives)
 - [Sessions: entrypoints and forks](#sessions-entrypoints-and-forks)
   - [Sessions running alongside](#sessions-running-alongside)
+  - [The brief](#the-brief)
 - [Daily workflow](#daily-workflow)
 - [The ws claude command](#the-ws-claude-command)
 - [Adding a package](#adding-a-package)
@@ -134,6 +135,57 @@ done session holds no files, so it is no one's peer; on each prompt the hook tel
 gives it a new goal (`ws claude scope --goal ...`, which clears the done state) or closes it, and
 `ws claude prune --done` removes the done forks once they have exited. Entrypoints are never done.
 
+### The brief
+
+A session's **brief** says where its goal stands (what is done, what is next) and the questions it waits on, so a
+tool such as an editor window can show them with a form to answer, instead of the user reading the whole reply. The
+session keeps it with `ws claude brief`, never by editing the file: the command keeps the questions from one call to
+the next, so the brief stays whole, and checks every write against the format.
+
+- **What a session is told:** the `SessionStart` hook (`ws claude peers --hook`) adds the instructions to every
+  session of a workspace, about a dozen lines: at the end of a turn that moved its goal, `set --done --next`; every
+  question its reply asks the user, `ask` (with options, a recommendation, a link, `--side` for one off the goal);
+  a side turn leaves done and next as they are; no Claude Code question tool, whose answer must be typed in the
+  terminal. The goal is the session's `ws claude scope --goal`, never written twice.
+- **What the user's answers do:** a tool records them in the brief (`answer`), types them into the session as one
+  prompt, `Answers to your brief of <time>:` then `<id>: <answer>`, and marks them `delivered`; the session's next
+  `set` clears the questions delivered. Answers kept in the brief are never lost: `show` lists them.
+- **A renamed session keeps it:** `ws claude rename` moves the file and rewrites its `session`; so does the
+  `UserPromptSubmit` hook when it follows a `/rename` (a name that is not `<entrypoint or tag>:<topic>`, or is taken,
+  is refused and said to the session once).
+- **The rule:** `Bash(ws claude:*)`, which a tool may give the sessions it starts, so a session in manual mode
+  keeps its brief without a question; `brief` writes only the brief of the session that runs it.
+
+**The file:** Each brief is `<workspace>/.ws/agents/briefs/<stem>.json`, the stem the session's name with `/` as `__` and `:` as
+`--` (`robots-sim/renderer:shadows` is `robots-sim__renderer--shadows`). Only `ws claude brief` writes it, under a
+lock (`.<stem>.lock`), as `.<file>.tmp-<pid>` renamed over it. Tools read it with `ws claude brief read`, which
+checks it and prints version 2 also for a file of version 1, written by hand by sessions started before the command.
+
+```json
+{
+  "version": 2,
+  "session": "robots-sim:docs",
+  "goal": "Write the getting-started page.",
+  "done": "The outline and two sections.",
+  "next": "The build section; which theme waits for you.",
+  "updated": "2026-10-16T09:00:00Z",
+  "questions": [
+    {"id": "q1", "text": "Which theme?", "options": [{"label": "dark", "detail": "matches the IDE"}, {"label": "light"}],
+     "recommended": 0, "link": "docs/plan.md:42", "asked": "2026-10-16T08:59:00Z"},
+    {"id": "q2", "text": "Keep the old script?", "side": true, "asked": "2026-10-16T08:59:30Z",
+     "answer": "no", "answered": "2026-10-16T09:05:00Z"}
+  ],
+  "lastId": 2
+}
+```
+
+- **`goal`:** from the session's scope; `null` without one. **`updated`:** the session's last `set`, `ask` or
+  `drop`; a tool's writes leave it, so a tool dates the brief by it.
+- **A question:** `id` (`q1`, `q2`..., never given twice: `lastId`), `text`, optional `options` (a `label` each,
+  optional `detail`), `recommended` (an index into them), `link` (relative to the workspace, optional `:<line>`),
+  `side`. Set by tools: `answer` with `answered` (the time), then `delivered` once typed into the session.
+- **`read`:** set by `seen`, when the user read a brief that asks nothing; any write by the session clears it.
+
 ## Daily workflow
 
 ```sh
@@ -174,8 +226,9 @@ another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
 | `ws claude resume <session>` | Resumes a session by name, id or id prefix. |
 | `ws claude context <session>` | What a session knows and where each piece comes from: instructions recorded in its transcript, what a new session would load now (CLAUDE.md chain, rules and their paths, the memory index), memory files read or written, files read and edited, context size. |
 | `ws claude scope [<session>]` | Shows or sets a session's goal (`--goal`) and bounds (`--paths` adds globs, `--drop-paths` removes some, `--set-paths` replaces them, `--reset-paths` goes back to the entrypoint's); without a session, the one it runs in (`$CLAUDE_CODE_SESSION_ID`). `--done` marks its goal reached and archives its handoff; a new `--goal` clears it. |
+| `ws claude brief <action>` | Keeps the brief of the session it runs in ([The brief](#the-brief)): `set --done <text> --next <text>`, `ask <text> [--option <label>[=<detail>]]... [--recommend <label>] [--link <path>[:<line>]] [--side]` (prints the new id), `drop <id>...`, `show [--json]`. For tools: `read <file>...` (each file checked, as JSON), `answer --answers <json>`, `delivered <id>...`, `seen`, each with `--session <name>`. |
 | `ws claude peers [<session>]` | The running sessions whose bounds overlap a session's, with their goals; `--hook` is the hook form. |
-| `ws claude rename <old> <new>` | Renames an entrypoint or a fork, in the registry and in its transcript (refuses running sessions and taken names). |
+| `ws claude rename <old> <new>` | Renames an entrypoint or a fork, in the registry, in its transcript and its brief (refuses running sessions, with the way round: close, rename, resume, or `/rename` from inside; and taken names). |
 | `ws claude relocate <old-root> <new-root>` | After a workspace folder moved, with none of its sessions running: renames its Claude project folder, rewrites the `cwd` of every transcript record and the absolute paths in `sessions.json`; `--rename-sessions` also maps old names to the Docker scheme; `--dry-run` shows it. Per-folder trust in `~/.claude.json` is not moved: Claude asks again. |
 | `ws claude rm <session>` | Deletes a session (asks first; refuses entrypoints and running sessions). |
 | `ws claude prune` | Deletes stale forks (`--days`, default 14) and legacy sessions (asks first). `--done` deletes instead the done forks that are no longer running. |
@@ -273,8 +326,8 @@ its `settings.json` holds none:
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` | The session's goal, bounds and peers; the refresh requests of its entrypoint. |
-| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` | The session's goal, bounds and peers, and how to keep its brief; the refresh requests of its entrypoint. |
+| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 
 ## Files
 
