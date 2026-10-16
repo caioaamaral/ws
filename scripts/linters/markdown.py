@@ -13,6 +13,9 @@ For every .md file (skipping .git, build, install, node_modules and history fold
 - with --external, http(s) links answer (HEAD, then GET), which needs network access.
 Links inside code spans and fenced code blocks are ignored. Exits 1 if anything is wrong.
 
+A trackable file (`<name>.trailer.md`) is read through `mdtrailer cat` (else `mdtrack cat`), so only its document is
+checked and its anchors counted, never the trailer after it; with neither tool installed, the file is a problem.
+
 A folder's .lint-markdown exempts files under it that are not documents to fix, one rule per line, `#` comments:
   skip <glob>        the file is not checked (a test fixture, a copied run output);
   no-links <glob>    only its links are not checked (a text whose example links point into an imagined document).
@@ -25,6 +28,8 @@ import fnmatch
 import functools
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -39,6 +44,27 @@ HTML_ANCHOR = re.compile(r'<a\s+[^>]*(?:id|name)\s*=\s*["\']([^"\']+)["\']', re.
 HTML_SRC = re.compile(r'<(?:img|a)\s+[^>]*(?:src|href)\s*=\s*["\']([^"\']+)["\']', re.I)
 SECTION_NUMBER = re.compile(r'§\s*\d')
 EXEMPTIONS = '.lint-markdown'
+TRAILER_SUFFIX = '.trailer.md'
+
+
+class Unreadable(Exception):
+    pass
+
+
+@functools.lru_cache(maxsize=None)
+def read_document(path):
+    """The file's text; for a trackable file, its document without the trailer, read by the trailer's own tool."""
+    path = str(path)
+    if not path.endswith(TRAILER_SUFFIX):
+        return Path(path).read_text(errors='ignore')
+    tool = shutil.which('mdtrailer') or shutil.which('mdtrack')
+    if not tool:
+        raise Unreadable('a trackable file, and neither mdtrailer nor mdtrack is installed to read it')
+    result = subprocess.run([tool, 'cat', path], capture_output=True)
+    if result.returncode:
+        raise Unreadable(f'{os.path.basename(tool)} cat fails: ' +
+                         (result.stderr.decode(errors='ignore').strip().splitlines() or ['?'])[-1])
+    return result.stdout.decode(errors='ignore')
 
 
 def github_slug(text):
@@ -100,7 +126,10 @@ def exemption(path):
 
 @functools.lru_cache(maxsize=None)
 def anchors_of(path):
-    lines = Path(path).read_text(errors='ignore').splitlines()
+    try:
+        lines = read_document(path).splitlines()
+    except Unreadable:
+        lines = Path(path).read_text(errors='ignore').splitlines()
     found, counts = set(), {}
     for _, line in strip_code(lines, keep_inline=True):
         match = HEADING.match(line)
@@ -150,7 +179,10 @@ def check_target(source, target, problems, number, check_external):
 
 def check_file(path, check_external, links=True):
     problems = []
-    text = path.read_text(errors='ignore')
+    try:
+        text = read_document(path)
+    except Unreadable as error:
+        return [(1, str(error))]
     lines = text.splitlines()
     definitions = {name.lower() for name, _ in REF_DEF.findall(text)}
     previous_level = 0

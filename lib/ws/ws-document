@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+# ws: move a workspace document with every link to it rewritten; set git up for trackable files
+"""Usage: ws document mv [-n] <old> <new>
+
+mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
+the instance (WS_HOME), and the links of the moved files themselves. Paths are resolved to their real place first,
+since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside
+it. A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file
+git tracks moves with `git mv`. Links in a trackable file's trailer are left alone, and a trackable file whose
+links changed needs a round (`mdtrack commit`), listed at the end. Not searched: the packages (<workspace>/src/),
+which never link to workspace documents, and the scratchpads.
+
+-n, --dry-run: print what would change, change nothing.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+WS_HOME = Path(os.environ.get('WS_HOME', Path.home() / 'ws'))
+SUFFIX = '.trailer.md'
+PRUNE = {'.git', 'node_modules', 'build', 'install', '__pycache__', '.venv', 'sandbox', 'scratchpads'}  # generated or scratch
+FENCE = re.compile(r'^\s*(```|~~~)')
+INLINE_LINK = re.compile(r'(\]\(\s*<?)([^)\s>]+)')
+REF_DEF = re.compile(r'^(\s{0,3}\[[^\]]+\]:\s*<?)(\S+?)(>?)(?=\s|$)')
+HTML_SRC = re.compile(r'(<(?:img|a)\s+[^>]*(?:src|href)\s*=\s*["\'])([^"\']+)')
+TRAILER = re.compile(r'\r?\n<!-- trailer v\d+\r?\n')
+INSTALL = {'mdtrack': 'uv tool install git+https://github.com/caioaamaral/mdtrack',
+           'mdtrailer': 'uv tool install git+https://github.com/caioaamaral/mdtrailer'}
+
+
+class Error(Exception):
+    pass
+
+
+def git(*args, check=True):
+    result = subprocess.run(['git', *args], capture_output=True, text=True)
+    if check and result.returncode:
+        raise Error(f'git {" ".join(args)}: {result.stderr.strip()}')
+    return result.stdout.strip() if result.returncode == 0 else ''
+
+
+# --- where to look ---
+
+def search_globs():
+    config = Path(os.environ.get('WS_GLOBAL_CONFIG') or
+                  Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'ws' / 'config')
+    globs = git('config', '-f', str(config), '--get-all', 'ws.search', check=False).split('\n') \
+        if config.is_file() else []
+    globs = [os.path.expanduser(g.strip()) for g in globs if g.strip()]
+    return globs or [f'{WS_HOME}/*/', f'{WS_HOME}/*/*/']
+
+
+def workspaces():
+    import glob
+    found = []
+    for pattern in search_globs():
+        for folder in sorted(glob.glob(pattern)):
+            folder = Path(folder).resolve()
+            if (folder / '.ws' / 'config').is_file() and folder not in found:
+                found.append(folder)
+    return found
+
+
+def roots():
+    """The folders searched: the instance, then each workspace outside it; and the packages folders skipped."""
+    spaces = workspaces()
+    home = WS_HOME.resolve()
+    tops = [home] + [w for w in spaces if home not in w.parents and w != home]
+    return [t for t in tops if t.is_dir()], {w / 'src' for w in spaces}
+
+
+def walk(names=None):
+    """Every markdown file under the roots, by its real path, packages and generated folders pruned; with names,
+    only files that contain one of them (grep's own search, much faster on large workspaces)."""
+    tops, packages = roots()
+    if names:
+        excludes = [f'--exclude-dir={d}' for d in PRUNE]
+        out = subprocess.run(['grep', '-rlF', '--include=*.md', *excludes, *[f'-e{n}' for n in names],
+                              *map(str, tops)], capture_output=True, text=True).stdout.split('\n')
+        files = {Path(f).resolve() for f in out if f}
+        return sorted(f for f in files if not any(p == f or p in f.parents for p in packages))
+    files = set()
+    for top in tops:
+        for folder, dirs, names_ in os.walk(top):
+            here = Path(folder)
+            dirs[:] = [d for d in dirs if d not in PRUNE and here / d not in packages]
+            files.update((here / n).resolve() for n in names_ if n.endswith('.md'))
+    return sorted(files)
+
+
+# --- links ---
+
+def split_trailer(text):
+    """(document, trailer): the trailer is the comment after the document's last line, kept byte for byte."""
+    match = None
+    for match in TRAILER.finditer(text):
+        pass
+    if match and text.rstrip().endswith('-->'):
+        return text[:match.start()], text[match.start():]
+    return text, ''
+
+
+def map_links(text, fix):
+    """text with fix(target) applied to every link target outside code; fix returns None to keep a target."""
+    out, inside = [], None
+    for line in text.split('\n'):
+        match = FENCE.match(line)
+        if match:
+            inside = match.group(1) if inside is None else (None if match.group(1) == inside else inside)
+            out.append(line)
+            continue
+        if inside:
+            out.append(line)
+            continue
+        parts = re.split(r'(`+[^`]*`+)', line)  # inline code stays as it is
+        for i in range(0, len(parts), 2):
+            part = parts[i]
+            part = INLINE_LINK.sub(lambda m: m.group(1) + (fix(m.group(2)) or m.group(2)), part)
+            part = HTML_SRC.sub(lambda m: m.group(1) + (fix(m.group(2)) or m.group(2)), part)
+            if i == 0:
+                part = REF_DEF.sub(lambda m: m.group(1) + (fix(m.group(2)) or m.group(2)) + m.group(3), part)
+            parts[i] = part
+        out.append(''.join(parts))
+    return '\n'.join(out)
+
+
+def resolve(target, folder):
+    """(real path, anchor, style) of a local link target, or None for a URL or an anchor alone."""
+    if not target or target.startswith('#') or re.match(r'[a-z][a-z0-9+.-]*:', target, re.I):
+        return None
+    path, hash_, anchor = target.partition('#')
+    if path.startswith('~/'):
+        style, full = 'home', Path(os.path.expanduser(path))
+    elif path.startswith('/'):
+        style, full = 'absolute', Path(path)
+    else:
+        style, full = 'relative', folder / path
+    return Path(os.path.realpath(full)), hash_ + anchor, style
+
+
+def write_target(real, anchor, style, folder, slash):
+    if style == 'relative':
+        text = os.path.relpath(real, folder)
+    elif style == 'home' and Path.home() in real.parents:
+        text = '~/' + str(real.relative_to(Path.home()))
+    else:
+        text = str(real)
+    return text + ('/' if slash and not text.endswith('/') else '') + anchor
+
+
+def moved(real, old, new):
+    """Where real is after old moves to new, or None when the move does not concern it."""
+    if real == old:
+        return new
+    if old in real.parents:
+        return new / real.relative_to(old)
+    return None
+
+
+def rewrite(text, here, there, old, new):
+    """The text of a file that was at here and will be at there, its links to old pointed at new, and when the file
+    itself moves, its other relative links kept on their targets."""
+    document, trailer = split_trailer(text)
+
+    def fix(target):
+        found = resolve(target, here.parent)
+        if not found:
+            return None
+        real, anchor, style = found
+        goes = moved(real, old, new)
+        if goes is None and (there == here or style != 'relative' or not real.exists()):
+            return None
+        result = write_target(goes or real, anchor, style, there.parent, target.split('#')[0].endswith('/'))
+        return result if result != target else None
+
+    return map_links(document, fix) + trailer
+
+
+# --- mv ---
+
+def tracked(path):
+    return bool(git('-C', str(path.parent), 'ls-files', '--', path.name, check=False))
+
+
+def move(old, new):
+    new.parent.mkdir(parents=True, exist_ok=True)
+    top_old = git('-C', str(old.parent), 'rev-parse', '--show-toplevel', check=False)
+    top_new = git('-C', str(new.parent), 'rev-parse', '--show-toplevel', check=False)
+    if top_old and top_old == top_new and tracked(old):
+        git('-C', top_old, 'mv', '--', str(old), str(new))
+    else:
+        shutil.move(str(old), str(new))
+
+
+def mv(args):
+    dry = args[:1] in (['-n'], ['--dry-run'])
+    args = args[1:] if dry else args
+    if len(args) != 2:
+        raise Error('usage: ws document mv [-n] <old> <new>')
+    old_arg, new_arg = args
+    old = Path(os.path.realpath(old_arg))
+    if not os.path.lexists(old_arg) or not old.exists():
+        raise Error(f'{old_arg}: no such file or folder')
+    new = Path(os.path.realpath(new_arg))
+    if new_arg.endswith('/') or new.is_dir():
+        new = new / old.name
+    if new.exists():
+        raise Error(f'{new}: already exists')
+    if old in new.parents:
+        raise Error(f'{new}: inside {old_arg}')
+    init = old.is_file() and new.name.endswith(SUFFIX) and not old.name.endswith(SUFFIX)
+    if init and not shutil.which('mdtrack'):
+        raise Error(f'a move to {new.name} runs mdtrack init, and mdtrack is not installed: {INSTALL["mdtrack"]}')
+    if init and split_trailer(old.read_text(errors='ignore'))[1]:
+        init = False  # already has a trailer (mdnotes' notes): a plain move
+
+    # Plan every change before moving anything: the links resolve against the files' present places.
+    inside = [old] if old.is_file() else sorted(p for p in old.rglob('*.md') if p.is_file())
+    candidates = set(walk({old.name})) | {p.resolve() for p in inside}
+    edits = {}
+    for path in sorted(candidates):
+        if not path.is_file():
+            continue
+        text = path.read_text(errors='ignore')
+        there = moved(path, old, new) or path
+        result = rewrite(text, path, there, old, new)
+        if result != text:
+            edits[path] = (there, result)
+
+    step = new.with_name(new.name[:-len(SUFFIX)] + '.md') if init else new
+    shown = lambda p: str(p).replace(str(Path.home()), '~', 1)
+    print(f'{"would move" if dry else "moved"} {shown(old)} -> {shown(new)}')
+    others = sorted(p for p in edits if moved(p, old, new) is None)
+    for path in others:
+        print(f'  links: {shown(path)}')
+    if dry:
+        if init:
+            print(f'  then: mdtrack init {shown(step)}')
+        return 0
+
+    move(old, step)
+    for path, (there, result) in edits.items():
+        if moved(path, old, new) is not None:
+            target = moved(path, old, step)
+            target.write_text(result)
+    if init:
+        out = subprocess.run(['mdtrack', 'init', str(step)], capture_output=True, text=True)
+        if out.returncode:
+            raise Error(f'mdtrack init {step}: {out.stderr.strip()} (the file is moved, as {step.name})')
+    for path in others:
+        path.write_text(edits[path][1])
+    rounds = [p for p in others if p.name.endswith(SUFFIX)]
+    if rounds:
+        print('trackable files whose links changed, to record with mdtrack commit:')
+        for path in rounds:
+            print(f'  {shown(path)}')
+    return 0
+
+
+# --- git setup, run by `ws setup` only (ws-document --setup-git) ---
+# In each repository under the workspaces and the instance that holds a trackable file, packages excluded:
+# `mdtrack git-setup` (the merge driver), and a diff driver whose textconv is `mdtrailer cat` (else `mdtrack cat`),
+# so git diff and git log -p show documents without their trailer. Each half needs its tool on PATH, and is skipped
+# with a note without it.
+
+ATTR_DIFF = '*.trailer.md diff=mdtrailer'
+
+
+def repositories():
+    """The git repositories, packages excluded, that hold a trackable file."""
+    tops, packages = roots()
+    found = []
+    for top in tops:
+        for folder, dirs, names in os.walk(top):
+            here = Path(folder)
+            dirs[:] = [d for d in dirs if d not in PRUNE and here / d not in packages]
+            if any(n.endswith(SUFFIX) for n in names):
+                repo = git('-C', folder, 'rev-parse', '--show-toplevel', check=False)
+                if repo and repo not in found and not any(p == Path(repo) or p in Path(repo).parents
+                                                          for p in packages):
+                    found.append(repo)
+    return found
+
+
+def git_setup():
+    repos = repositories()
+    merge = shutil.which('mdtrack')
+    cat = shutil.which('mdtrailer') and 'mdtrailer cat' or shutil.which('mdtrack') and 'mdtrack cat'
+    if repos and not merge:
+        print(f'note: mdtrack is not installed, no merge driver for trackable files: {INSTALL["mdtrack"]}')
+    if repos and not cat:
+        print(f'note: neither mdtrailer nor mdtrack is installed, git diff shows trailers: {INSTALL["mdtrailer"]}')
+    for repo in repos:
+        shown = repo.replace(str(Path.home()), '~', 1)
+        changes = []
+        if merge and not git('-C', repo, 'config', 'merge.mdtrack.driver', check=False):
+            changes.append('merge driver')
+        attrs = Path(repo) / '.gitattributes'
+        lines = attrs.read_text().split('\n') if attrs.exists() else []
+        if cat and (git('-C', repo, 'config', 'diff.mdtrailer.textconv', check=False) != cat
+                    or ATTR_DIFF not in lines):
+            changes.append(f'diff driver ({cat})')
+        if not changes:
+            continue
+        print(f'set {shown}: {", ".join(changes)}')
+        if merge:
+            out = subprocess.run(['mdtrack', 'git-setup', repo], capture_output=True, text=True)
+            if out.returncode:
+                raise Error(f'mdtrack git-setup {repo}: {out.stderr.strip()}')
+        if cat:
+            git('-C', repo, 'config', 'diff.mdtrailer.textconv', cat)
+            lines = attrs.read_text().split('\n') if attrs.exists() else []
+            if ATTR_DIFF not in lines:
+                have = attrs.read_text() if attrs.exists() else ''
+                attrs.write_text(have + ('' if not have or have.endswith('\n') else '\n') + ATTR_DIFF + '\n')
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help', 'help'):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    command, rest = argv[0], argv[1:]
+    try:
+        if command == 'mv':
+            return mv(rest)
+        if command == '--setup-git' and not rest:
+            return git_setup()
+        raise Error(f'unknown command {command!r} (mv)')
+    except Error as error:
+        print(f'ws document: {error}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

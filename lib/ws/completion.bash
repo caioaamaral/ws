@@ -15,7 +15,7 @@ _ws_root() {
 }
 
 _ws_commands() {  # _ws_commands <in a workspace: 0|1>
-  local command list=(ls activate exec new setup ide config help)
+  local command list=(ls activate exec new document setup ide config help)
   (($1)) && list+=(deactivate claude manifest housekeeping ci)
   for command in "${list[@]}"; do
     [[ $command == setup || $command == help || -x $_WS_LIB/ws-$command ]] && echo "$command"
@@ -136,6 +136,11 @@ _ws_complete() {
           sync) ((position == 2)) && COMPREPLY=($(compgen -W '--check' -- "$current")) ;;
         esac
       fi
+      ;;
+    document)
+      if ((position == 1)); then COMPREPLY=($(compgen -W $'mv\n--help' -- "$current"))
+      elif [[ $current == -* ]]; then COMPREPLY=($(compgen -W '--dry-run' -- "$current"))
+      else COMPREPLY=($(compgen -f -- "$current")); fi
       ;;
     housekeeping)
       ((inside)) && COMPREPLY=($(compgen -W $'--check\n--help' -- "$current"))

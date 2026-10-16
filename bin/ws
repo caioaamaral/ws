@@ -10,8 +10,9 @@
 # current folder. A workspace is a folder holding .ws/config.
 # Each command is the executable lib/ws/ws-<command>; its second line ("# ws: <summary>") is what `ws help` shows.
 # `ws setup` also installs the built-in templates (the package's templates/) into ~/.local/share/ws/templates, where
-# ws reads them; `ws setup <command>` runs a command's one-time setup (`ws-<command> --ws-setup`) and records it; a command whose
-# file holds the line "# ws-needs-setup" runs only once set up.
+# ws reads them, and sets git up for trackable files (ws-document --setup-git). `ws setup <command>` runs a command's
+# one-time setup (`ws-<command> --ws-setup`) and records it; a command whose file holds the line "# ws-needs-setup"
+# runs only once set up.
 
 set -euo pipefail
 
@@ -27,7 +28,7 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}"
 INSTALLED="$STATE/ws/installed"
 PROG=$(basename "$0")
 
-ANYWHERE=(ls activate exec new setup ide config help)
+ANYWHERE=(ls activate exec new document setup ide config help)
 IN_WORKSPACE=(deactivate claude manifest config housekeeping ci ide)
 
 # Commands that are gone: one line naming the replacement, exit 2.
@@ -51,7 +52,7 @@ removed() {
 
 summary() {
   case $1 in
-    setup) echo "install ws, its completion, the lint links and the built-in templates; a command's one-time setup; 'setup wcd' prints wcd" ;;
+    setup) echo "install ws, its completion, the lint links, the built-in templates and git's drivers for trackable files; a command's one-time setup; 'setup wcd' prints wcd" ;;
     help) echo "this help" ;;
     *) [[ -f $LIB/ws-$1 ]] && sed -n '2s/^# ws: //p' "$LIB/ws-$1" ;;
   esac
@@ -154,6 +155,13 @@ install_templates() {  # copies the package's templates/ to WS_DATA/templates, r
   fi
 }
 
+setup_trackable() {  # git's merge and diff drivers for trackable files, in each repository that holds one
+  local out
+  echo "$PROG setup: trackable files"
+  out=$("$LIB/ws-document" --setup-git) || { echo "$out" | sed 's/^/  /'; return 1; }
+  if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md"; fi
+}
+
 setup_command() {
   local command=$1
   exists "$command" && [[ -x $LIB/ws-$command ]] || { echo "$PROG setup: no command '$command'" >&2; exit 2; }
@@ -169,6 +177,7 @@ setup() {
   if [[ $# -eq 0 ]]; then
     install_links
     install_templates
+    setup_trackable
     local command pending=()
     for command in "$LIB"/ws-*; do
       command=${command##*/ws-}
@@ -182,7 +191,8 @@ setup() {
   case $1 in
     -h|--help)
       echo "usage: $PROG setup              install the ws link, its completion, the lint-* links and the built-in"
-      echo "                                templates (~/.local/share/ws/templates); idempotent"
+      echo "                                templates (~/.local/share/ws/templates) and git's drivers for trackable"
+      echo "                                files; idempotent"
       echo "       $PROG setup <command>... a command's one-time setup"
       echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
       return ;;
