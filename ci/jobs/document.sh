@@ -134,6 +134,13 @@ for kind in report check issue adr plan; do mkdir -p "$i/mdquill/kinds/$kind"; d
 printf 'kind: check\nextends: report\n' >"$i/mdquill/kinds/check/kind.yaml"
 write() { run $with env WS_TARGET="$w" "$document" write "$@"; }
 
+# The setup guards the folder roles' kinds and their variants in the instance's scope, and leaves the others open.
+run $with "$document" --setup >/dev/null
+via() { git config -f "$i/mdquill/config" "kind.$1.via"; }
+[[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && $(via check) == 'ws document write' &&
+  -z $(via issue) && -z $(via adr) ]] || fail "the setup guards plan, report and check only: $(cat "$i/mdquill/config" 2>&1)"
+[[ -z $(run $with "$document" --setup) ]] || fail 'the guards a second time change nothing'
+
 out=$(write report reach --package arm --kind check)
 r=$w/experiments/arm/reach
 [[ -f $r/report-reach.trailer.md && -x $r/run.sh ]] && grep -q '^kind: check$' "$r/report-reach.trailer.md" &&
@@ -151,5 +158,5 @@ write issue slow-grip --package arm >/dev/null && write issue loose-grip --packa
   fail "write: issues numbered in turn: $(ls "$w/issues/arm" 2>&1)"
 run $without env WS_TARGET="$w" "$document" write issue x --package arm >/dev/null 2>&1 && fail 'write without mdquill is refused'
 
-((status)) || echo "   mv (folder, file to trackable, refusals), lint through mdtrailer cat, the setup, write (roles, templates, kinds) checked"
+((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds) checked"
 exit $status
