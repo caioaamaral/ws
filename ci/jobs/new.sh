@@ -2,7 +2,8 @@
 # `ws new`: creates a workspace of each kind from the built-in template workspace/ (this package's, copied into a
 # temporary data folder as ws setup installs it, with an empty instance) into a temporary folder (no plugins, no
 # bootstrap), with the kind's files only (.ws/config and .ws/manifest, no .ws.conf), every placeholder filled, no
-# file overwritten on a second run, and the bootstrap commands printed. Kind packages: no env.sh, no COLCON_IGNORE,
+# file overwritten on a second run, the bootstrap commands printed, and the allow rules (ws_allow_rules) written; ws
+# setup adds them to existing workspaces once. Kind packages: no env.sh, no COLCON_IGNORE,
 # the template's folders still made, no bootstrap and no --buildconf needed.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
@@ -36,6 +37,8 @@ for kind in autoproj unreal-dev packages; do
   else
     [[ -e $dir/env.sh ]] && fail "$kind: env.sh written"
   fi
+  python3 -c 'import json, sys; assert "Bash(ws claude:*)" in json.load(open(sys.argv[1]))["permissions"]["allow"]' \
+    "$dir/.claude/settings.json" 2>/dev/null || fail "$kind: .claude/settings.json does not allow Bash(ws claude:*)"
   [[ -e $dir/.ws/config.template ]] && fail "$kind: .ws/config.template copied as is"
   [[ -e $dir/.ws.conf ]] && fail "$kind: a legacy .ws.conf written"
   grep -rln '{{' "$dir" | sed 's/^/   FAIL: placeholder or marker left in /' | grep . && status=1
@@ -81,5 +84,20 @@ grep -q 'Nothing to bootstrap' <<<"$out" && ! grep -qE 'git clone|autoproj_boots
 "$ws" new test/t --kind other --path "$sandbox/bad" --no-plugins >/dev/null 2>&1 && fail 'unknown kind accepted'
 "$ws" new test/t --kind autoproj --path "$sandbox/dry" --no-plugins --no-bootstrap --dry-run >/dev/null 2>&1
 [[ -e $sandbox/dry ]] && fail '--dry-run wrote files'
-((status)) || echo '   ws new: the three kinds, placeholders, no overwrite, bootstrap commands, dry run checked'
+# ws setup adds the allow rules to each workspace it finds, once, keeping the rules already there.
+h=$sandbox/h ws1=$WS_HOME/g/one ws2=$WS_HOME/two
+mkdir -p "$h" "$ws1/.ws" "$ws2/.ws" "$ws2/.claude"
+git config -f "$ws1/.ws/config" workspace.name one && git config -f "$ws2/.ws/config" workspace.name two
+printf '{\n  "permissions": {\n    "allow": [\n      "Bash(make:*)"\n    ]\n  }\n}\n' >"$ws2/.claude/settings.json"
+setup() { env -u XDG_DATA_HOME -u XDG_BIN_HOME -u XDG_STATE_HOME -u BASH_COMPLETION_USER_DIR HOME="$h" \
+  "$ws" setup 2>&1; }
+out=$(setup) || fail "ws setup: $out"
+grep -q "add .*g/one/.claude/settings.json" <<<"$out" && grep -q "add .*two/.claude/settings.json" <<<"$out" ||
+  fail "ws setup does not add the allow rules to each workspace ($out)"
+allow=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["permissions"]["allow"])' \
+  "$ws2/.claude/settings.json")
+[[ $allow == "['Bash(make:*)', 'Bash(ws claude:*)']" ]] || fail "ws setup drops the rules already there ($allow)"
+out=$(setup)
+grep -q 'add ' <<<"$out" && fail "a second ws setup adds the rules again ($out)"
+((status)) || echo '   ws new: the kinds, placeholders, no overwrite, bootstrap commands, dry run, allow rules checked'
 exit $status
