@@ -531,11 +531,36 @@ def mdquill_setup():
                 Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'mdquill')
     config = home / 'config'
     dirs = git('config', '-f', str(config), '--get', 'lookup.dirs', check=False).split() if config.exists() else []
-    if MDQUILL_DIR in dirs:
+    if MDQUILL_DIR not in dirs:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        git('config', '-f', str(config), 'lookup.dirs', ' '.join((dirs or ['.mdquill']) + [MDQUILL_DIR]))
+        print(f'set {str(config).replace(str(Path.home()), "~", 1)}: [lookup] dirs += {MDQUILL_DIR}')
+    return guard_folder_kinds()
+
+
+def guard_folder_kinds():
+    """`[kind "<k>"] via = ws document write` in the instance's scope for the kinds of its folder roles (a plan, a
+    report) and every kind there that extends one (a check report): started with `mdquill write` alone, such a
+    document would miss its place, its template's other files and `mdtrack init`. mdquill matches a guard on the
+    kind's own name, so a variant added later is guarded at the next `ws setup`."""
+    scope = WS_HOME / MDQUILL_DIR
+    if not (WS_HOME / '.ws' / 'config').is_file():
         return 0
-    config.parent.mkdir(parents=True, exist_ok=True)
-    git('config', '-f', str(config), 'lookup.dirs', ' '.join((dirs or ['.mdquill']) + [MDQUILL_DIR]))
-    print(f'set {str(config).replace(str(Path.home()), "~", 1)}: [lookup] dirs += {MDQUILL_DIR}')
+    bases = {common('ws_role_get', role, 'kind') for role in common('ws_roles').split()
+             if common('ws_role_get', role, 'shape') == 'folder'} - {''}
+    kinds = set(bases)
+    if bases and (scope / 'kinds').is_dir():
+        for folder in sorted((scope / 'kinds').iterdir()):
+            fields = known(folder.name, scope.parent, [scope]) or {}
+            if bases & set(fields.get('extends') or []):
+                kinds.add(folder.name)
+    config = scope / 'config'
+    for kind in sorted(kinds):
+        if config.is_file() and git('config', '-f', str(config), f'kind.{kind}.via', check=False) == VIA:
+            continue
+        scope.mkdir(parents=True, exist_ok=True)
+        git('config', '-f', str(config), f'kind.{kind}.via', VIA)
+        print(f'set {str(config).replace(str(Path.home()), "~", 1)}: [kind "{kind}"] via = {VIA}')
     return 0
 
 

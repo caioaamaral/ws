@@ -192,7 +192,8 @@ setup() {
     -h|--help)
       echo "usage: $PROG setup              install the ws link, its completion, the lint-* links and the built-in"
       echo "                                templates (~/.local/share/ws/templates), git's drivers for trackable"
-      echo "                                files and .ws/mdquill in mdquill's [lookup] dirs; idempotent"
+      echo "                                files, .ws/mdquill in mdquill's [lookup] dirs and the folder roles' kind"
+      echo "                                guards (~/ws/.ws/mdquill/config); idempotent"
       echo "       $PROG setup <command>... a command's one-time setup"
       echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
       return ;;
