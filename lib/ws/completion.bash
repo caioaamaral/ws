@@ -173,7 +173,7 @@ _ws_complete() {
     claude)
       ((inside)) || return
       if ((position == 1)); then
-        COMPREPLY=($(compgen -W $'list\nentrypoint\nrefresh\nfork\nresume\ncontext\nscope\nbrief\npeers\nrename\nrelocate\nrm\nprune' -- "$current"))
+        COMPREPLY=($(compgen -W $'list\nentrypoint\nrefresh\nrequest\nhandoff\nfork\nresume\ncontext\nscope\nbrief\npeers\nrename\nrelocate\nrm\nprune' -- "$current"))
       elif [[ $command == relocate ]]; then
         if [[ $current == -* ]]; then
           COMPREPLY=($(compgen -W $'--dry-run\n--rename-sessions' -- "$current"))
@@ -201,6 +201,26 @@ _ws_complete() {
           esac
         elif [[ $previous == --session ]]; then
           COMPREPLY=($(compgen -W "$(_ws_sessions "$root" all)" -- "$current"))
+        fi
+      elif [[ $current == -* && $command == list ]]; then
+        COMPREPLY=($(compgen -W $'--stale\n--json\n--all' -- "$current"))
+      elif [[ $current == -* && $command == fork ]]; then
+        COMPREPLY=($(compgen -W $'--name\n--goal\n--paths\n--handoff\n--prompt\n--start\n--print' -- "$current"))
+      elif [[ $command == fork && $previous == --handoff ]]; then
+        COMPREPLY=($(cd "$root" && compgen -f -- "${current:-.ws/agents/handoffs/}"))
+      elif [[ $command == request ]]; then
+        if [[ $current == -* ]]; then
+          COMPREPLY=($(compgen -W $'--now\n--done\n--decline\n--take\n--back\n--reason\n--by\n--list\n--json\n--hook' -- "$current"))
+        elif [[ $previous == --done || $previous == --decline || $previous == --take || $previous == --back ]]; then
+          COMPREPLY=($(compgen -W "$(cd "$root/.ws/agents/requests" 2>/dev/null && ls */*.md 2>/dev/null | sed -n 's|^.*/\(.*\)\.md$|\1|p')" -- "$current"))
+        elif ((position == 2)); then
+          COMPREPLY=($(compgen -W "$(_ws_sessions "$root" all)" -- "$current"))
+        fi
+      elif [[ $command == handoff ]]; then
+        if [[ $current == -* ]]; then
+          COMPREPLY=($(compgen -W $'--list\n--json\n--take\n--back\n--decline\n--reason\n--by' -- "$current"))
+        elif [[ $previous == --take || $previous == --back || $previous == --decline ]]; then
+          COMPREPLY=($(compgen -W "$(ls "$root/.ws/agents/handoffs" "$root/.claude/handoffs" 2>/dev/null | sed -n 's/\.md$//p' | grep -vx README)" -- "$current"))
         fi
       elif [[ $current == -* && $command == prune ]]; then
         COMPREPLY=($(compgen -W $'--days\n--done\n--yes' -- "$current"))
