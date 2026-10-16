@@ -11,6 +11,7 @@ adds what is specific to it.
 - [Where knowledge lives](#where-knowledge-lives)
 - [Sessions: entrypoints and forks](#sessions-entrypoints-and-forks)
   - [Sessions running alongside](#sessions-running-alongside)
+  - [Requests between sessions](#requests-between-sessions)
   - [The brief](#the-brief)
 - [Daily workflow](#daily-workflow)
 - [The ws claude command](#the-ws-claude-command)
@@ -19,6 +20,7 @@ adds what is specific to it.
 - [What Claude Code can read from .claude](#what-claude-code-can-read-from-claude)
   - [The ws plugins](#the-ws-plugins)
   - [Hooks](#hooks)
+- [For tools: the JSON list, requests and handoffs](#for-tools-the-json-list-requests-and-handoffs)
 - [Files](#files)
 
 ## The idea
@@ -135,6 +137,45 @@ done session holds no files, so it is no one's peer; on each prompt the hook tel
 gives it a new goal (`ws claude scope --goal ...`, which clears the done state) or closes it, and
 `ws claude prune --done` removes the done forks once they have exited. Entrypoints are never done.
 
+### Requests between sessions
+
+A **request** is one session asking for work that another session will do. A message sent with `SendMessage` reaches
+only a session that runs; a request waits in a file until its session comes back, so nothing is lost when the peer
+is closed. A new session asked from inside a session is a handoff instead.
+
+- **A request for an existing session:** `ws claude request <session> "<text>"` writes
+  `<workspace>/.ws/agents/requests/<session>/<id>.md`. When the session next starts or is resumed, a `SessionStart`
+  hook of the `ws` plugin (`ws claude request --hook`) adds the request to its context and marks it taken. The session
+  tells the user what it asks, proposes the work, starts once the user agrees, and closes it: `ws claude request
+  --done <id>` at the end, `--decline <id> --reason "<why>"` if it will not be done. Chosen because nothing runs
+  without the user, and it works with no editor or window open. A request for a running session is refused, since
+  `SendMessage` reaches it at once; one for an entrypoint too, since entrypoints are never worked in. A fork whose
+  goal is done still gets its requests, and decides with the user: it takes one by giving itself a new goal, or
+  declines it with the reason the hook hands it, which tells the asker to ask a new fork through a handoff (`ws claude
+  fork <entrypoint> <topic> --prompt`). An open request (pending or taken) is kept until it is answered, whatever its
+  age. A request left taken when its session ends stays taken, and is given again at the next start.
+- **A new session:** `ws claude fork` run from inside a Claude Code session (Claude Code sets
+  `CLAUDE_CODE_SESSION_ID`) does not start Claude: a session cannot open an interactive Claude Code in its own place.
+  It writes a handoff for the fork where the instance's handoff role says (`role.handoff.path`,
+  `.ws/agents/handoffs/<package>-<topic>.md`; `<topic>.md` for the workspace's own entrypoint), with the fork's name,
+  entrypoint, topic, goal and bounds in its frontmatter, or adds them to the one given with `--handoff`; it prints the
+  command that starts it and records nothing else. A window offers the handoff as soon as it is written, so it is
+  whole then: the brief comes in the same call, with `--prompt` (`--prompt -` reads it from stdin) or in a file
+  written first and passed with `--handoff`, and a fork asked with neither is refused. The handoff is never filled in
+  afterwards: a session started from it at once would read only its title. The user runs the command, or a tool that
+  watches the handoffs (an editor window) offers to: `ws claude handoff --list` shows them, `--take`, `--back` and
+  `--decline` change their state, and `fork --handoff` marks one started. `--start` starts Claude anyway; entrypoint
+  setups (`WS_SETUP`) are not affected.
+- **`--now`:** marks a request as urgent: a tool that watches the requests resumes the session at once instead of
+  waiting for the user to. Without such a tool, it waits like any other.
+
+`ws claude request --list` shows the open requests (pending or taken). Requests done or declined are deleted when a
+new one is written, once they were closed longer ago than Claude Code keeps transcripts (`cleanupPeriodDays`, 30 days
+by default, read from the workspace's `.claude/settings.local.json`, its `settings.json`, then the user's): a request
+lives as long as the sessions it names. A workspace can keep them for less, never more, with
+`claude.requests-kept-days` in its `.ws/config`. A renamed session's requests move with it. These are not the
+refresh requests of entrypoints (`ws claude refresh --request`), which live in `sessions.json`.
+
 ### The brief
 
 A session's **brief** says where its goal stands (what is done, what is next) and the questions it waits on, so a
@@ -192,6 +233,8 @@ checks it and prints version 2 also for a file of version 1, written by hand by 
 ws claude list                                                # what exists, what is running or stale
 ws -C robots-sim claude fork robots-sim/renderer shape-setters   # start: robots-sim/renderer:shape-setters
 ws -C robots-sim claude fork robots-sim sonar-plan --handoff .claude/handoffs/sonar-plan.md   # start from a handoff
+ws -C robots-sim claude fork robots-sim lidar-topic --prompt "Rename the lidar topic"        # or from a sentence
+ws claude request robots-sim:sonar-plan "The map format moved to docs/map.md"  # for a session not running now
 ws claude peers robots-sim:sonar-plan                          # who runs alongside it, and what for
 # ... work ...
 ws claude resume robots-sim/renderer:shape-setters             # come back to it later
@@ -204,7 +247,8 @@ found, the architecture map, a new ADR), with the `ws:wrap-up` skill. The next f
 version as soon as it reads a file of the package. If the task made what the entrypoint captured at setup wrong, the
 skill also records a refresh request; `ws claude fork` then offers the refresh.
 
-Handoffs (briefs a new session starts from) live where that session starts: `<workspace>/.claude/handoffs/`. The
+Handoffs (briefs a new session starts from) live where that session starts: `<workspace>/.ws/agents/handoffs/` (the
+handoff role's path), and, until they are moved there, `<workspace>/.claude/handoffs/`; `ws` reads both. The
 fork started from one (`ws claude fork --handoff`) archives it when it
 marks its goal done (`ws claude scope --done`); archive by hand a handoff no fork was started from
 ([workspace-content](workspace-content.md#done-documents-are-archived)): a done document is never deleted.
@@ -218,11 +262,13 @@ another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
 
 | Command | What it does |
 | --- | --- |
-| `ws claude list` | Every session: name, kind (entrypoint, marked when it needs a refresh; fork of which entrypoint; legacy), state (running, active in the last 3 days, stale, or `done <date>` for a fork whose goal is done), last write, size. `--stale` shows only what could be pruned. |
+| `ws claude list` | Every session: name, kind (entrypoint, marked when it needs a refresh; fork of which entrypoint; legacy), state (running, active in the last 3 days, stale, or `done <date>` for a fork whose goal is done), last write, size. `--stale` shows only what could be pruned. `--all` lists every workspace `ws ls` finds, and needs no active workspace. `--json` prints it for tools ([For tools](#for-tools-the-json-list-requests-and-handoffs)). |
 | `ws claude entrypoint add <package>` | Creates the package entrypoint (`workspace` creates the workspace entrypoint). `--session <id>` registers an existing session instead. |
 | `ws claude refresh [<entrypoint>...]` | Recreates the named entrypoints from the current files, in parallel, deletes their old sessions and clears their refresh requests. Without a name, lists the pending refresh requests. `--request "<why>" [<entrypoint>]` records one (default: the entrypoint of the fork it runs in); `--hook` is the `SessionStart` hook form. |
 | `ws claude entrypoint remove <name>` | Stops treating a session as an entrypoint (the session is kept). |
-| `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. Extra arguments go to `claude`. |
+| `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. `--prompt "<text>"` (`-` reads stdin) is the first message: its first line is the goal unless `--goal` or `--handoff` gives one, and with `--handoff` it follows the handoff line. Run from inside a session, it writes a handoff for the fork instead of starting Claude, and needs `--prompt` or `--handoff` to make it whole ([Requests between sessions](#requests-between-sessions)); `fork --handoff` marks such a handoff started; `--start` starts it anyway, `--print` prints the command and records nothing. Options `ws` does not know go to `claude`; a plain sentence after the topic is refused, with a hint to use `--prompt`. |
+| `ws claude request <session> "<text>"` | Leaves a request for a session that is not running, taken at its next start ([Requests between sessions](#requests-between-sessions)); `--now` asks for it to be resumed at once. `--list [--json]` shows the open requests; `--done <id>`, `--decline <id> [--reason <why>]` close one; `--take <id> [--by <who>]` marks a pending one taken, `--back <id> [--reason <why>]` puts a taken one back; `--hook` is the `SessionStart` hook form. |
+| `ws claude handoff` | The handoffs asked for new sessions from inside a session ([Requests between sessions](#requests-between-sessions)): `--list [--json]` the open ones whose fork has not started, with their start command; `--take <handoff> [--by <who>]`, `--back <handoff> [--reason <why>]`, `--decline <handoff> [--reason <why>]`, by name or path. |
 | `ws claude resume <session>` | Resumes a session by name, id or id prefix. |
 | `ws claude context <session>` | What a session knows and where each piece comes from: instructions recorded in its transcript, what a new session would load now (CLAUDE.md chain, rules and their paths, the memory index), memory files read or written, files read and edited, context size. |
 | `ws claude scope [<session>]` | Shows or sets a session's goal (`--goal`) and bounds (`--paths` adds globs, `--drop-paths` removes some, `--set-paths` replaces them, `--reset-paths` goes back to the entrypoint's); without a session, the one it runs in (`$CLAUDE_CODE_SESSION_ID`). `--done` marks its goal reached and archives its handoff; a new `--goal` clears it. |
@@ -230,7 +276,7 @@ another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
 | `ws claude peers [<session>]` | The running sessions whose bounds overlap a session's, with their goals; `--hook` is the hook form. |
 | `ws claude rename <old> <new>` | Renames an entrypoint or a fork, in the registry, in its transcript and its brief (refuses running sessions, with the way round: close, rename, resume, or `/rename` from inside; and taken names). |
 | `ws claude relocate <old-root> <new-root>` | After a workspace folder moved, with none of its sessions running: renames its Claude project folder, rewrites the `cwd` of every transcript record and the absolute paths in `sessions.json`; `--rename-sessions` also maps old names to the Docker scheme; `--dry-run` shows it. Per-folder trust in `~/.claude.json` is not moved: Claude asks again. |
-| `ws claude rm <session>` | Deletes a session (asks first; refuses entrypoints and running sessions). |
+| `ws claude rm <session>` | Deletes a session (asks first; refuses entrypoints and running sessions). A fork quit before its first message has no transcript, only its entry in `sessions.json`: `rm` drops that entry. Until then `list --json` shows it with `transcript` false, so a tool can mark it never started. |
 | `ws claude prune` | Deletes stale forks (`--days`, default 14) and legacy sessions (asks first). `--done` deletes instead the done forks that are no longer running. |
 
 Session transcripts are in `~/.claude/projects/<start folder>/<id>.jsonl`; running sessions are listed by Claude Code
@@ -326,8 +372,122 @@ its `settings.json` holds none:
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` | The session's goal, bounds and peers, and how to keep its brief; the refresh requests of its entrypoint. |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+
+## For tools: the JSON list, requests and handoffs
+
+Tools that show the sessions, such as an editor extension, read `ws claude list --json`, the request files and the
+handoff files rather than the registry and Claude Code's files. So the terminal and the tool always agree, and the
+rules (names, bounds, what counts as running) stay in one place. This section is the contract they rely on: fields
+are added, never renamed or dropped without a new `version`.
+
+### The JSON list
+
+`ws [-C <workspace>] claude list --json [--all]` prints one object. Without `--all` it covers one workspace; with
+`--all` every workspace `ws ls` finds. Times are ISO 8601 in UTC, ending in `Z`.
+
+```json
+{
+  "version": 1,
+  "generated": "2026-10-11T14:02:11Z",
+  "workspaces": [
+    {
+      "name": "robots-sim",
+      "path": "/home/me/ws/robots/robots-sim",
+      "group": "robots",
+      "kind": "autoproj",
+      "entrypoints": [
+        {
+          "name": "robots-sim/renderer", "id": "743b3b3f-...", "tag": null,
+          "needsRefresh": 0, "missing": false,
+          "session": {"...": "a session object; null when missing"},
+          "forks": [{"...": "session objects, the most recent first"}]
+        }
+      ],
+      "sessions": [{"...": "sessions that are no entrypoint nor fork of one: kind session or legacy"}],
+      "requests": [{"...": "the open requests (pending and taken), as `request --list --json` prints them"}],
+      "handoffs": [{"...": "the open handoffs asked for new sessions, as `handoff --list --json` prints them"}]
+    }
+  ]
+}
+```
+
+- **A workspace:** `path` is absolute; `group` and `kind` are `null` when `.ws/config` sets none. A workspace whose
+  registry cannot be read appears as `{"name", "path", "error"}` only, so it does not hide the others.
+- **An entrypoint:** `needsRefresh` counts its refresh requests; `missing` means its session's transcript is gone.
+
+A session object:
+
+| Field | Value |
+| --- | --- |
+| `id` | the session id (a uuid) |
+| `name` | `<workspace>[/<package>][:<topic>]`, or null; a name given with `/rename` wins over the registry's |
+| `kind` | `entrypoint`, `fork`, `session` (not in the registry) or `legacy` (started in a subfolder) |
+| `entrypoint` | the fork's entrypoint, else null |
+| `entrypointInferred` | true when the fork is not in the registry and its entrypoint was found from the transcript |
+| `goal` | the goal from the registry, or null (always null for an entrypoint) |
+| `paths` | the bounds in force: declared, else inherited from the entrypoint; `[]` for a legacy session |
+| `pathsDeclared` | true when the session declared its bounds itself |
+| `handoff` | the handoff it started from, relative to the workspace root, or null |
+| `prompt` | the first message given with `fork --prompt`, or null |
+| `done` | the date its goal was marked done, or null |
+| `state` | `busy`, `idle`, `waiting` (stopped for the user), `not-running`; `unknown` when Claude Code's file has no status; a value Claude Code adds later passes through |
+| `waitingFor` | what a `waiting` session waits for, as Claude Code writes it, else null |
+| `pid` | the Claude Code process, or null |
+| `statusUpdatedAt` | when Claude Code last changed the state, or null |
+| `lastActivity` | the transcript's last change; for a fork with no transcript, the date it was recorded |
+| `sizeBytes` | the transcript's size, 0 without one |
+| `transcript` | false for a fork started but not yet past its first message (Claude Code writes the transcript then); when it is not running either, it was quit before one: never started, `rm` drops it |
+| `pending` | the number of requests still pending for it (matched by its name) |
+| `peers` | for a running session, the running sessions whose bounds overlap: `{"id", "name", "state", "workspace"}`, `workspace` null when it is the same; `[]` otherwise |
+
+The state comes from the file Claude Code keeps for each running process, `~/.claude/sessions/<pid>.json` (its
+`status`, `waitingFor` and `statusUpdatedAt`). That file is not documented by Claude Code, so a release may change
+it; `ws` passes unknown values through rather than guessing.
+
+### Request files
+
+Each request is `<workspace>/.ws/agents/requests/<stem>/<id>.md`, the stem the session's name as for briefs (`/` as
+`__`, `:` as `--`), the id the time it was asked, in UTC, and four random hex digits (`20261013T101500Z-a1b2`). Its
+fields are in the frontmatter, its text, as written, is the body:
+
+```markdown
+---
+for: robots-sim/renderer:shadows
+from: robots-sim:sonar-plan
+asked: 2026-10-13T10:15:00Z
+state: taken
+now: false
+title: The map format moved to docs/map.md.
+taken: 2026-10-13T11:02:00Z
+taken_by: e348bd54-...
+---
+The map format moved to docs/map.md.
+```
+
+- **`for`:** the session's name; **`from`:** the asking session's name, `null` when a person ran the command.
+- **`state`:** `pending`, then `taken`, then `done` or `declined`. Each state change writes its time: `asked`, then
+  `taken` (with `taken_by`: the session id, or `pid <n>` for a tool), `done` or `declined`. `--back` removes `taken`
+  and `taken_by`; `--back` and `--decline` add `reason`, one line.
+- **`title`:** the text's first line, cut at 80 characters. A value YAML would read otherwise (with `: `, ` #`, a
+  leading special character) is written as a JSON string.
+- **Writing:** only `ws claude request` writes them: a new file is written as `.<id>.md.tmp-<pid>` and renamed to
+  `<id>.md`, so a watcher of `*.md` never reads half a file.
+- **Changing:** a state change holds the request's lock (`.<id>.lock` beside it) while it reads and checks the
+  state, then renames the new version over the file. Two tools racing to `--take` one cannot both win: the second
+  is refused (exit status 1).
+- **Who takes what:** the `SessionStart` hook gives a session its requests that are pending or taken, so a `--now`
+  request that a tool took before resuming the session still reaches it.
+
+### Handoff files
+
+A handoff asked from inside a session has the same kind of frontmatter: `from`, `for` (the fork's name),
+`entrypoint`, `topic`, `goal`, `paths` (a JSON list), `asked`, `state` (`pending`, `taken`, `started`, `declined`),
+with `taken`, `taken_by`, `started`, `declined` and `reason` as they are set. `handoff --list --json` and `list --json`
+add `name` (the file's stem), `path` and `command`, the exact line that starts the fork
+(`ws -C <workspace root> claude fork <entrypoint> <topic> --handoff <path> ... --start`; `--start` so the line starts
+Claude even in a terminal that belongs to a session).
 
 ## Files
 
@@ -343,7 +503,8 @@ ws/                        # this package; ~/ws links bin, lib, scripts, ci, tem
 
 <workspace>/
 ├── CLAUDE.md              # workspace instructions, loaded by every session
-├── .ws/                   # config (name, kind, group: ws config), manifest (packages/: ws manifest)
+├── .ws/                   # config (name, kind, group: ws config), manifest (packages/: ws manifest), agents/
+│                          # (requests/<session>/<id>.md, handoffs/, briefs/, written by `ws claude`)
 └── .claude/
     ├── README.md          # what is specific to this workspace; links here
     ├── rules/             # context loaded by path

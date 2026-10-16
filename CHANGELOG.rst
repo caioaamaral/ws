@@ -30,3 +30,6 @@ Added
 - ``ws claude brief``: a session keeps the brief of its goal (done, next, the questions it leaves open) in
   ``.ws/agents/briefs/``, told how at every start; ``ws setup`` and ``ws new`` give every workspace the allow rule
   ``Bash(ws claude:*)``.
+- ``ws claude request``: a session asks another one, the request kept in ``.ws/agents/requests/`` and shown to it by
+  a hook at its next start or prompt; inside a session, ``ws claude fork`` writes a handoff in
+  ``.ws/agents/handoffs/`` for a ws window to offer; ``ws claude list --json`` for tools.
