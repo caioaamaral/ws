@@ -30,7 +30,23 @@ case $1 in
 esac
 EOF
 printf '#!/usr/bin/env bash\n[[ $1 == cat ]] && exec mdtrack cat "$2"\nexit 2\n' >"$tools/mdtrailer"
-chmod +x "$tools/mdtrack" "$tools/mdtrailer"
+# mdquill: kinds are the folders of the instance's scope (--json with their extends), write needs MDQUILL_VIA and
+# writes the frontmatter and title.
+cat >"$tools/mdquill" <<'EOF'
+#!/usr/bin/env bash
+scope=$HOME/ws/.ws/mdquill
+case $1 in
+  kinds) if [[ -z ${2:-} || $2 == --scopes ]]; then echo 'kind state scope'; ls "$scope/kinds"
+         elif [[ -d $scope/kinds/$2 ]]; then
+           base=$(sed -n 's/^extends: //p' "$scope/kinds/$2/kind.yaml" 2>/dev/null)
+           echo "{\"kind\": \"$2\", \"extends\": [${base:+\"$base\"}]}"
+         else echo "mdquill: $2 is not a kind here" >&2; exit 2; fi ;;
+  write) [[ ${MDQUILL_VIA:-} == 'ws document write' ]] || exit 1
+         printf -- '---\nkind: %s\n---\n\n# %s\n' "$2" "$4" >"$3"; printf 'wrote %s\n\nvoice: %s\n' "$3" "$2" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$tools/mdtrack" "$tools/mdtrailer" "$tools/mdquill"
 run() { env -i HOME="$home" WS_HOME="$home/ws" PATH="$1:/usr/bin:/bin" "${@:2}"; }
 with=$tools without=/nonexistent
 
@@ -94,5 +110,46 @@ out=$(run $with "$document" --setup)
 [[ -z $(run $with "$document" --setup) ]] || fail 'the git setup a second time changes nothing'
 [[ $(run $without "$document" --setup) == *'note: mdtrack is not installed'* ]] || fail 'the git setup without the tools says so'
 
-((status)) || echo "   mv (folder, file to trackable, refusals), lint through mdtrailer cat, the git setup checked"
+[[ $(git config -f "$home/.config/mdquill/config" lookup.dirs) == '.mdquill .ws/mdquill' ]] ||
+  fail "the setup adds .ws/mdquill to mdquill's [lookup] dirs"
+
+# write: the instance's roles, a report folder from its template, an issue file, every kind checked first.
+i=$home/ws/.ws
+mkdir -p "$i"
+git config -f "$i/config" role.report.path 'experiments/<package>/<name>/'
+git config -f "$i/config" role.report.kind report
+git config -f "$i/config" role.report.shape folder
+git config -f "$i/config" role.report.track true
+git config -f "$i/config" role.issue.path 'issues/<package>/<number>-<name>.md'
+git config -f "$i/config" role.issue.kind issue
+git config -f "$i/config" role.plan.path 'plans/<package>/<name>/'
+git config -f "$i/config" role.plan.kind plan
+git config -f "$i/config" role.plan.shape folder
+mkdir -p "$home/ws/templates/report" "$home/ws/templates/plan"
+printf '# {{name}}\n\n- [The report](report-{{name}}.trailer.md)\n' >"$home/ws/templates/report/README.md"
+printf -- '---\nkind: report\n---\n\n# {{name}}\n' >"$home/ws/templates/report/report-{{name}}.trailer.md"
+printf '#!/usr/bin/env bash\n' >"$home/ws/templates/report/run.sh" && chmod +x "$home/ws/templates/report/run.sh"
+printf -- '---\nkind: worklist\n---\n\n# {{name}}: work list\n' >"$home/ws/templates/plan/todo.trailer.md"
+for kind in report check issue adr plan; do mkdir -p "$i/mdquill/kinds/$kind"; done
+printf 'kind: check\nextends: report\n' >"$i/mdquill/kinds/check/kind.yaml"
+write() { run $with env WS_TARGET="$w" "$document" write "$@"; }
+
+out=$(write report reach --package arm --kind check)
+r=$w/experiments/arm/reach
+[[ -f $r/report-reach.trailer.md && -x $r/run.sh ]] && grep -q '^kind: check$' "$r/report-reach.trailer.md" &&
+  grep -q '^<!-- trailer v1$' "$r/report-reach.trailer.md" || fail "write: a report folder, its document a trackable check: $(ls -A "$r" 2>&1)"
+grep -q '(report-reach.trailer.md)' "$r/README.md" || fail 'write: the template files copied, {{name}} filled in'
+[[ $out == *'voice: check'* && $out != *wrote* ]] || fail "write prints mdquill's guidelines: $out"
+write report reach2 --package arm --kind adr >/dev/null 2>&1 && fail "write: a --kind that does not extend the role's is refused"
+[[ -e $w/experiments/arm/reach2 ]] && fail 'write: nothing is made when a kind is refused'
+write report reach --package arm >/dev/null 2>&1 && fail 'write: an existing document is refused'
+write report reach3 >/dev/null 2>&1 && fail 'write: <package> without --package is refused'
+out=$(write plan arm2 --package arm 2>&1) && fail 'write: a kind mdquill lacks is refused'
+[[ $out == *"no kind 'worklist'"* && ! -e $w/plans/arm/arm2 ]] || fail "write names the missing kind and makes nothing: $out"
+write issue slow-grip --package arm >/dev/null && write issue loose-grip --package arm >/dev/null
+[[ -f $w/issues/arm/0001-slow-grip.md && -f $w/issues/arm/0002-loose-grip.md ]] ||
+  fail "write: issues numbered in turn: $(ls "$w/issues/arm" 2>&1)"
+run $without env WS_TARGET="$w" "$document" write issue x --package arm >/dev/null 2>&1 && fail 'write without mdquill is refused'
+
+((status)) || echo "   mv (folder, file to trackable, refusals), lint through mdtrailer cat, the setup, write (roles, templates, kinds) checked"
 exit $status
