@@ -381,8 +381,8 @@ its `settings.json` holds none:
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
-| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
+| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry, brief and the name in `$CLAUDE_ENV_FILE`, also after a `ws claude rename`, where Claude Code gives the hook `$CLAUDE_ENV_FILE`), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 
 ## For tools: the JSON list, requests and handoffs
 
@@ -497,6 +497,28 @@ with `taken`, `taken_by`, `started`, `declined` and `reason` as they are set. `h
 add `name` (the file's stem), `path` and `command`, the exact line that starts the fork
 (`ws -C <workspace root> claude fork <entrypoint> <topic> --handoff <path> ... --start`; `--start` so the line starts
 Claude even in a terminal that belongs to a session).
+
+### Events for claude-metrics
+
+`ws claude` records what it does to sessions for the claude-metrics tool, which joins them to the transcripts: one
+JSON line per event in `<workspace>/metrics/raw/ws/<UTC day>.jsonl`, the workspace the command acts on (`~/ws`'s own
+for the instance's sessions). Each is one append of one line, after the folder is made; a failure to write never
+fails the command.
+
+```json
+{"time": "2026-10-16T18:27:40Z", "event": "fork", "workspace": "robots-sim", "session": "<the fork's id>",
+ "name": "robots-sim:docs", "entrypoint": "robots-sim", "entrypoint_session": "<its id>",
+ "handoff": ".ws/agents/handoffs/docs.md", "handoff_version": "<blob hash>", "goal": "...", "paths": ["docs/**"],
+ "inherited_lines": 214}
+```
+
+- **The events:** `fork` (a fork started, not one asked from inside a session, which is a handoff), `resume`, `scope`
+  (a new goal or bounds), `done` (`scope --done`), `refresh` (an entrypoint made again, with `old_session`),
+  `rename` (with `old_name`, from `ws claude rename` or a `/rename` the hook follows), `rm` (`started: false` for a
+  fork never started). Fields that do not apply are left out.
+- **`inherited_lines`:** the lines of the entrypoint's transcript when the fork copies it: the fork's own lines start
+  after them.
+- **`handoff_version`:** git's blob hash of the handoff (`git hash-object`), for a file git does not track too.
 
 ## Files
 

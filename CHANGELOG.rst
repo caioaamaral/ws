@@ -39,3 +39,6 @@ Added
 - ``~/ws`` is a workspace of kind ``instance``: ``ws`` finds it by name, its sessions, checks and housekeeping
   leave the workspaces nested in it out, and ``workspace.isolated`` keeps its ``CLAUDE.md`` and rules out of a
   workspace's sessions.
+- ``ws claude`` events: each fork, resume, scope, done, refresh, rename and rm is a JSON line in
+  ``<workspace>/metrics/raw/ws/<day>.jsonl``, for a metrics pipeline; the ``SessionStart`` hook gives a session's shell
+  commands its name, ``WS_SESSION_NAME``, which mdtrack and mdnotes (0.2.0 on) sign with.
