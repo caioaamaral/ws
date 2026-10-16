@@ -1,7 +1,7 @@
 # Scripts
 
 Plain executables shared by every workspace, grouped by purpose. Each one runs on its own (`--help` prints its
-usage); `ws` does not wrap them. `ws setup` links the three linters and renderers into `~/.local/bin` (on `PATH` on
+usage); `ws` does not wrap them. `ws bootstrap` links the three linters and renderers into `~/.local/bin` (on `PATH` on
 Ubuntu) under short names:
 
 | Name on `PATH` | Script |

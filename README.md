@@ -18,6 +18,7 @@ layout, the same commands and the same Claude Code setup.
   - [One active workspace per shell](#one-active-workspace-per-shell)
   - [Commands](#commands)
   - [Workspaces and groups](#workspaces-and-groups)
+  - [Workspaces as repositories](#workspaces-as-repositories)
   - [Roles and templates](#roles-and-templates)
   - [Writing and moving documents](#writing-and-moving-documents)
   - [The prompt](#the-prompt)
@@ -48,12 +49,19 @@ Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 ```sh
 for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
-~/ws/bin/ws setup        # links ws, its completion and the lint-* commands; installs the built-in templates;
+~/ws/bin/ws bootstrap    # links ws, its completion and the lint-* commands; installs the built-in templates;
                          # sets up trackable files and mdquill; adds the allow rules
 ws ls                    # the workspaces it finds
 ```
 
-`ws setup` says what it linked, and a second run changes nothing:
+On a new machine, one command clones an instance and every workspace it lists, then does the same (see
+[Workspaces as repositories](#workspaces-as-repositories)):
+
+```sh
+ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
+```
+
+`ws bootstrap` says what it linked, and a second run changes nothing:
 
 - **`~/.local/bin/ws`:** `ws` on `PATH` (Ubuntu's `~/.profile` adds `~/.local/bin`).
 - **`~/.local/share/bash-completion/completions/ws` and `wcd`:** the completion, loaded the first time `ws <TAB>` is
@@ -61,20 +69,23 @@ ws ls                    # the workspaces it finds
 - **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
   the skills use.
 - **`~/.local/share/ws/templates/`:** a copy of the package's `templates/`, the built-in templates `ws` reads (see
-  [Roles and templates](#roles-and-templates)); a new `ws setup` replaces it after an update.
+  [Roles and templates](#roles-and-templates)); a new `ws bootstrap` replaces it after an update.
 - **git's drivers for trackable files:** in each repository that holds a `*.trailer.md`, packages excluded (see
-  [Writing and moving documents](#writing-and-moving-documents)); run `ws setup` again after cloning such a
+  [Writing and moving documents](#writing-and-moving-documents)); run `ws bootstrap` again after cloning such a
   repository.
 - **`.ws/mdquill` in mdquill's `[lookup] dirs`:** so `mdquill` finds the kinds of a workspace and of the instance
   in their `.ws/mdquill/` alone; and in `~/ws/.ws/mdquill/config`, the guards that send `mdquill write` of a plan or
   a report to `ws document write`.
 - **`Bash(ws claude:*)` in each workspace's `.claude/settings.json`:** the allow rule that lets sessions run the
   `ws claude` commands its hooks ask for (the brief, the scope) without a question, added to every workspace `ws ls`
-  finds when it is missing; `ws new` writes it into a new workspace. It also lets `ws claude rm` and `prune` run
+  finds when it is missing; `ws workspace new` writes it into a new workspace. It also lets `ws claude rm` and `prune` run
   unasked.
 
-`ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
-it.
+- **What is missing:** the commands `ws` needs or uses (`git`, `python3`, `claude`, `gh`, and a kind's own), listed
+  with how to install them; `ws bootstrap` installs nothing outside `~/.local`.
+
+`ws activate --print-wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell
+always has it.
 
 ## Package layout
 
@@ -83,10 +94,10 @@ ws/
 ├── README.md               # what it is, how to use it, layout
 ├── CHANGELOG.rst           # notable changes per version
 ├── bin/ws                  # the command: options, then one executable per command
-├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-new...), common.sh, the bash completion
+├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-workspace...), common.sh, the bash completion
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
-├── templates/workspace/    # the built-in skeleton ws new copies, installed by ws setup
+├── templates/              # the built-in templates (workspace/, instance/, package/), installed by ws bootstrap
 ├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
 ├── doc/                    # how it works, the Claude Code setup, the document formats, the ADRs
 ├── .editorconfig           # editor formatting rules: UTF-8, LF, indentation
@@ -119,12 +130,12 @@ Anywhere:
 | `ws ls` | Every workspace it finds: name, kind, group, path, which one is active. |
 | `ws activate [--root] <name\|path>` | A shell in the workspace, as above; a path names the deepest workspace holding it, so `ws activate .` works from any folder inside one. |
 | `ws exec <name> <command> [args...]` | One command in the workspace's environment, from any shell; the folder stays and the exit status is the command's. |
-| `ws new <group>/<name> --kind <kind>` | A workspace from the template `workspace/` ([the built-in](templates/workspace/README.md), unless the instance has its own); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
+| `ws workspace new <name> --kind <kind>` | A workspace from the template `workspace/` ([the built-in](templates/workspace/README.md), unless the instance has its own), or an instance (`--kind instance`, the template `instance/`): a git repository with nothing committed, listed in the instance, the plugins installed (`--group`, `--path`, `--source`, `--branch`, `--url`, `--dry-run`). |
+| `ws bootstrap [<url> [<path>]]` | This machine (the links of [Quick start](#quick-start)), then a workspace: cloned from `<url>` first, its upstream cloned, its housekeeping run, its build steps printed; on an instance, every workspace it lists. |
 | `ws ide [<name>]` | Opens the workspace in VS Code, through its `<name>.code-workspace` when it has one. |
 | `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
 | `ws document write <role> <name>` | A new document in the active workspace, placed as its role says (`--kind`, `--package`, `--title`, `-n`) ([Writing and moving documents](#writing-and-moving-documents)). |
 | `ws document mv [-n] <old> <new>` | Moves a document, file or folder, and rewrites every link to it in every workspace and the instance. |
-| `ws setup [wcd]` | The links of [Quick start](#quick-start); `wcd` prints the function. |
 
 In a workspace (active, or named with `-C`):
 
@@ -134,12 +145,14 @@ In a workspace (active, or named with `-C`):
 | `ws deactivate` | Leaves the activated shell. |
 | `ws config [--local] ...` | The workspace's `.ws/config`, through `git config -f`; `workspace.root` and `workspace.active` are computed. |
 | `ws manifest ...` | The packages linked in `packages/`, the workspace's working set (`list`, `available`, `add`, `remove`, `sync`). |
+| `ws package new <name> [--kind <kind>]` | A package in `src/<name>` from the template `package/` (or `package-<kind>/`): a git repository with nothing committed, linked in `packages/`, added to the VS Code file. Only a `packages` workspace has one without `--kind`. |
+| `ws status [--short]` | The workspace's repository: what is not committed or not pushed; on the instance, every workspace's too. |
 | `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes, requests left for a session that is not running (`request`) and handoffs for new ones (`handoff`) ([Claude Code in the workspaces](doc/claude-code.md)). |
 | `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
 | `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package (`--all`, `--list`, `--live`). |
 
-Commands that were removed print what replaces them, for example `ws root` (now `ws config workspace.root`) and
-`ws test` (now `ws ci`).
+Commands that were removed print what replaces them, for example `ws root` (now `ws config workspace.root`),
+`ws new` (now `ws workspace new`) and `ws setup` (now `ws bootstrap`).
 
 ### Workspaces and groups
 
@@ -173,6 +186,41 @@ package in `src/<package>/` builds on its own, with no shared environment; `inst
 all. Each workspace has its own `README.md`,
 `CLAUDE.md`, `.ws/`, `.claude/`, and its `plans/`, `issues/`, `prs/`, `repports/`, `scratchpads/` and `archived/`
 ([the document formats](doc/workspace-content.md)).
+
+### Workspaces as repositories
+
+Each workspace is a git repository of its own, and so is the instance. A workspace's repository tracks what is
+workspace-only: `CLAUDE.md`, `README.md`, `.ws/`, `.claude/`, the document folders, `tools/`, `scripts/`, `ci/`,
+`archived/`, its VS Code file. Its `.gitignore` ignores everything else and lists those: never `src/` (each package
+has its own repository), never a wrapped upstream's clone, nor what a build or a machine makes again (`build/`,
+`install/`, `.local/`, the build's `env.sh`, `scratchpads/`), the sessions' state of this machine
+(`.claude/sessions.json`, `settings.local.json`) or report data (bags, videos, captures under `results/`). A figure a
+report's README shows is copied into the report's `images/`, never linked inside `results/`. A session transcript an
+eval run leaves in `results/` (`stream.jsonl`) moves to the workspace's `metrics/raw/eval/` under the same path,
+ignored like the raw metrics, and `results/` keeps a link to it.
+
+The instance lists its workspaces, and a workspace that wraps an upstream kept by another team (an autoproj or
+unreal-dev buildconf) names it, so that `ws bootstrap` can clone both:
+
+```ini
+; ~/ws/.ws/config
+[workspace "robots-sim"]
+	path = robots/robots-sim
+	url = https://github.com/someone/ws-robots-sim.git
+; robots/robots-sim/.ws/config
+[source]
+	url = https://github.com/robots-team/robots-buildconf.git
+	branch = main
+	path = robots_buildconf    ; where it goes in the workspace, ignored by the workspace's repository
+```
+
+A name is lowercase letters, digits and dashes, starting with a letter; a workspace's repository is `ws-<name>`, and
+never carries the instance's name, since a workspace can move to another instance.
+
+**Sessions stay on the machine.** Claude Code keeps a session's transcript and its memory in
+`~/.claude/projects/`, outside every repository, so a clone on another machine has the workspace's documents and
+rules but none of its sessions, and `ws claude resume` there finds nothing; `.claude/sessions.json` is ignored for
+that reason. `ws claude refresh` makes the entrypoints again from the workspace's files.
 
 **Manifest:** `.ws/manifest` lists the packages linked in `packages/`, one section each:
 
@@ -208,8 +256,9 @@ places, in the order `lookup.order` gives (a `final` role skips the workspace's)
 
 - **The workspace's:** `<workspace>/templates/<role>/`, for a workspace that places a document its own way.
 - **The instance's:** `~/ws/templates/<role>/`, a real folder of the instance, never touched by an install.
-- **The built-ins:** `~/.local/share/ws/templates/<role>/`, the package's `templates/` that `ws setup` installs;
-  today only `workspace/`, the skeleton `ws new` copies. `ws` never reads a template from the package's source.
+- **The built-ins:** `~/.local/share/ws/templates/<role>/`, the package's `templates/` that `ws bootstrap` installs:
+  `workspace/` and `instance/` (`ws workspace new`), `package/` (`ws package new`). `ws` never reads a template from
+  the package's source.
 
 ### Writing and moving documents
 
@@ -228,10 +277,10 @@ ws document write issue slow-grip --package arm            # issues/arm/0003-slo
   extends it, such as a `check` report.
 - **Checked first:** every kind is looked up before anything is made, so a missing kind leaves nothing half done.
 - **Trackable:** a `<name>.trailer.md` of the template, or a file role with `track = true`, gets `mdtrack init`.
-- **mdquill's kinds:** `ws setup` adds `.ws/mdquill` to mdquill's `[lookup] dirs`, so mdquill finds the kinds of
+- **mdquill's kinds:** `ws bootstrap` adds `.ws/mdquill` to mdquill's `[lookup] dirs`, so mdquill finds the kinds of
   `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. With
   `lookup.order = instance-first`, or an isolated workspace, `ws` passes the scopes in that order instead.
-- **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws setup` writes
+- **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws bootstrap` writes
   `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
   plan, a report), so `mdquill write report` alone refuses and names `ws document write`: started that way, the
   document would miss its folder, its template's other files and `mdtrack init`. mdquill applies the guard to the
@@ -255,7 +304,7 @@ ws document mv repports/arm/grip experiments/arm/                    # a folder,
 - **Not searched:** the packages (`<workspace>/src/`), which never link to workspace documents, and the scratchpads.
 
 A trackable file carries its history in a trailer after its last line. Two git settings keep that trailer out of the
-way, and `ws setup` writes both in each repository that holds such a file:
+way, and `ws bootstrap` writes both in each repository that holds such a file:
 
 - **Diffs without the trailer:** a diff driver whose `textconv` is `mdtrailer cat`, so `git diff` and `git log -p`
   show the document alone. Hosted pull requests ignore it and show the trailer's lines.

@@ -16,7 +16,7 @@ lint-markdown --external <file>                                    # also checks
 python3 ~/ws/scripts/linters/markdown.py <file-or-dir>...          # the same, if lint-markdown is not on PATH
 ```
 
-`lint-markdown` is a link in `~/.local/bin` to `~/ws/scripts/linters/markdown.py`, made by `ws setup`.
+`lint-markdown` is a link in `~/.local/bin` to `~/ws/scripts/linters/markdown.py`, made by `ws bootstrap`.
 It checks that relative links and images point at existing files, `#anchors` exist (GitHub heading slugs), reference
 links have definitions, headings do not skip levels, code fences are closed, and that no bare section number (`§13.2`)
 is used. `--quiet` prints only problems. Exit code 1 means something is wrong. It skips `build/`, `install/`, `log/`
