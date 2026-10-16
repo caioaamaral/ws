@@ -540,20 +540,13 @@ def mdquill_setup():
 
 def guard_folder_kinds():
     """`[kind "<k>"] via = ws document write` in the instance's scope for the kinds of its folder roles (a plan, a
-    report) and every kind there that extends one (a check report): started with `mdquill write` alone, such a
-    document would miss its place, its template's other files and `mdtrack init`. mdquill matches a guard on the
-    kind's own name, so a variant added later is guarded at the next `ws setup`."""
+    report): started with `mdquill write` alone, such a document would miss its place, its template's other files
+    and `mdtrack init`. mdquill applies a kind's guard to the kinds that extend it too (a check report)."""
     scope = WS_HOME / MDQUILL_DIR
     if not (WS_HOME / '.ws' / 'config').is_file():
         return 0
-    bases = {common('ws_role_get', role, 'kind') for role in common('ws_roles').split()
+    kinds = {common('ws_role_get', role, 'kind') for role in common('ws_roles').split()
              if common('ws_role_get', role, 'shape') == 'folder'} - {''}
-    kinds = set(bases)
-    if bases and (scope / 'kinds').is_dir():
-        for folder in sorted((scope / 'kinds').iterdir()):
-            fields = known(folder.name, scope.parent, [scope]) or {}
-            if bases & set(fields.get('extends') or []):
-                kinds.add(folder.name)
     config = scope / 'config'
     for kind in sorted(kinds):
         if config.is_file() and git('config', '-f', str(config), f'kind.{kind}.via', check=False) == VIA:

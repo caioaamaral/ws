@@ -134,11 +134,12 @@ for kind in report check issue adr plan; do mkdir -p "$i/mdquill/kinds/$kind"; d
 printf 'kind: check\nextends: report\n' >"$i/mdquill/kinds/check/kind.yaml"
 write() { run $with env WS_TARGET="$w" "$document" write "$@"; }
 
-# The setup guards the folder roles' kinds and their variants in the instance's scope, and leaves the others open.
+# The setup guards the folder roles' kinds in the instance's scope (mdquill extends a guard to the variants), and
+# leaves the others open.
 run $with "$document" --setup >/dev/null
 via() { git config -f "$i/mdquill/config" "kind.$1.via"; }
-[[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && $(via check) == 'ws document write' &&
-  -z $(via issue) && -z $(via adr) ]] || fail "the setup guards plan, report and check only: $(cat "$i/mdquill/config" 2>&1)"
+[[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && -z $(via check) &&
+  -z $(via issue) && -z $(via adr) ]] || fail "the setup guards plan and report only: $(cat "$i/mdquill/config" 2>&1)"
 [[ -z $(run $with "$document" --setup) ]] || fail 'the guards a second time change nothing'
 
 out=$(write report reach --package arm --kind check)

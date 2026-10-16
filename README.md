@@ -222,10 +222,9 @@ ws document write issue slow-grip --package arm            # issues/arm/0003-slo
   `lookup.order = instance-first`, or an isolated workspace, `ws` passes the scopes in that order instead.
 - **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws setup` writes
   `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
-  plan, a report) and every kind there that extends one (a `check` report), so `mdquill write report` alone refuses
-  and names `ws document write`: started that way, the document would miss its folder, its template's other files
-  and `mdtrack init`. The other kinds (an ADR, a package's README) stay open. A variant added later is guarded at
-  the next `ws setup`.
+  plan, a report), so `mdquill write report` alone refuses and names `ws document write`: started that way, the
+  document would miss its folder, its template's other files and `mdtrack init`. mdquill applies the guard to the
+  kinds that extend one too (a `check` report). The other kinds (an ADR, a package's README) stay open.
 
 Documents link to each other across the workspaces, so moving one by hand breaks every link to it. `ws document mv`
 moves it and fixes them:
