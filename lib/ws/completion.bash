@@ -173,7 +173,7 @@ _ws_complete() {
     claude)
       ((inside)) || return
       if ((position == 1)); then
-        COMPREPLY=($(compgen -W $'list\nentrypoint\nrefresh\nfork\nresume\ncontext\nscope\npeers\nrename\nrelocate\nrm\nprune' -- "$current"))
+        COMPREPLY=($(compgen -W $'list\nentrypoint\nrefresh\nfork\nresume\ncontext\nscope\nbrief\npeers\nrename\nrelocate\nrm\nprune' -- "$current"))
       elif [[ $command == relocate ]]; then
         if [[ $current == -* ]]; then
           COMPREPLY=($(compgen -W $'--dry-run\n--rename-sessions' -- "$current"))
@@ -189,6 +189,19 @@ _ws_complete() {
         fi
       elif [[ $current == -* && $command == scope ]]; then
         COMPREPLY=($(compgen -W $'--goal\n--paths\n--drop-paths\n--set-paths\n--reset-paths\n--done' -- "$current"))
+      elif [[ $command == brief ]]; then
+        if ((position == 2)); then
+          COMPREPLY=($(compgen -W $'set\nask\ndrop\nshow\nread\nanswer\ndelivered\nseen' -- "$current"))
+        elif [[ $current == -* ]]; then
+          case $action in
+            set) COMPREPLY=($(compgen -W $'--done\n--next\n--session' -- "$current")) ;;
+            ask) COMPREPLY=($(compgen -W $'--option\n--recommend\n--link\n--side\n--session' -- "$current")) ;;
+            show) COMPREPLY=($(compgen -W $'--json\n--session' -- "$current")) ;;
+            *) COMPREPLY=($(compgen -W '--session' -- "$current")) ;;
+          esac
+        elif [[ $previous == --session ]]; then
+          COMPREPLY=($(compgen -W "$(_ws_sessions "$root" all)" -- "$current"))
+        fi
       elif [[ $current == -* && $command == prune ]]; then
         COMPREPLY=($(compgen -W $'--days\n--done\n--yes' -- "$current"))
       elif ((position == 2)); then

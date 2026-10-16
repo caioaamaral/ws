@@ -10,9 +10,9 @@
 # current folder. A workspace is a folder holding .ws/config.
 # Each command is the executable lib/ws/ws-<command>; its second line ("# ws: <summary>") is what `ws help` shows.
 # `ws setup` also installs the built-in templates (the package's templates/) into ~/.local/share/ws/templates, where
-# ws reads them, and sets up trackable files and mdquill (ws-document --setup). `ws setup <command>` runs a command's
-# one-time setup (`ws-<command> --ws-setup`) and records it; a command whose file holds the line "# ws-needs-setup"
-# runs only once set up.
+# ws reads them, sets up trackable files and mdquill (ws-document --setup) and adds the allow rules to each workspace
+# (ws_allow_rules). `ws setup <command>` runs a command's one-time setup (`ws-<command> --ws-setup`) and records it; a
+# command whose file holds the line "# ws-needs-setup" runs only once set up.
 
 set -euo pipefail
 
@@ -52,7 +52,7 @@ removed() {
 
 summary() {
   case $1 in
-    setup) echo "install ws, its completion, the lint links, the built-in templates, git's drivers for trackable files and mdquill's lookup; a command's one-time setup; 'setup wcd' prints wcd" ;;
+    setup) echo "install ws, its completion, the lint links, the built-in templates, git's drivers for trackable files, mdquill's lookup and the workspaces' allow rules; a command's one-time setup; 'setup wcd' prints wcd" ;;
     help) echo "this help" ;;
     *) [[ -f $LIB/ws-$1 ]] && sed -n '2s/^# ws: //p' "$LIB/ws-$1" ;;
   esac
@@ -162,6 +162,12 @@ setup_trackable() {  # git's drivers for trackable files in each repository that
   if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs"; fi
 }
 
+install_allow_rules() {  # the allow rules every workspace holds, in each workspace ws ls finds
+  local root
+  echo "$PROG setup: allow rules (${WS_ALLOW_RULES[*]})"
+  while IFS= read -r root; do ws_allow_rules "$root"; done < <(ws_list)
+}
+
 setup_command() {
   local command=$1
   exists "$command" && [[ -x $LIB/ws-$command ]] || { echo "$PROG setup: no command '$command'" >&2; exit 2; }
@@ -178,6 +184,7 @@ setup() {
     install_links
     install_templates
     setup_trackable
+    install_allow_rules
     local command pending=()
     for command in "$LIB"/ws-*; do
       command=${command##*/ws-}
@@ -193,7 +200,8 @@ setup() {
       echo "usage: $PROG setup              install the ws link, its completion, the lint-* links and the built-in"
       echo "                                templates (~/.local/share/ws/templates), git's drivers for trackable"
       echo "                                files, .ws/mdquill in mdquill's [lookup] dirs and the folder roles' kind"
-      echo "                                guards (~/ws/.ws/mdquill/config); idempotent"
+      echo "                                guards (~/ws/.ws/mdquill/config); add the allow rules"
+      echo "                                (${WS_ALLOW_RULES[*]}) to each workspace's settings; idempotent"
       echo "       $PROG setup <command>... a command's one-time setup"
       echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
       return ;;
