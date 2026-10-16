@@ -22,3 +22,5 @@ Added
 - Documentation: architecture, Claude Code setup, workspace content formats, ADR-0001.
 - Roles and templates: ``ws setup`` installs the built-in templates into ``~/.local/share/ws/templates/``, and the
   roles and their lookup come from the instance's ``.ws/config``; ADR-0002, a tool's data in ``.ws/<tool>/``.
+- ``ws document mv``: moves a document with every link to it rewritten; ``ws setup`` sets git's diff and merge
+  drivers for trackable files (``*.trailer.md``), and ``lint-markdown`` reads them through ``mdtrailer cat``.
