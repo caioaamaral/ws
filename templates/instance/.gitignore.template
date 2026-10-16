@@ -1,0 +1,25 @@
+# The instance tracks only its own files: everything is ignored, and each line below lists what is tracked. Never
+# tracked: the workspaces (each its own repository, listed in .ws/config), the links into them or into the tool, the
+# session registry, and what a machine makes again (.local/). Written by ws workspace new from the template instance/.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/*.code-workspace
+!/.vscode/
+
+!/.ws/
+/.ws/agents/briefs/
+/.ws/agents/requests/
+.*.lock
+
+/.claude/*
+!/.claude/
+!/.claude/README.md
+!/.claude/settings.json
+!/.claude/rules/
+!/.claude/skills/
+
+!/templates/
+!/tools/
+__pycache__/

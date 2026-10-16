@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# ws: make this machine and a workspace ready: ws, its completion and templates, then the workspace (cloned first from a URL)
+#
+# Usage: ws bootstrap [<url> [<path>]]
+# Always starts with the machine, quick and idempotent: the links ~/.local/bin/ws and lint-markdown, lint-mermaid,
+# render-mermaid, the bash completion of ws and wcd, the built-in templates (~/.local/share/ws/templates, where ws
+# reads them), and the commands ws needs or uses (git, python3, claude, gh), listed with how to install them.
+# Then the target workspace: cloned first from <url> into <path> (default: ~/ws/<group>/<name>, or ~/ws/<name>, read
+# from the clone's .ws/config; ~/ws itself for an instance), else -C, the active one or $CLAUDE_PROJECT_DIR; with
+# none, the machine only. For it: clones the upstream it wraps ([source] url, branch, path) when missing; runs ws
+# housekeeping (packages/, COLCON_IGNORE, isolated workspaces); prints the kind's build steps, to run by hand. On an
+# instance, also every workspace it lists ([workspace "<name>"] path, url): cloned when missing, then prepared the
+# same way. Last, git's drivers for trackable files in every repository that holds one (mdtrack, mdtrailer),
+# .ws/mdquill in mdquill's [lookup] dirs, and the allow rules every workspace holds (ws_allow_rules).
+# ws bootstrap never commits, never pushes, and installs nothing outside ~/.local.
+
+set -euo pipefail
+
+lib=$(dirname "$(readlink -f "$0")")
+# shellcheck source=common.sh
+. "$lib/common.sh"
+PROG="ws bootstrap"
+
+usage() { sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "$PROG: $*" >&2; exit 2; }
+shown() { echo "${1/#$HOME/\~}"; }
+
+url= path=
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -h|--help) usage; exit 0 ;;
+    -*) die "unknown option $1" ;;
+    *) if [[ -z $url ]]; then url=$1; elif [[ -z $path ]]; then path=$1; else die "too many arguments"; fi; shift ;;
+  esac
+done
+
+# --- the machine ---------------------------------------------------------------------------------------------------
+
+link() {  # link <target> <link>: make or fix a symlink, saying what it did
+  local target=$1 path=$2
+  if [[ -L $path && $(readlink "$path") == "$target" ]]; then
+    echo "  ok      $(shown "$path")"
+  elif [[ -e $path && ! -L $path ]]; then
+    echo "  skip    $(shown "$path") (a file, not a link: remove it to let ws bootstrap make the link)" >&2
+  else
+    mkdir -p "$(dirname "$path")"
+    ln -sfn "$target" "$path"
+    echo "  link    $(shown "$path") -> $(shown "$target")"
+  fi
+}
+
+install_links() {
+  local bin=${XDG_BIN_HOME:-$HOME/.local/bin}
+  local completions=${BASH_COMPLETION_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion}/completions
+  local command
+  echo "$PROG: links"
+  link "$WS_TOOL/bin/ws" "$bin/ws"
+  for command in ws wcd; do link "$WS_TOOL/lib/ws/completion.bash" "$completions/$command"; done
+  link "$WS_TOOL/scripts/linters/markdown.py" "$bin/lint-markdown"
+  link "$WS_TOOL/scripts/linters/mermaid.sh" "$bin/lint-mermaid"
+  link "$WS_TOOL/scripts/render/mermaid.sh" "$bin/render-mermaid"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) echo "  note    $(shown "$bin") is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)" ;;
+  esac
+}
+
+install_templates() {  # copies the package's templates/ to WS_DATA/templates, replacing what an older install put there
+  local source=$WS_TOOL/templates dest=$WS_DATA/templates tmp
+  echo "$PROG: built-in templates"
+  if [[ -d $dest && ! -L $dest ]] && diff -rq "$source" "$dest" >/dev/null 2>&1; then
+    echo "  ok      $(shown "$dest")"
+  else
+    mkdir -p "$(dirname "$dest")"
+    tmp=$(mktemp -d "$dest.XXXXXX")
+    cp -a "$source/." "$tmp/"
+    rm -rf "$dest"
+    mv "$tmp" "$dest"
+    echo "  install $(shown "$dest") ($(find "$dest" -mindepth 1 -maxdepth 1 -type d -printf '%f ' | sed 's/ $//'))"
+  fi
+  if [[ -L $WS_HOME/templates && $(readlink -f "$WS_HOME/templates") == "$(readlink -f "$source")" ]]; then
+    echo "  note    $(shown "$WS_HOME")/templates links into the package: remove the link, the instance's own templates go in a real folder there"
+  fi
+}
+
+requirements() {  # requirements [<kind>...]: the commands missing, with how to install them
+  local command missing=()
+  local -A how=(
+    [git]='sudo apt install git'
+    [python3]='sudo apt install python3'
+    [claude]='curl -fsSL https://claude.ai/install.sh | bash'
+    [gh]='sudo apt install gh, then: gh auth login'
+    [ruby]='sudo apt install ruby (autoproj)'
+  )
+  local needed=(git python3 claude gh)
+  [[ " $* " == *" autoproj "* ]] && needed+=(ruby)
+  for command in "${needed[@]}"; do command -v "$command" >/dev/null || missing+=("$command"); done
+  [[ " $* " == *" unreal-dev "* && ! -d /opt/UnrealEngine/current ]] && missing+=(unreal)
+  ((${#missing[@]})) || return 0
+  echo "$PROG: not installed (install them, then run ws bootstrap again)"
+  for command in "${missing[@]}"; do
+    if [[ $command == unreal ]]; then
+      echo "  missing /opt/UnrealEngine/current: the engine, installed once per machine (unreal-dev)"
+    else
+      echo "  missing $command: ${how[$command]}"
+    fi
+  done
+}
+
+# --- a workspace ---------------------------------------------------------------------------------------------------
+
+clone() {  # clone <url> <path> [<branch>]
+  local url=$1 path=$2 branch=${3:-}
+  echo "  clone   $url${branch:+ ($branch)} -> $(shown "$path")"
+  mkdir -p "$(dirname "$path")"
+  git clone -q ${branch:+-b "$branch"} "$url" "$path" || die "git clone $url failed"
+}
+
+prepare() {  # prepare <root>: its upstream, its housekeeping, its build steps
+  local root=$1 name kind url branch dir out
+  name=$(ws_conf "$root" workspace.name) kind=$(ws_conf "$root" workspace.kind)
+  echo
+  echo "$PROG: $name ($kind) at $(shown "$root")"
+  url=$(ws_conf "$root" source.url)
+  if [[ -n $url ]]; then
+    branch=$(ws_conf "$root" source.branch) dir=$(ws_conf "$root" source.path)
+    dir=${dir:-$(basename "$url" .git)}
+    if [[ -e $root/$dir ]]; then echo "  ok      $dir/ (its upstream, $url)"
+    else clone "$url" "$root/$dir" "$branch"; fi
+  fi
+  if [[ $kind != instance ]]; then
+    if out=$(WS_TARGET=$root "$lib/ws-housekeeping" --no-gh 2>&1); then
+      echo "  ok      ws housekeeping"
+    else
+      echo "  note    ws housekeeping reports what is left (ws -C $name housekeeping):"
+      grep -vE '^ +ok: |^$' <<<"$out" | sed 's/^ */            /' | head -20
+    fi
+  fi
+  case $kind in
+    autoproj)
+      [[ -f $root/env.sh ]] && return 0
+      echo "  then, by hand:"
+      echo "            cd $(shown "$root")"
+      echo "            wget https://raw.githubusercontent.com/rock-core/autoproj/master/bin/autoproj_install"
+      echo "            ruby autoproj_install && . env.sh && aup && amake"
+      ;;
+    unreal-dev)
+      [[ -n $(ls -A "$root/src" 2>/dev/null) ]] && return 0
+      echo "  then, by hand:"
+      echo "            cd $(shown "$root")"
+      echo "            UNREAL_ENGINE_DIR=/opt/UnrealEngine/current ./${dir:-<buildconf>}/bootstrap.sh --skip-deps --workspace-dir $(shown "$root")"
+      echo "            unreal-dev vcs import && unreal-dev build"
+      ;;
+    packages)
+      local package missing=()
+      while IFS= read -r package; do
+        [[ -n $package ]] && [[ ! -e $root/$(ws_conf_manifest "$root" "$package") ]] && missing+=("$package")
+      done < <(git config -f "$root/.ws/manifest" --name-only --get-regexp '^package\..*\.path$' 2>/dev/null |
+        sed 's/^package\.//; s/\.path$//')
+      ((${#missing[@]})) && echo "  then, by hand: clone the packages into src/ (${missing[*]}), each its own repository"
+      ;;
+  esac
+  return 0
+}
+
+ws_conf_manifest() { git config -f "$1/.ws/manifest" --get "package.$2.path" 2>/dev/null || true; }
+
+instance_workspaces() {  # instance_workspaces <instance root>: clone the listed workspaces missing, prepare each
+  local root=$1 name rel wurl
+  while IFS=$'\t' read -r name rel wurl; do
+    [[ -n $name ]] || continue
+    if ! ws_is_workspace "$root/$rel"; then
+      if [[ -e $root/$rel ]]; then echo "  skip    $rel: exists, holds no workspace"; continue; fi
+      if [[ -z $wurl ]]; then echo "  skip    $name: listed with no url"; continue; fi
+      clone "$wurl" "$root/$rel"
+    fi
+    prepare "$(readlink -f "$root/$rel")"
+  done < <(WS_HOME=$root ws_listed)
+}
+
+# --- run -----------------------------------------------------------------------------------------------------------
+
+install_links
+install_templates
+
+target=
+if [[ -n $url ]]; then
+  if [[ -n $path ]]; then
+    path=$(realpath -m "$path")
+    [[ ! -e $path || -z $(ls -A "$path" 2>/dev/null) ]] || die "$(shown "$path") exists and is not empty"
+    clone "$url" "$path"
+  else
+    mkdir -p "$WS_HOME"
+    staging=$(mktemp -d "$WS_HOME/.bootstrap.XXXXXX")
+    clone "$url" "$staging/clone"
+    ws_is_workspace "$staging/clone" || { rm -rf "$staging"; die "$url holds no workspace (no .ws/config)"; }
+    name=$(ws_conf "$staging/clone" workspace.name) group=$(ws_conf "$staging/clone" workspace.group)
+    if [[ $(ws_conf "$staging/clone" workspace.kind) == instance ]]; then path=$WS_HOME
+    else path=$WS_HOME/${group:+$group/}$name; fi
+    if [[ -e $path && -n $(ls -A "$path" 2>/dev/null) && $path != "$WS_HOME" ]] || ws_is_workspace "$path"; then
+      rm -rf "$staging"; die "$(shown "$path") exists already (give a <path>)"
+    fi
+    if [[ $path == "$WS_HOME" ]]; then  # an instance into an existing ~/ws: its files beside what is there
+      (shopt -s dotglob; mv -n "$staging/clone"/* "$WS_HOME"/)
+    else
+      mkdir -p "$(dirname "$path")"; mv "$staging/clone" "$path"
+    fi
+    rm -rf "$staging"
+    echo "  place   $(shown "$path")"
+  fi
+  ws_is_workspace "$path" || die "$url holds no workspace (no .ws/config)"
+  target=$(readlink -f "$path")
+elif target=$(ws_resolve); then
+  :
+fi
+
+kinds=()
+if [[ -n $target ]]; then
+  prepare "$target"
+  kinds+=("$(ws_conf "$target" workspace.kind)")
+  if [[ ${kinds[0]} == instance ]]; then
+    instance_workspaces "$target"
+    while IFS=$'\t' read -r _ rel _; do
+      [[ -n $rel ]] && kinds+=("$(ws_conf "$target/$rel" workspace.kind)")
+    done < <(WS_HOME=$target ws_listed)
+  fi
+fi
+
+echo
+echo "$PROG: trackable files and mdquill"
+if out=$("$lib/ws-document" --setup); then
+  if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs"; fi
+else
+  echo "$out" | sed 's/^/  /'
+fi
+echo
+echo "$PROG: allow rules (${WS_ALLOW_RULES[*]})"
+while IFS= read -r root; do ws_allow_rules "$root"; done < <(ws_list)
+echo
+requirements "${kinds[@]}"
+[[ -n $target ]] || echo "$PROG: the machine only (no workspace: give a URL, -C <workspace>, or run it in an activated shell)"

@@ -1,0 +1,70 @@
+# The workspace's repository tracks what is workspace-only: everything is ignored, and each line below lists what is
+# tracked. Never tracked: src/ (each package its own repository), a wrapped upstream's clone (named in .ws/config,
+# [source]), what a build or a machine makes again (build/, install/, .local/, the build's env.sh, scratchpads/),
+# the state of this machine's sessions (.claude/sessions.json, settings.local.json, the briefs and requests), and
+# report data.
+# Written by ws workspace new from the template workspace/.
+/*
+!/.gitignore
+!/.gitattributes
+{{#unreal-dev}}
+!/env.sh
+{{/unreal-dev}}
+!/CLAUDE.md
+!/README.md
+!/*.code-workspace
+!/.editorconfig
+!/.vscode/
+
+!/.ws/
+/.ws/agents/briefs/
+/.ws/agents/requests/
+
+!/.claude/
+/.claude/sessions.json
+/.claude/settings.local.json
+/.claude/briefs/
+/.claude/requests/
+
+!/plans/
+!/issues/
+!/prs/
+!/doc/
+!/docs/
+!/experiments/
+!/repports/
+!/archived/
+!/packages/
+!/templates/
+!/tools/
+!/scripts/
+!/ci/
+
+# Report data: what a run makes again or is too big for git (bags, videos, captures, sandboxes, builds). A report
+# keeps its README.md, run.sh, its results' text and the figures its README shows, copied into its images/ when
+# chosen: a document never links to an image under results/, which is ignored.
+**/results/**/*.png
+**/results/**/*.jpg
+**/results/**/*.gif
+**/results/**/*.webp
+**/results/**/*.csv
+# Session transcripts hold whole prompts: they live in metrics/raw/eval/<same path> (ignored, synced with the raw
+# metrics), and results/ keeps a link to each, tracked once added. A transcript a run leaves here stays out.
+**/results/**/stream.jsonl
+sandbox/
+.cache/
+node_modules/
+__pycache__/
+.venv/
+*.mcap
+*.bag
+*.db3
+*.mp4
+*.webm
+*.mkv
+*.xwd
+*.deb
+*.so
+*.o
+*.log
+.*.lock

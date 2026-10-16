@@ -2923,12 +2923,6 @@ def main():
     sub.add_argument('-y', '--yes', action='store_true')
     sub.set_defaults(func=cmd_prune)
 
-    if sys.argv[1:] == ['--ws-setup']:
-        if not shutil.which('claude'):
-            sys.exit('claude: the Claude Code CLI (claude) is not on PATH')
-        print('claude: Claude Code CLI found')
-        return
-
     anywhere = sys.argv[1:2] in (['list'], ['ls']) and '--all' in sys.argv[2:]
     if NO_WORKSPACE and sys.argv[1:] and sys.argv[1] not in ('-h', '--help', 'relocate') and not anywhere:
         sys.exit('ws claude: no active workspace (ws activate <name>, or ws -C <name> claude ...)')

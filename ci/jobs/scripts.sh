@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The shared scripts parse, are executable, answer --help, and are listed in scripts/README.md; `ws setup` in a
+# The shared scripts parse, are executable, answer --help, and are listed in scripts/README.md; `ws bootstrap` in a
 # sandbox HOME makes the links (~/.local/bin/ws, lint-markdown, lint-mermaid, render-mermaid; the completion in
 # bash-completion's user folder), they run, and a second run changes nothing. The eval harness's guards pass their
 # test (claude/eval/test-guards.py).
@@ -26,7 +26,7 @@ trap 'rm -rf "$sandbox"' EXIT
 home=$sandbox/home
 mkdir -p "$home"
 sb() { env -i HOME="$home" PATH="$home/.local/bin:/usr/bin:/bin" "$@"; }
-sb "$WS_TOOL/bin/ws" setup >"$sandbox/first" 2>&1 || { fail "ws setup: $(cat "$sandbox/first")"; }
+sb "$WS_TOOL/bin/ws" bootstrap >"$sandbox/first" 2>&1 || { fail "ws bootstrap: $(cat "$sandbox/first")"; }
 declare -A links=(
   [.local/bin/ws]=$WS_TOOL/bin/ws
   [.local/bin/lint-markdown]=$WS_TOOL/scripts/linters/markdown.py
@@ -37,7 +37,7 @@ declare -A links=(
 )
 for link in "${!links[@]}"; do
   [[ -L $home/$link && $(readlink -f "$home/$link") == "$(readlink -f "${links[$link]}")" ]] ||
-    fail "ws setup: ~/$link -> ${links[$link]}"
+    fail "ws bootstrap: ~/$link -> ${links[$link]}"
 done
 for name in lint-markdown lint-mermaid render-mermaid; do
   sb "$name" --help >/dev/null 2>&1 || fail "$name --help (through the link on PATH)"
@@ -54,8 +54,8 @@ printf 'drop out/*\n' >"$sandbox/x/.lint-markdown"
 sb lint-markdown "$sandbox/x" >/dev/null 2>&1 && fail 'lint-markdown: a wrong .lint-markdown line stops it'
 sb ws help >/dev/null 2>&1 || fail 'ws on PATH through ~/.local/bin/ws'
 before=$(cd "$home" && find . -printf '%p %l\n' | sort)
-sb "$WS_TOOL/bin/ws" setup >/dev/null 2>&1 || fail 'ws setup, second run'
-[[ $(cd "$home" && find . -printf '%p %l\n' | sort) == "$before" ]] || fail 'ws setup is not idempotent'
+sb "$WS_TOOL/bin/ws" bootstrap >/dev/null 2>&1 || fail 'ws bootstrap, second run'
+[[ $(cd "$home" && find . -printf '%p %l\n' | sort) == "$before" ]] || fail 'ws bootstrap is not idempotent'
 
-((status)) || echo "   $(find . -type f \( -name '*.sh' -o -name '*.py' \) | wc -l) scripts and the ws setup links checked"
+((status)) || echo "   $(find . -type f \( -name '*.sh' -o -name '*.py' \) | wc -l) scripts and the ws bootstrap links checked"
 exit $status

@@ -2,6 +2,7 @@
 # ws: open a shell in a workspace (its env.sh loaded, if it has one); from an activated shell, replace it
 #
 # Usage: ws activate [--root] [--dry-run] <workspace>
+#        ws activate --print-wcd
 # Starts an interactive bash that runs ~/.bashrc, then env.sh (if any), and exports WS_ACTIVE, WS_ROOT and
 # WS_NAME (the caller's WS_* and AUTOPROJ_CURRENT_ROOT cleared first). It starts in the current folder (--root:
 # in the workspace root) and defines the shell functions deactivate (leave the shell, like exit or Ctrl-D) and
@@ -9,6 +10,7 @@
 # unless PS1 already shows WS_NAME or __ws_ps1. In an activated shell, `ws activate <other>` replaces that shell:
 # shells do not nest. <workspace> is a name, or a path: the deepest workspace holding it, so `ws activate .` works
 # from any folder inside one. --dry-run checks the workspace and says what it would do.
+# --print-wcd prints the shell function wcd, for a shell that is not activated (your ~/.bashrc).
 
 set -euo pipefail
 
@@ -18,7 +20,7 @@ lib=$(dirname "$(readlink -f "$0")")
 bin=$WS_TOOL/bin/ws
 ws_base_env_restore "$lib/ws-activate" "$@"  # from an activated shell: back to the environment before it
 
-usage() { sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; }
 
 go_root=false dry=false name=
 while [[ $# -gt 0 ]]; do
@@ -26,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help) usage; exit 0 ;;
     --root) go_root=true ;;
     --dry-run) dry=true ;;
+    --print-wcd) ws_wcd_function ws; exit 0 ;;
     -*) echo "ws activate: unknown option $1" >&2; exit 2 ;;
     *) [[ -z $name ]] || { echo "ws activate: one workspace at a time" >&2; exit 2; }; name=$1 ;;
   esac

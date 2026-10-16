@@ -54,7 +54,7 @@ grep -qE '^  (manifest|housekeeping) ' <<<"$out" && fail 'ws help outside lists 
 out=$(sb WS_ACTIVE="$one" "$ws" help 2>&1)
 grep -q "^one (unreal-dev) at ~/ws/grp/one" <<<"$out" || fail "ws help inside: header <name> (<kind>) at <root> ($out)"
 grep -qE '^  housekeeping ' <<<"$out" || fail 'ws help inside lists the workspace commands'
-for command in init root cd update test lint mermaid packages enter; do
+for command in init root cd update test lint mermaid packages enter new setup; do
   out=$(sb "$ws" $command 2>&1); code=$?
   [[ $code == 2 && $(wc -l <<<"$out") == 1 && -n $out ]] || fail "ws $command: removed, one line and exit 2 (got $code: $out)"
 done
@@ -138,8 +138,8 @@ out=$(drive "$act" activate nope <<<'echo inside' 2>&1)
 grep -q inside <<<"$out" && fail 'ws activate of an unknown workspace opens no shell'
 out=$(sb WS_ACTIVE="$one" "$ws" deactivate 2>&1)
 grep -q 'exit' <<<"$out" || fail "ws deactivate as a plain command says to exit ($out)"
-out=$(sb "$ws" setup wcd 2>&1)
-grep -q 'wcd()' <<<"$out" || fail 'ws setup wcd prints the function'
+out=$(sb "$ws" activate --print-wcd 2>&1)
+grep -q 'wcd()' <<<"$out" || fail 'ws activate --print-wcd prints the function'
 
 # --- exec ---------------------------------------------------------------------------------------------------------
 out=$(cd "$act" && sb WS_ROOT=/elsewhere WS_ACTIVE=/elsewhere AUTOPROJ_CURRENT_ROOT=/elsewhere \

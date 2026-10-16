@@ -271,7 +271,7 @@ def mv(args):
     return 0
 
 
-# --- git setup, run by `ws setup` only (ws-document --setup) ---
+# --- git setup, run by `ws bootstrap` only (ws-document --setup) ---
 # In each repository under the workspaces and the instance that holds a trackable file, packages excluded:
 # `mdtrack git-setup` (the merge driver), and a diff driver whose textconv is `mdtrailer cat` (else `mdtrack cat`),
 # so git diff and git log -p show documents without their trailer. Each half needs its tool on PATH, and is skipped
@@ -517,7 +517,7 @@ def write(args):
     return 0
 
 
-# --- mdquill's config, run by `ws setup` only ---
+# --- mdquill's config, run by `ws bootstrap` only ---
 
 MDQUILL_DIR = '.ws/mdquill'
 

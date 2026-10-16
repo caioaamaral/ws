@@ -1,0 +1,36 @@
+# The instance's settings (git config format), read by ws: ws -C {{name}} config --list. Written by ws workspace new
+# from the template instance/. The roles say where each kind of document goes; the lookup says whose roles and
+# templates win; each [workspace "<name>"] is a workspace of this instance (ws bootstrap clones those missing). What
+# the keys mean: the ws package's README.
+[workspace]
+	name = {{name}}
+	kind = instance
+[lookup]
+	scope = document
+	order = inner-first
+[role "plan"]
+	path = plans/<package>/<name>/
+	kind = plan
+	shape = folder
+	track = true
+[role "report"]
+	path = experiments/<package>/<name>/
+	kind = report
+	shape = folder
+	track = true
+[role "handoff"]
+	path = .ws/agents/handoffs/<name>.md
+	kind = handoff
+	shape = file
+	track = false
+	final = true
+[role "issue"]
+	path = issues/<package>/<number>-<name>.md
+	kind = issue
+	shape = file
+	track = false
+[role "pr"]
+	path = prs/<package>/<branch>.md
+	kind = pr
+	shape = file
+	track = false

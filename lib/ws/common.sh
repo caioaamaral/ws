@@ -21,6 +21,16 @@
 #   ws_template_dirs <role> [<ws>]   the template folders of a role, the one that wins first: <ws>/templates/<role>,
 #                              $WS_HOME/templates/<role> (by lookup.order and final), then the built-in
 #   ws_template <role> [<ws>]  the first of those folders that exists; fails when none
+#   ws_copy_template <template> <dest> <kind> <name> <dry> <sed script>
+#                              copies a template folder into <dest>, never overwriting a file (the rules below)
+#   ws_valid_name <name>       true for a workspace or package name: lowercase letters, digits, dashes, a letter first
+#   ws_listed                  the workspaces the instance lists ([workspace "<name>"]): name, path, url, tab-separated
+#
+# Template rules (ws_copy_template): lines between "{{#<kinds>}}" and "{{/<kinds>}}" are kept only for those kinds; a
+# file named "<file>@<kinds>" is copied as <file> only for those kinds (<kinds>: one kind, or several joined by commas,
+# e.g. COLCON_IGNORE@autoproj,unreal-dev); a trailing ".template" is dropped (.ws/config.template, so that ws does not
+# take the template for a workspace; .gitignore.template, so that it does not ignore the template's own files);
+# {{name}} in a file name is replaced; the sed script fills the placeholders in the files.
 #
 # A folder is a workspace iff it holds .ws/config (git-config format: workspace.name, workspace.kind,
 # workspace.group). WS_TOOL is where the tool's files are (bin/, lib/, scripts/, ci/, templates/, plugins/); WS_HOME
@@ -32,7 +42,7 @@
 # the lookup policy ([lookup] scope = document|session, order = inner-first|instance-first). A workspace may add roles
 # or replace a role's keys in its own .ws/config, except for a role the instance marks final, which it only extends
 # (keys the instance leaves unset). A workspace with workspace.isolated = true reads nothing of the instance. The
-# built-in templates are those `ws setup` installs into WS_DATA/templates; ws never reads them from WS_TOOL.
+# built-in templates are those `ws bootstrap` installs into WS_DATA/templates; ws never reads them from WS_TOOL.
 
 WS_TOOL=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")")}
 WS_HOME=${WS_HOME:-$HOME/ws}
@@ -218,6 +228,56 @@ else:
 os.replace(tmp, path)
 print(f'  add     {shown}: {", ".join(missing)}')
 EOF
+}
+
+ws_copy_template() {  # ws_copy_template <template> <dest> <kind> <name> <dry: 0|1> <sed script>
+  local template=$1 dest=$2 kind=$3 name=$4 dry=$5 script=$6 file relative destination dir created=0 skipped=0
+  while IFS= read -r -d '' file; do
+    relative=${file#"$template"/}
+    if [[ $relative =~ ^(.*)@([a-z,-]+)$ ]]; then
+      [[ ,${BASH_REMATCH[2]}, == *",$kind,"* ]] || continue
+      relative=${BASH_REMATCH[1]}
+    fi
+    relative=${relative%.template}
+    relative=${relative//\{\{name\}\}/$name}
+    destination=$dest/$relative
+    if [[ -e $destination ]]; then
+      echo "   skip   $relative (exists)"; skipped=$((skipped + 1)); continue
+    fi
+    if ((dry)); then echo "   create $relative"; created=$((created + 1)); continue; fi
+    mkdir -p "$(dirname "$destination")"
+    awk -v kind="$kind" '
+      /^\{\{#[a-z,-]+\}\}$/ { block = "," substr($0, 4, length($0) - 5) ","; next }
+      /^\{\{\/[a-z,-]+\}\}$/ { block = ""; next }
+      block == "" || index(block, "," kind ",")' "$file" | sed "$script" >"$destination"
+    [[ -x $file ]] && chmod +x "$destination"
+    echo "   create $relative"; created=$((created + 1))
+  done < <(find "$template" -type f -print0 | sort -z)
+  # The template's folders, also those whose only file belongs to other kinds (packages/, repports/... for packages).
+  while IFS= read -r -d '' dir; do
+    relative=${dir#"$template"/}
+    [[ -e $dest/$relative ]] && continue
+    ((dry)) || mkdir -p "$dest/$relative"
+    echo "   create $relative/"
+  done < <(find "$template" -mindepth 1 -type d -print0 | sort -z)
+  echo "   $created file(s) $( ((dry)) && echo 'to create' || echo created), $skipped skipped"
+}
+
+ws_sed_escape() {  # ws_sed_escape <text>: safe on the right of s|...|...|
+  printf '%s' "$1" | sed 's/[\\|&]/\\&/g'
+}
+
+ws_valid_name() {
+  [[ $1 =~ ^[a-z][a-z0-9-]*$ ]]
+}
+
+ws_listed() {
+  [[ -f $WS_HOME/.ws/config ]] || return 0
+  local name
+  git config -f "$WS_HOME/.ws/config" --name-only --get-regexp '^workspace\..*\.path$' 2>/dev/null |
+    sed 's/^workspace\.//; s/\.path$//' | while IFS= read -r name; do
+      printf '%s\t%s\t%s\n' "$name" "$(ws_instance_conf "workspace.$name.path")" "$(ws_instance_conf "workspace.$name.url")"
+    done
 }
 
 # The environment from before any workspace: the first `ws activate` saves it (WS_BASE_ENV, a file of NUL-separated
