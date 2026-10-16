@@ -10,7 +10,7 @@
 # current folder. A workspace is a folder holding .ws/config.
 # Each command is the executable lib/ws/ws-<command>; its second line ("# ws: <summary>") is what `ws help` shows.
 # `ws setup` also installs the built-in templates (the package's templates/) into ~/.local/share/ws/templates, where
-# ws reads them, and sets git up for trackable files (ws-document --setup-git). `ws setup <command>` runs a command's
+# ws reads them, and sets up trackable files and mdquill (ws-document --setup). `ws setup <command>` runs a command's
 # one-time setup (`ws-<command> --ws-setup`) and records it; a command whose file holds the line "# ws-needs-setup"
 # runs only once set up.
 
@@ -52,7 +52,7 @@ removed() {
 
 summary() {
   case $1 in
-    setup) echo "install ws, its completion, the lint links, the built-in templates and git's drivers for trackable files; a command's one-time setup; 'setup wcd' prints wcd" ;;
+    setup) echo "install ws, its completion, the lint links, the built-in templates, git's drivers for trackable files and mdquill's lookup; a command's one-time setup; 'setup wcd' prints wcd" ;;
     help) echo "this help" ;;
     *) [[ -f $LIB/ws-$1 ]] && sed -n '2s/^# ws: //p' "$LIB/ws-$1" ;;
   esac
@@ -155,11 +155,11 @@ install_templates() {  # copies the package's templates/ to WS_DATA/templates, r
   fi
 }
 
-setup_trackable() {  # git's merge and diff drivers for trackable files, in each repository that holds one
+setup_trackable() {  # git's drivers for trackable files in each repository that holds one; .ws/mdquill for mdquill
   local out
-  echo "$PROG setup: trackable files"
-  out=$("$LIB/ws-document" --setup-git) || { echo "$out" | sed 's/^/  /'; return 1; }
-  if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md"; fi
+  echo "$PROG setup: trackable files and mdquill"
+  out=$("$LIB/ws-document" --setup) || { echo "$out" | sed 's/^/  /'; return 1; }
+  if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs"; fi
 }
 
 setup_command() {
@@ -191,8 +191,8 @@ setup() {
   case $1 in
     -h|--help)
       echo "usage: $PROG setup              install the ws link, its completion, the lint-* links and the built-in"
-      echo "                                templates (~/.local/share/ws/templates) and git's drivers for trackable"
-      echo "                                files; idempotent"
+      echo "                                templates (~/.local/share/ws/templates), git's drivers for trackable"
+      echo "                                files and .ws/mdquill in mdquill's [lookup] dirs; idempotent"
       echo "       $PROG setup <command>... a command's one-time setup"
       echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
       return ;;

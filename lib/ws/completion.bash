@@ -138,7 +138,11 @@ _ws_complete() {
       fi
       ;;
     document)
-      if ((position == 1)); then COMPREPLY=($(compgen -W $'mv\n--help' -- "$current"))
+      if ((position == 1)); then COMPREPLY=($(compgen -W $'write\nmv\n--help' -- "$current"))
+      elif [[ $command == write && $current == -* ]]; then
+        COMPREPLY=($(compgen -W $'--kind\n--package\n--branch\n--title\n--dry-run' -- "$current"))
+      elif [[ $command == write ]]; then
+        ((position == 2)) && COMPREPLY=($(compgen -W "$(WS_HOME=$_WS_HOME; . "$_WS_LIB/common.sh" && ws_roles "$(_ws_root "$target")")" -- "$current"))
       elif [[ $current == -* ]]; then COMPREPLY=($(compgen -W '--dry-run' -- "$current"))
       else COMPREPLY=($(compgen -f -- "$current")); fi
       ;;

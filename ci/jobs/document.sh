@@ -85,14 +85,14 @@ out=$(run $without python3 "$linter" "$sandbox/doc.trailer.md")
 
 # The git setup ws setup runs: the repositories holding a trackable file, packages excluded, once.
 git -C "$w/src/arm" init -q && cp "$sandbox/doc.trailer.md" "$w/src/arm/"
-out=$(run $with "$document" --setup-git)
+out=$(run $with "$document" --setup)
 [[ $out == *'set ~/ws/robots-sim: merge driver, diff driver (mdtrailer cat)'* && $out != *src/arm* ]] ||
   fail "the git setup sets the workspace's repository, not the package's: $out"
 [[ $(git -C "$w" config diff.mdtrailer.textconv) == 'mdtrailer cat' && -n $(git -C "$w" config merge.mdtrack.driver) ]] &&
   grep -qx '\*.trailer.md diff=mdtrailer' "$w/.gitattributes" && grep -qx '\*.trailer.md merge=mdtrack' "$w/.gitattributes" ||
   fail 'the git setup writes both drivers and both attributes'
-[[ -z $(run $with "$document" --setup-git) ]] || fail 'the git setup a second time changes nothing'
-[[ $(run $without "$document" --setup-git) == *'note: mdtrack is not installed'* ]] || fail 'the git setup without the tools says so'
+[[ -z $(run $with "$document" --setup) ]] || fail 'the git setup a second time changes nothing'
+[[ $(run $without "$document" --setup) == *'note: mdtrack is not installed'* ]] || fail 'the git setup without the tools says so'
 
 ((status)) || echo "   mv (folder, file to trackable, refusals), lint through mdtrailer cat, the git setup checked"
 exit $status

@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
-# ws: move a workspace document with every link to it rewritten; set git up for trackable files
-"""Usage: ws document mv [-n] <old> <new>
+# ws: place a new document as its role says, or move one with every link to it rewritten
+"""Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--branch <b>] [--title "<t>"]
+       ws document mv [-n] <old> <new>
+
+write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
+instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
+and <branch> filled in; one file, or a folder copied from the role's template. Each file whose frontmatter names a
+kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own kind replaced by --kind, which
+must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
+a trackable file role) gets `mdtrack init`. Every kind is checked before anything is made. mdquill's guidelines
+for the kinds written are printed at the end.
+
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
 the instance (WS_HOME), and the links of the moved files themselves. Paths are resolved to their real place first,
@@ -261,7 +271,7 @@ def mv(args):
     return 0
 
 
-# --- git setup, run by `ws setup` only (ws-document --setup-git) ---
+# --- git setup, run by `ws setup` only (ws-document --setup) ---
 # In each repository under the workspaces and the instance that holds a trackable file, packages excluded:
 # `mdtrack git-setup` (the merge driver), and a diff driver whose textconv is `mdtrailer cat` (else `mdtrack cat`),
 # so git diff and git log -p show documents without their trailer. Each half needs its tool on PATH, and is skipped
@@ -320,6 +330,215 @@ def git_setup():
     return 0
 
 
+# --- write ---
+
+WS_TOOL = Path(__file__).resolve().parent.parent.parent
+VIA = 'ws document write'
+FRONT_KIND = re.compile(r'\A---\n(?:.*\n)*?kind:\s*(\S+)\s*\n(?:.*\n)*?---\n')
+HEADING = re.compile(r'^#\s+(.+)$', re.M)
+
+
+def common(*call):
+    """The output of a common.sh helper: `common('ws_role_get', 'plan', 'path', ws)`."""
+    env = dict(os.environ, WS_HOME=str(WS_HOME), WS_TOOL=str(WS_TOOL))
+    script = f'. {shlex_quote(str(WS_TOOL / "lib/ws/common.sh"))}; "$@"'
+    result = subprocess.run(['bash', '-c', script, 'common', *call], capture_output=True, text=True, env=env)
+    return result.stdout.strip() if result.returncode == 0 else ''
+
+
+def shlex_quote(text):
+    import shlex
+    return shlex.quote(text)
+
+
+def mdquill(args, cwd, scopes):
+    env = dict(os.environ, MDQUILL_VIA=VIA)
+    extra = ['--scopes', ':'.join(map(str, scopes))] if scopes is not None else []
+    return subprocess.run(['mdquill', *args, *extra], capture_output=True, text=True, cwd=str(cwd), env=env)
+
+
+def mdquill_scopes(ws):
+    """None to let mdquill walk up from the document (inner-first, the instance read: the walk finds the workspace's
+    .ws/mdquill, then the instance's); else the list in the lookup order, each scope that exists."""
+    isolated = common('ws_conf', str(ws), 'workspace.isolated') == 'true'
+    order = common('ws_lookup', 'order', str(ws))
+    if order == 'inner-first' and not isolated:
+        return None
+    inner, outer = ws / '.ws' / 'mdquill', WS_HOME / '.ws' / 'mdquill'
+    found = [inner] if isolated else [outer, inner] if order == 'instance-first' else [inner, outer]
+    return [s for s in found if s.is_dir()]
+
+
+def known(kind, cwd, scopes):
+    """The kind as mdquill resolves it (`mdquill kinds <kind> --json`), or None when mdquill has no such kind."""
+    import json
+    out = mdquill(['kinds', kind, '--json'], cwd, scopes)
+    if out.returncode:
+        return None
+    try:
+        return json.loads(out.stdout)
+    except ValueError:
+        raise Error(f'mdquill kinds {kind} --json: not JSON; mdquill is older than ws needs, update it')
+
+
+def extends(variant, base, cwd, scopes):
+    """True when variant is base, or extends it somewhere along its chain (mdquill's `extends`, nearest first)."""
+    return variant == base or base in ((known(variant, cwd, scopes) or {}).get('extends') or [])
+
+
+def fill(pattern, values):
+    for key, value in values.items():
+        pattern = pattern.replace(f'<{key}>', value).replace(f'{{{{{key}}}}}', value)
+    return pattern
+
+
+def next_number(folder):
+    numbers = [int(m.group(1)) for p in (folder.iterdir() if folder.is_dir() else ())
+               for m in [re.match(r'(\d{4})-', p.name)] if m]
+    return f'{max(numbers, default=0) + 1:04d}'
+
+
+def existing_parent(path):
+    while not path.exists():
+        path = path.parent
+    return path
+
+
+def write(args):
+    import argparse
+    p = argparse.ArgumentParser(prog='ws document write', add_help=True)
+    p.add_argument('role')
+    p.add_argument('name')
+    p.add_argument('--kind', help="a kind that extends the role's own")
+    p.add_argument('--package')
+    p.add_argument('--branch')
+    p.add_argument('--title')
+    p.add_argument('-n', '--dry-run', action='store_true')
+    a = p.parse_args(args)
+
+    ws = common('ws_resolve')
+    if not ws:
+        raise Error('no active workspace (ws activate <name>, or ws -C <name> document write ...)')
+    ws = Path(ws)
+    roles = common('ws_roles', str(ws)).split()
+    if a.role not in roles:
+        raise Error(f'no role {a.role!r} (the roles here: {", ".join(roles) or "none"}; they are set in .ws/config)')
+    get = lambda key: common('ws_role_get', a.role, key, str(ws))
+    pattern, role_kind, shape, track = get('path'), get('kind'), get('shape') or 'file', get('track') == 'true'
+    if not pattern or not role_kind:
+        raise Error(f'role {a.role!r}: path and kind must be set')
+    for tool in ['mdquill'] + (['mdtrack'] if track else []):
+        if not shutil.which(tool):
+            install = INSTALL.get(tool, f'install {tool}')
+            raise Error(f'{tool} is not installed: {install}')
+
+    values = {'name': a.name, 'branch': a.branch or a.name}
+    if '<package>' in pattern:
+        if not a.package:
+            raise Error(f'role {a.role!r} places documents under <package>: give --package <name>')
+        values['package'] = a.package
+    if '<number>' in pattern:
+        values['number'] = next_number((ws / fill(pattern, dict(values, number='0000')).rstrip('/')).parent)
+    dest = ws / fill(pattern, values).rstrip('/')
+    if dest.exists() or (dest.suffix == '.md' and dest.with_name(dest.name[:-3] + SUFFIX).exists()):
+        raise Error(f'{dest}: already exists')
+    title = a.title or a.name.replace('-', ' ')
+    kind = a.kind or role_kind
+    cwd, scopes = existing_parent(dest.parent), mdquill_scopes(ws)
+
+    # What to make: (relative path, kind or None, track, template file or None, title).
+    plan = []
+    if shape == 'folder':
+        template = common('ws_template', a.role, str(ws))
+        if not template:
+            raise Error(f'role {a.role!r} is a folder, and no template {a.role}/ is found '
+                        f'({", ".join(common("ws_template_dirs", a.role, str(ws)).split())})')
+        for source in sorted(Path(template).rglob('*')):
+            if not source.is_file():
+                continue
+            rel = fill(str(source.relative_to(template)), values)
+            text = source.read_text(errors='ignore') if source.suffix == '.md' else ''
+            found = FRONT_KIND.match(text)
+            if found:
+                doc_kind = kind if found.group(1) == role_kind else found.group(1)
+                heading = HEADING.search(text)
+                doc_title = fill(heading.group(1), {'name': title}) if heading else title
+                trailer = rel.endswith(SUFFIX)
+                rel = rel[:-len(SUFFIX)] + '.md' if trailer else rel
+                plan.append((rel, doc_kind, trailer, None, doc_title))
+            else:
+                plan.append((rel, None, False, source, None))
+    else:
+        if dest.suffix != '.md':
+            raise Error(f'role {a.role!r}: a file role\'s path ends in .md ({pattern})')
+        plan.append(('', kind, track, None, title))
+
+    # Every kind known, a variant extending the role's kind, before anything is made.
+    if a.kind and a.kind != role_kind and not extends(a.kind, role_kind, cwd, scopes):
+        raise Error(f'kind {a.kind!r} does not extend {role_kind!r}, the kind of role {a.role!r}')
+    for rel, doc_kind, *_ in plan:
+        if doc_kind and known(doc_kind, cwd, scopes) is None:
+            have = mdquill(['kinds'], cwd, scopes).stdout.split('\n')[1:]
+            raise Error(f'mdquill has no kind {doc_kind!r} here (it has: '
+                        f'{", ".join(l.split()[0] for l in have if l.strip()) or "none"}); '
+                        f'add it to a scope, such as {ws / ".ws" / "mdquill" / "kinds" / doc_kind}/')
+
+    shown = lambda p: str(p).replace(str(Path.home()), '~', 1)
+    target = lambda rel: dest / rel if rel else dest
+    for rel, doc_kind, trailer, source, _ in plan:
+        final = target(rel[:-3] + SUFFIX if trailer else rel)
+        what = f'{doc_kind}' + (', trackable' if trailer else '') if doc_kind else 'from the template'
+        print(f'{"would write" if a.dry_run else "write"} {shown(final)} ({what})')
+    if a.dry_run:
+        return 0
+
+    voices = []
+    for rel, doc_kind, trailer, source, doc_title in plan:
+        path = target(rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if source:
+            if source.suffix in ('.md', '.sh', '.txt', '') or source.name.startswith('.'):
+                path.write_text(fill(source.read_text(errors='ignore'), values))
+                shutil.copymode(source, path)
+            else:
+                shutil.copy2(source, path)
+            continue
+        out = mdquill(['write', doc_kind, str(path), doc_title], existing_parent(path.parent), scopes)
+        if out.returncode:
+            raise Error(f'mdquill write {doc_kind} {shown(path)}: {out.stderr.strip() or out.stdout.strip()}')
+        voices.append('\n'.join(l for l in out.stdout.strip().split('\n') if not l.startswith('wrote ')).strip())
+        if trailer:
+            init = subprocess.run(['mdtrack', 'init', str(path)], capture_output=True, text=True)
+            if init.returncode:
+                raise Error(f'mdtrack init {shown(path)}: {init.stderr.strip()}')
+    for voice in dict.fromkeys(v for v in voices if v):
+        print()
+        print(voice)
+    return 0
+
+
+# --- mdquill's config, run by `ws setup` only ---
+
+MDQUILL_DIR = '.ws/mdquill'
+
+
+def mdquill_setup():
+    """Adds .ws/mdquill to the folder names mdquill looks for ([lookup] dirs of its user config), so mdquill finds a
+    workspace's and the instance's kinds alone (the package's ADR 0002)."""
+    if not shutil.which('mdquill'):
+        return 0
+    home = Path(os.environ.get('MDQUILL_HOME') or
+                Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'mdquill')
+    config = home / 'config'
+    dirs = git('config', '-f', str(config), '--get', 'lookup.dirs', check=False).split() if config.exists() else []
+    if MDQUILL_DIR in dirs:
+        return 0
+    config.parent.mkdir(parents=True, exist_ok=True)
+    git('config', '-f', str(config), 'lookup.dirs', ' '.join((dirs or ['.mdquill']) + [MDQUILL_DIR]))
+    print(f'set {str(config).replace(str(Path.home()), "~", 1)}: [lookup] dirs += {MDQUILL_DIR}')
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ('-h', '--help', 'help'):
         print(__doc__.strip())
@@ -328,9 +547,11 @@ def main(argv):
     try:
         if command == 'mv':
             return mv(rest)
-        if command == '--setup-git' and not rest:
-            return git_setup()
-        raise Error(f'unknown command {command!r} (mv)')
+        if command == 'write':
+            return write(rest)
+        if command == '--setup' and not rest:
+            return git_setup() or mdquill_setup()
+        raise Error(f'unknown command {command!r} (write, mv)')
     except Error as error:
         print(f'ws document: {error}', file=sys.stderr)
         return 1
