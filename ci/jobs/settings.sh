@@ -3,9 +3,9 @@
 # has a wildcard before the rest of the command (it would also approve options inserted there: ADR 0001, the git
 # permissions hook). The ws plugin's hooks/hooks.json: valid JSON, every hook command exists and is executable.
 set -uo pipefail
-python3 - "$WS_ROOT" "$WS_TOOL/plugins/ws" <<'PY'
+python3 - "$WS_ROOT" "$WS_TOOL/plugins/ws" "$WS_TOOL" <<'PY'
 import json, os, re, shlex, sys
-root, plugin = sys.argv[1:]
+root, plugin, tool = sys.argv[1:]
 status = 0
 
 
@@ -16,7 +16,8 @@ def check_hooks(hooks, where, env):
         for entry in entries:
             for hook in entry.get('hooks', []):
                 count += 1
-                command = hook.get('command', '')
+                # `~/ws/bin` links to the tool's bin/: check the tool under test, not the one installed.
+                command = hook.get('command', '').replace('"$HOME"/ws/bin/', tool + '/bin/')
                 for name, value in env.items():
                     command = command.replace('${%s}' % name, value).replace('$' + name, value)
                 # A guard before the program (`[ -f ... ] || exit 0; program ...`): check the program.

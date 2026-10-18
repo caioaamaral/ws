@@ -1,6 +1,6 @@
 ---
 name: wrap-up
-description: End-of-task step in a workspace under ~/ws that keeps a package's lasting context current in .claude/rules/<package>.md, issues/ and prs/, requests a refresh of the entrypoints it made stale, checks the markdown touched, then marks the session's goal done once it is reached (ws claude scope --done). Use before finishing any task that changed a package's design, architecture, conventions or known problems, found a pitfall, added an ADR, plan or report, or fixed or filed an issue, and whenever the user says "wrap up", "update the rules", "save what we learned" or "we are done".
+description: End-of-task step in a workspace under ~/ws that keeps a package's lasting context current in .claude/rules/<package>.md, issues/ and prs/, requests a refresh of the entrypoints it made stale, checks the markdown touched, then marks the session's goal done once it is reached (ws claude scope --done) and records the session's metrics (claude-metrics). Use before finishing any task that changed a package's design, architecture, conventions or known problems, found a pitfall, added an ADR, plan or report, or fixed or filed an issue, and whenever the user says "wrap up", "update the rules", "save what we learned" or "we are done".
 ---
 
 # Wrap up a task
@@ -116,3 +116,25 @@ nothing it covers waits on the session: no open question to the user, no step th
 one task of a long session ends while the goal still covers more; not when the user still has to answer something.
 Unsure: ask the user before marking it. A done session is no one's peer; the user gives it a new goal or closes it.
 Say in the report that you marked it done.
+
+## 7. Record the session's metrics
+
+Last, so the record holds the whole session: copy the transcript into the workspace's metrics and build the tables
+([claude-metrics](../../../../doc/claude-metrics.md)). Claude Code deletes transcripts after `cleanupPeriodDays`; the
+copy in `raw/` is kept. Do it whenever the task ends, goal done or not; a later run replaces both with the grown
+session. Skip the step when `claude-metrics` is not installed (`command -v claude-metrics`; `ws bootstrap` links it).
+
+```sh
+claude-metrics copy --session "$CLAUDE_CODE_SESSION_ID" --docs   # the transcript, its subagents, the *.trailer.md files that changed
+claude-metrics build                                            # the tables and each session's timeline
+claude-metrics timeline '<session name>' | tail                 # as `ws claude scope` prints it, e.g. robots-sim/renderer:shadows
+```
+
+- **Where it lands:** the transcript in `<workspace>/metrics/raw/transcripts/`, the timeline in
+  `<workspace>/metrics/derived/sessions/<name>.jsonl`. The store holds every prompt and answer: it stays on this
+  machine, never in a repository.
+- **A fork's own part:** the build finds where a fork starts from its fork event, else from its `created` time in
+  the registry, so nothing is passed for it.
+- **Also copied without this step:** when a session ends or compacts, the `ws` plugin's hook copies its transcript;
+  the step adds the copy at wrap-up and the build.
+- In the report, give the main session's API replies, tool calls and output tokens from the timeline.
