@@ -33,3 +33,6 @@ Added
 - ``ws claude request``: a session asks another one, the request kept in ``.ws/agents/requests/`` and shown to it by
   a hook at its next start or prompt; inside a session, ``ws claude fork`` writes a handoff in
   ``.ws/agents/handoffs/`` for a ws window to offer; ``ws claude list --json`` for tools.
+- ``~/ws`` is a workspace of kind ``instance``: ``ws`` finds it by name, its sessions, checks and housekeeping
+  leave the workspaces nested in it out, and ``workspace.isolated`` keeps its ``CLAUDE.md`` and rules out of a
+  workspace's sessions.

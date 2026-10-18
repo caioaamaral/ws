@@ -24,10 +24,11 @@
 #
 # A folder is a workspace iff it holds .ws/config (git-config format: workspace.name, workspace.kind,
 # workspace.group). WS_TOOL is where the tool's files are (bin/, lib/, scripts/, ci/, templates/, plugins/); WS_HOME
-# (default ~/ws) is where the workspaces are, searched by default (<WS_HOME>/*/ and <WS_HOME>/*/*/). The global config
-# is ${XDG_CONFIG_HOME:-~/.config}/ws/config.
+# (default ~/ws) is where the workspaces are, searched by default (<WS_HOME>/, <WS_HOME>/*/ and <WS_HOME>/*/*/). The
+# global config is ${XDG_CONFIG_HOME:-~/.config}/ws/config.
 #
-# The instance is WS_HOME itself; its .ws/config holds the roles ([role "<name>"]: path, kind, shape, track, final) and
+# The instance is WS_HOME itself, a workspace of kind instance (found by the default search like the others, the
+# workspaces nested in it); its .ws/config holds the roles ([role "<name>"]: path, kind, shape, track, final) and
 # the lookup policy ([lookup] scope = document|session, order = inner-first|instance-first). A workspace may add roles
 # or replace a role's keys in its own .ws/config, except for a role the instance marks final, which it only extends
 # (keys the instance leaves unset). A workspace with workspace.isolated = true reads nothing of the instance. The
@@ -51,7 +52,7 @@ ws_search_globs() {
   local globs
   globs=$(git config -f "$WS_GLOBAL_CONFIG" --get-all ws.search 2>/dev/null || true)
   if [[ -z $globs ]]; then
-    printf '%s\n' "$WS_HOME/*/" "$WS_HOME/*/*/"
+    printf '%s\n' "$WS_HOME/" "$WS_HOME/*/" "$WS_HOME/*/*/"
   else
     printf '%s\n' "$globs" | sed "s|^~/|$HOME/|; s|^~\$|$HOME|"
   fi

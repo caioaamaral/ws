@@ -118,7 +118,9 @@ them when forking (`--goal`, `--paths`, or `--handoff <file>`, which takes the g
 "Read <file> and follow it" as the first message), or later from inside the session with `ws claude scope`.
 
 Two sessions are **peers** when both run and their bounds overlap (one glob's fixed prefix contains the other's, so
-a workspace fork is a peer of every fork). A `SessionStart` hook of the `ws` plugin (`ws claude peers --hook`) tells a
+a workspace fork is a peer of every fork). A workspace nested in another (every workspace sits in the instance
+`~/ws`) belongs to itself: the outer one's bounds, `**` included, leave its files out, so a session of the instance
+and a session of a workspace in it are peers only when one names a file inside the other. A `SessionStart` hook of the `ws` plugin (`ws claude peers --hook`) tells a
 starting or resumed session its own goal and bounds and lists its peers: name, state, bounds and goal (or, for a peer
 with no declared goal, its first request). The same hook on `UserPromptSubmit` speaks again only when the peers
 change. A session is asked to stay out of its peers' bounds and to tell them (`SendMessage`) or the user when it must
@@ -322,8 +324,8 @@ files exist for the user in `~/.claude/` and then apply to every project.
 
 | Kind | Where (project / user) | Loaded | Used here |
 | --- | --- | --- | --- |
-| Instructions | `CLAUDE.md` or `.claude/CLAUDE.md` / `~/.claude/CLAUDE.md`; `CLAUDE.local.md` for personal, unshared notes | Every session, at start; `@path` lines import other files | Each workspace's `CLAUDE.md`; `~/ws/CLAUDE.md`, loaded too as a parent folder's, says where the tool is |
-| Rules | `.claude/rules/*.md` / `~/.claude/rules/*.md` | At start, or with `paths:` only once a matching file is read | Package context and workspace-wide rules |
+| Instructions | `CLAUDE.md` or `.claude/CLAUDE.md` / `~/.claude/CLAUDE.md`; `CLAUDE.local.md` for personal, unshared notes | Every session, at start; `@path` lines import other files | Each workspace's `CLAUDE.md` |
+| Rules | `.claude/rules/*.md` / `~/.claude/rules/*.md` | At start, or with `paths:` only once a matching file is read | Package context and workspace-wide rules; the instance's rules in `~/ws/.claude/rules/`, loaded too as a parent folder's, say where the tool is and the conventions of every workspace |
 | Memory | `~/.claude/projects/<start folder>/memory/` (written by Claude) | `MEMORY.md` index at start, entries when relevant | How the user wants Claude to work |
 | Skills | `.claude/skills/<name>/SKILL.md` (one level, no subfolders) / `~/.claude/skills/<name>/` | The description at start; the body when the task matches or `/<name>` is typed | No loose skills: they are in the plugins below |
 | Plugins | A folder with `.claude-plugin/plugin.json` bundling skills, agents, hooks or MCP servers; a plugin in `~/.claude/skills/<plugin>/` loads by itself (`claude plugin init <name>`) | At start; its skills are named `<plugin>:<skill>` | `ws`, `linter` in `~/ws/.claude/plugins/`, listed by the `ws` marketplace (see [The ws plugins](#the-ws-plugins)); `~/.claude/skills/caioaamaral/`: `caioaamaral:commit` |

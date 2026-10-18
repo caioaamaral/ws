@@ -191,14 +191,19 @@ sb "$ws" -C "$kp" manifest sync --check >/dev/null || fail 'ws manifest sync --c
 [[ $(sb "$ws" exec "$kp" sh -c 'echo "$WS_NAME $WS_ROOT"' 2>&1) == "kp $kp" ]] || fail 'ws exec (kind packages, no env.sh)'
 sb "$ws" activate --dry-run "$kp" >/dev/null 2>&1 || fail 'ws activate --dry-run (kind packages, no env.sh)'
 
-# --- the default search: the workspaces under WS_HOME (WS_HOME/*/, WS_HOME/*/*/), not WS_HOME itself -------------
+# --- the default search: the instance (WS_HOME) first, then the workspaces under it (WS_HOME/*/, WS_HOME/*/*/) ---
 home=$act/home-ws
 mkdir -p "$home/.ws" "$home/g/w/.ws"
 git config -f "$home/.ws/config" workspace.name top
+git config -f "$home/.ws/config" workspace.kind instance
 git config -f "$home/g/w/.ws/config" workspace.name w
 found=$(env -i HOME="$act" PATH=/usr/bin:/bin WS_HOME="$home" WS_GLOBAL_CONFIG=/nonexistent bash -c \
   "source '$WS_TOOL/lib/ws/common.sh'; ws_list")
-[[ $found == "$(readlink -f "$home/g/w")" ]] || fail "default search: only WS_HOME/<group>/<name> (got $found)"
+[[ $found == "$(readlink -f "$home")"$'\n'"$(readlink -f "$home/g/w")" ]] ||
+  fail "default search: WS_HOME, then WS_HOME/<group>/<name> (got $found)"
+found=$(env -i HOME="$act" PATH=/usr/bin:/bin WS_HOME="$home" WS_GLOBAL_CONFIG=/nonexistent bash -c \
+  "source '$WS_TOOL/lib/ws/common.sh'; ws_find top")
+[[ $found == "$(readlink -f "$home")" ]] || fail "ws_find: the instance by its name (got $found)"
 
 # --- ws claude on a copy of a registry ----------------------------------------------------------------------------
 cws=$sandbox/ws

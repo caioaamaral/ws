@@ -1467,10 +1467,20 @@ def glob_prefix(pattern):
     return parts
 
 
-def overlap(paths_a, paths_b):
+def covers(a, b, nested=()):
+    """True when the glob prefix a holds b, unless b lies in a workspace nested below a (a list of path parts each):
+    the instance's ** covers its own files, not those of the workspaces inside it."""
+    return b[:len(a)] == a and not any(len(a) < len(n) <= len(b) and b[:len(n)] == n for n in nested)
+
+
+def overlap(paths_a, paths_b, nested_a=(), nested_b=()):
+    """True when a bound of a and one of b share files; nested_a and nested_b are the workspaces nested in each
+    side's root (absolute bounds only), which that side's bounds leave out."""
+    nested_a = [glob_prefix(str(n)) for n in nested_a]
+    nested_b = [glob_prefix(str(n)) for n in nested_b]
     for a in map(glob_prefix, paths_a):
         for b in map(glob_prefix, paths_b):
-            if a[:len(b)] == b or b[:len(a)] == a:
+            if covers(a, b, nested_a) or covers(b, a, nested_b):
                 return True
     return False
 
@@ -1529,8 +1539,8 @@ def read_conf(root):
 
 
 def search_globs():
-    """Where workspaces are looked for: ws.search of ~/.config/ws/config, default <WS_HOME>/*/ and
-    <WS_HOME>/*/*/."""
+    """Where workspaces are looked for: ws.search of ~/.config/ws/config, default <WS_HOME>/ (the instance),
+    <WS_HOME>/*/ and <WS_HOME>/*/*/."""
     config = Path(os.environ.get('WS_GLOBAL_CONFIG') or
                   Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'ws' / 'config')
     globs = []
@@ -1541,7 +1551,7 @@ def search_globs():
         except OSError:
             globs = []
     globs = [os.path.expanduser(g.strip()) for g in globs if g.strip()]
-    return globs or [f'{WS_HOME}/*/', f'{WS_HOME}/*/*/']
+    return globs or [f'{WS_HOME}/', f'{WS_HOME}/*/', f'{WS_HOME}/*/*/']
 
 
 def list_workspaces():
@@ -1572,16 +1582,32 @@ def group_workspaces():
     return found
 
 
+def nested_in(root, workspaces):
+    """The workspaces strictly inside root, resolved."""
+    root = Path(root).resolve()
+    return [w for w in workspaces if root in w.parents]
+
+
+def owner(folder, workspaces):
+    """The deepest of the workspaces that holds folder, or None."""
+    folder = Path(folder).resolve()
+    inside = [w for w in workspaces if folder == w or w in folder.parents]
+    return max(inside, key=lambda w: len(w.parts)) if inside else None
+
+
 def absolute(paths, root):
     """Bounds as absolute globs, so bounds of two workspaces compare."""
     return [path if path.startswith('/') else f'{root}/{path}' for path in paths]
 
 
 def peers_of(session_id, registry):
-    """Running sessions whose bounds overlap this one's, in this workspace or another of its group."""
+    """Running sessions whose bounds overlap this one's, in this workspace or another of its group. A session
+    started in a workspace nested in another belongs to the nested one; the outer one's bounds leave it out."""
     _, _, paths, _ = bounds_of(session_id, registry)
     paths = absolute(paths, ROOT)
     workspaces = {ROOT: registry, **group_workspaces()}
+    every = list({*list_workspaces(), *(Path(r).resolve() for r in workspaces)})
+    by_resolved = {Path(r).resolve(): r for r in workspaces}
     entry_ids = {e['id'] for r in workspaces.values() for e in r.get('entrypoints', {}).values()}
     found = []
     for peer_id, info in running_sessions().items():
@@ -1589,16 +1615,14 @@ def peers_of(session_id, registry):
             continue
         root = ROOT
         if info.get('cwd'):
-            cwd = Path(info['cwd']).resolve()
-            inside = [r for r in workspaces if cwd.is_relative_to(Path(r).resolve())]
-            if not inside:
+            root = by_resolved.get(owner(info['cwd'], every))
+            if root is None:
                 continue
-            root = max(inside, key=lambda r: len(Path(r).resolve().parts))
         peer_registry = workspaces[root]
         if is_done(peer_registry.get('forks', {}).get(peer_id)):
             continue
         name, goal, peer_paths, declared = bounds_of(peer_id, peer_registry, root)
-        if not overlap(paths, absolute(peer_paths, root)):
+        if not overlap(paths, absolute(peer_paths, root), nested_in(ROOT, every), nested_in(root, every)):
             continue
         other = root != ROOT
         # The live name first: a peer of another workspace renamed with /rename is synced only by its own hook.
