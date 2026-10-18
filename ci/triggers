@@ -22,14 +22,18 @@ ci/*                        self
 
 # The tooling shared by every workspace (the ws package)
 ~ws/*.md                    markdown
-~ws/bin/*                   cli completion scripts templates document
+~ws/bin/*                   cli completion scripts templates document bootstrap
 ~ws/lib/ws/*                cli completion peers briefs sessions
-~ws/lib/ws/common.sh        new housekeeping relocate templates
-~ws/lib/ws/ws-housekeeping  housekeeping
+~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates
+~ws/lib/ws/ws-housekeeping  housekeeping bootstrap
 ~ws/lib/ws/ws-claude        relocate
-~ws/lib/ws/ws-new           new templates
-~ws/lib/ws/ws-document      document
-~ws/templates/*             new templates
+~ws/lib/ws/ws-workspace     workspace templates
+~ws/lib/ws/ws-package       package
+~ws/lib/ws/ws-bootstrap     bootstrap scripts templates
+~ws/lib/ws/ws-status        status
+~ws/lib/ws/ws-manifest      package
+~ws/lib/ws/ws-document      document bootstrap
+~ws/templates/*             workspace package bootstrap templates
 ~ws/scripts/linters/*       markdown document
 ~ws/plugins/*               plugins claude-md
 ~ws/plugins/ws/hooks/*      hooks settings sessions

@@ -28,7 +28,7 @@
 		},
 		{
 			"name": "presentations ({{group}})",
-			"path": "../../../projects/{{group}}/presentations"
+			"path": "{{home}}/../projects/{{group}}/presentations"
 		},
 		{
 			"path": ".claude"

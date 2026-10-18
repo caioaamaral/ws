@@ -12,7 +12,7 @@ their jobs, and how the Claude Code plugins reach every workspace. For using it,
   - [The command: bin/ws and lib/ws/](#the-command-binws-and-libws)
   - [Sessions: ws claude](#sessions-ws-claude)
   - [The checks: ci/](#the-checks-ci)
-  - [The template: templates/workspace/](#the-template-templatesworkspace)
+  - [The templates: templates/](#the-templates-templates)
   - [The plugins: plugins/](#the-plugins-plugins)
   - [Scripts: scripts/](#scripts-scripts)
 - [Flow](#flow)
@@ -57,7 +57,7 @@ ws/
 │   ├── triggers            # which paths trigger which jobs
 │   ├── jobs/<job>.sh       # one check each
 │   └── lib/                # a fake claude for the session tests, the completion driver
-├── templates/workspace/    # the built-in template ws new copies, installed by ws setup
+├── templates/              # the built-in templates: workspace/, instance/, package/, installed by ws bootstrap
 ├── plugins/                # marketplace ws: plugins ws (skills, hooks) and linter (skills)
 └── scripts/                # linters, mermaid rendering, git amend, network probe, session evaluation
 ```
@@ -68,8 +68,8 @@ ws/
 
 `bin/ws` is a small dispatcher. It reads the options that come before the command (`-C <workspace>`), then runs
 `lib/ws/ws-<command>`, the way git runs `git-<command>`. Adding a command is adding an executable whose second line is
-`# ws: <summary>`, which `ws help` shows. `ws setup` and `ws help` are the only commands inside `bin/ws`, because they
-work before anything else is installed.
+`# ws: <summary>`, which `ws help` shows. `ws help` is the only command inside `bin/ws`; `ws bootstrap`, which installs
+`ws` for the machine, runs from a clone of the package as well as from the link it makes.
 
 `common.sh` holds the rules every command shares, so they are written once:
 
@@ -114,17 +114,19 @@ compares files with a stamp written after the last passing run, maps each change
 
 The jobs, their triggers and how to add one: [ci/README.md](../ci/README.md).
 
-### The template: templates/workspace/
+### The templates: templates/
 
-`ws new` copies `templates/workspace/` into a new workspace, filling `{{name}}`, `{{group}}`, `{{kind}}` and the
-buildconf placeholders. Two rules let one template serve every kind: a file named `<file>@<kinds>` is copied only for
-those kinds, and lines between `{{#<kinds>}}` and `{{/<kinds>}}` are kept only for them. It never overwrites a file,
-so it can run on an existing workspace to add what is missing. The template's `.ws/config.template` loses its suffix
-when copied, so the template itself is never taken for a workspace.
+`ws workspace new` copies `templates/workspace/` into a new workspace (`templates/instance/` for an instance), and
+`ws package new` copies `templates/package/` into `src/<name>`, filling `{{name}}`, `{{kind}}` and the other
+placeholders (`ws_copy_template` in `common.sh`). Two rules let one template serve every kind: a file named
+`<file>@<kinds>` is copied only for those kinds, and lines between `{{#<kinds>}}` and `{{/<kinds>}}` are kept only for
+them. It never overwrites a file. A trailing `.template` is dropped when copied: `.ws/config.template`, so the template
+itself is never taken for a workspace, and `.gitignore.template`, so it does not ignore the template's own files in
+this package.
 
-`ws` never reads it from the package: `ws setup` copies the package's `templates/` to `~/.local/share/ws/templates/`,
-the folder for data a program installs and replaces on update, and `ws new` takes `workspace/` from there, unless the
-instance has its own `~/ws/templates/workspace/`. The reason: `~/ws/templates/` belongs to the instance, and a
+`ws` never reads them from the package: `ws bootstrap` copies the package's `templates/` to
+`~/.local/share/ws/templates/`, the folder for data a program installs and replaces on update, and the commands take
+them from there, unless the instance or the workspace has its own `templates/<role>/`. The reason: `~/ws/templates/` belongs to the instance, and a
 template a user put there must not land in the package's repository.
 
 **The lookup:** the helpers of `lib/ws/common.sh` resolve a role and its template for every command
@@ -151,7 +153,7 @@ step. Details: [Claude Code in the workspaces](claude-code.md#the-ws-plugins).
 
 Programs that run on their own, without `ws`, grouped by purpose: the markdown and mermaid linters, the mermaid
 renderer, the amend helper behind `ws:amend`, a network probe for Claude Code, and the session evaluation harness
-(`scripts/claude/eval/`). `ws setup` links the three that are used as commands (`lint-markdown`, `lint-mermaid`,
+(`scripts/claude/eval/`). `ws bootstrap` links the three that are used as commands (`lint-markdown`, `lint-mermaid`,
 `render-mermaid`). What each does: [scripts/README.md](../scripts/README.md).
 
 ## Flow

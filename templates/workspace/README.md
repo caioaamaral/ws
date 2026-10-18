@@ -1,14 +1,14 @@
 # {{name}}
 
 {{#autoproj,unreal-dev}}
-`{{name}}` is a workspace of the group `{{group}}`, of kind `{{kind}}`. Its buildconf is
+`{{name}}` is a workspace {{of_group}}, of kind `{{kind}}`. Its buildconf is
 <{{buildconf}}> (branch `{{branch}}`). It is one of the workspaces under `~/ws`, which share the `ws` command and
-the Claude Code setup described in the [tooling README](../../README.md).
+the Claude Code setup described in the [tooling README]({{home}}/README.md).
 {{/autoproj,unreal-dev}}
 {{#packages}}
-`{{name}}` is a workspace of the group `{{group}}`, of kind `{{kind}}`: packages in `src/<package>/`, each its own
+`{{name}}` is a workspace {{of_group}}, of kind `{{kind}}`: packages in `src/<package>/`, each its own
 git repository, with no shared build or environment. It is one of the workspaces under `~/ws`, which share the `ws`
-command and the Claude Code setup described in the [tooling README](../../README.md).
+command and the Claude Code setup described in the [tooling README]({{home}}/README.md).
 {{/packages}}
 
 ## Contents
@@ -21,29 +21,34 @@ command and the Claude Code setup described in the [tooling README](../../README
 
 ## Set it up from zero
 
-{{#autoproj,unreal-dev}}
+The workspace is a git repository of its own, tracking what is workspace-only (its `.gitignore`): its documents,
+rules, config and tools, never the packages. On a machine, from its repository:
+
 ```sh
-ws new {{group}}/{{name}} --kind {{kind}} --buildconf {{buildconf}} --branch {{branch}}
+ws bootstrap <its repository url> {{path}}
 ```
 
-creates this folder from the template `workspace/` (the one `ws setup` installed) and prints the bootstrap commands,
-to run by hand:
-
+{{#autoproj,unreal-dev}}
+clones it, then prepares it for this machine: clones the buildconf named in `.ws/config` (`[source]`) into
+`{{buildconf_dir}}/`, sets git up for trackable files, writes its links, and prints what is left to run by hand. It
+was made once with `ws workspace new {{name}} --kind {{kind}} --source <buildconf url>`.
 {{/autoproj,unreal-dev}}
 {{#packages}}
-```sh
-ws new {{group}}/{{name}} --kind packages
-```
+clones it, then prepares it for this machine: sets git up for trackable files, writes its links, and prints what is
+left to run by hand. It was made once with `ws workspace new {{name}} --kind packages`.
+{{/packages}}
 
-creates this folder from the template `workspace/` (the one `ws setup` installed). There is nothing to bootstrap:
-no buildconf, no `env.sh`. Each package in `src/<package>/` is a git repository that builds on its own, as its
-README says; clone one there, or scaffold it with the workspace's own scripts.
+{{#packages}}
+There is nothing to build here: each package in `src/<package>/` is a git repository that builds on its own, as its
+README says; clone one there, or make a new one with `ws package new <name>`.
 {{/packages}}
 {{#autoproj}}
+Then, by hand:
+
 ```sh
-cd ~/ws/{{group}}/{{name}}
-wget https://raw.githubusercontent.com/rock-core/autoproj/master/bin/autoproj_bootstrap
-ruby autoproj_bootstrap git {{buildconf}} branch={{branch}}
+cd {{path}}
+wget https://raw.githubusercontent.com/rock-core/autoproj/master/bin/autoproj_install
+ruby autoproj_install    # installs autoproj on the buildconf ws bootstrap cloned
 . env.sh
 aup                      # import the package sets, the packages and their osdeps
 amake                    # build everything
@@ -52,10 +57,11 @@ amake                    # build everything
 autoproj writes `env.sh` itself; the buildconf is not changed for `ws`.
 {{/autoproj}}
 {{#unreal-dev}}
+Then, by hand:
+
 ```sh
-cd ~/ws/{{group}}/{{name}}
-git clone -b {{branch}} {{buildconf}}
-UNREAL_ENGINE_DIR=/opt/UnrealEngine/current ./{{buildconf_dir}}/bootstrap.sh --skip-deps --workspace-dir ~/ws/{{group}}/{{name}}
+cd {{path}}
+UNREAL_ENGINE_DIR=/opt/UnrealEngine/current ./{{buildconf_dir}}/bootstrap.sh --skip-deps --workspace-dir {{path}}
 unreal-dev vcs import    # the project and its plugins, under src/
 unreal-dev build
 ```
@@ -64,6 +70,9 @@ The engine is installed once per machine in `/opt/UnrealEngine/<version>`, with 
 pointing at the one in use. `unreal-dev` keeps its settings per user (`~/.config/unreal-dev/`). `env.sh` here only
 exports `WS_ROOT`.
 {{/unreal-dev}}
+
+The sessions stay on the machine where they ran: a clone has the documents and the rules, none of the sessions
+(`ws claude refresh` makes the entrypoints again).
 
 ## Keep it current
 
@@ -100,6 +109,7 @@ ws activate {{name}}     # a shell in the workspace (WS_NAME, WS_ROOT); leave it
 wcd [<folder>]           # in that shell: cd to the workspace root, or a folder in it
 ws manifest add <name>   # show a package in packages/ (ws manifest available lists them)
 ws config --list         # the workspace's settings (.ws/config)
+ws status                # what is not committed or not pushed in the workspace's repository
 ws ci                    # the checks of the workspace and the tooling (~/ws/ci)
 ```
 
@@ -119,7 +129,7 @@ Packages live in `src/<package>/`, each its own git repository.
 {{/packages}}
 
 Claude Code sessions start in this folder: `ws -C {{name}} claude list`, `ws -C {{name}} claude fork <entrypoint> <topic>`
-([how sessions work](../../doc/claude-code.md)).
+([how sessions work]({{home}}/doc/claude-code.md)).
 
 ## Folders
 
@@ -151,6 +161,6 @@ The workspace folders carry a `COLCON_IGNORE`, so colcon does not pick up copies
 
 ## Links
 
-- [Tooling README](../../README.md): the `ws` command, groups, what lives in `~/ws`.
-- [Claude Code in the workspaces](../../doc/claude-code.md): sessions, plugins, hooks.
+- [Tooling README]({{home}}/README.md): the `ws` command, groups, what lives in `~/ws`.
+- [Claude Code in the workspaces]({{home}}/doc/claude-code.md): sessions, plugins, hooks.
 - [docs/adr/](docs/adr/README.md): this workspace's decisions.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The roles and the templates: `ws setup` installs the built-ins into the data folder (once, then "ok"), never reads
+# The roles and the templates: `ws bootstrap` installs the built-ins into the data folder (once, then "ok"), never reads
 # them from the package; the lookup of common.sh (ws_roles, ws_role_get, ws_template_dirs, ws_template,
-# ws_containing, ws_scope_root) follows lookup.scope, lookup.order, a role's final and workspace.isolated; `ws new`
+# ws_containing, ws_scope_root) follows lookup.scope, lookup.order, a role's final and workspace.isolated; `ws workspace new`
 # takes the instance's workspace/ over the built-in. Then the real instance's roles, when it has a .ws/config: each
 # has a path and a kind, a shape (file or folder), a boolean track and final, and a folder role a template.
 set -uo pipefail
@@ -13,20 +13,20 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR
 
-# --- ws setup installs the built-ins, in a sandbox HOME ---------------------------------------------------------------
+# --- ws bootstrap installs the built-ins, in a sandbox HOME ---------------------------------------------------------------
 h=$sandbox/h
 mkdir -p "$h"
 setup() { env -u XDG_DATA_HOME -u XDG_BIN_HOME -u XDG_STATE_HOME -u WS_DATA -u BASH_COMPLETION_USER_DIR \
-  HOME="$h" WS_HOME="$sandbox/home" "$ws" setup 2>&1; }
+  HOME="$h" WS_HOME="$sandbox/home" "$ws" bootstrap 2>&1; }
 data=$h/.local/share/ws/templates
-out=$(setup) || fail "ws setup: $out"
-grep -q '^  install .*templates (workspace)' <<<"$out" || fail "ws setup does not say it installed the templates ($out)"
+out=$(setup) || fail "ws bootstrap: $out"
+grep -q '^  install .*templates (.*workspace' <<<"$out" || fail "ws bootstrap does not say it installed the templates ($out)"
 diff -rq "$WS_TOOL/templates" "$data" >/dev/null 2>&1 || fail 'the installed templates differ from the package'
 out=$(setup)
-grep -qE '^  ok +~/.local/share/ws/templates' <<<"$out" || fail "a second ws setup is not ok ($out)"
+grep -qE '^  ok +~/.local/share/ws/templates' <<<"$out" || fail "a second ws bootstrap is not ok ($out)"
 echo stale >"$data/workspace/stale"
 setup >/dev/null
-[[ -e $data/workspace/stale ]] && fail 'ws setup leaves files an older install put there'
+[[ -e $data/workspace/stale ]] && fail 'ws bootstrap leaves files an older install put there'
 mkdir -p "$sandbox/home"
 ln -s "$WS_TOOL/templates" "$sandbox/home/templates"
 grep -q 'note .*templates links into the package' <<<"$(setup)" || fail 'no note for ~/ws/templates linking into the package'
@@ -81,18 +81,18 @@ wsc workspace.isolated true
 [[ $(lookup ws_template_dirs report "$w" | paste -sd' ') == "$w/templates/report $WS_DATA/templates/report" ]] ||
   fail 'isolated: the instance templates looked at'
 
-# --- ws new takes the instance's workspace/ over the built-in ----------------------------------------------------
-out=$("$ws" new g/n1 --kind packages --path "$sandbox/n1" --no-plugins --no-bootstrap 2>&1) || fail "ws new (built-in): $out"
-[[ -f $sandbox/n1/CLAUDE.md ]] || fail 'ws new: the built-in template'
+# --- ws workspace new takes the instance's workspace/ over the built-in ----------------------------------------------------
+out=$("$ws" workspace new n1 --kind packages --path "$sandbox/n1" --no-plugins 2>&1) || fail "ws workspace new (built-in): $out"
+[[ -f $sandbox/n1/CLAUDE.md ]] || fail 'ws workspace new: the built-in template'
 mkdir -p "$WS_HOME/templates/workspace/.ws"
 echo '# {{name}} of the instance' >"$WS_HOME/templates/workspace/README.md"
 printf '[workspace]\n\tname = {{name}}\n' >"$WS_HOME/templates/workspace/.ws/config.template"
-out=$("$ws" new g/n2 --kind packages --path "$sandbox/n2" --no-plugins --no-bootstrap 2>&1) || fail "ws new (instance): $out"
+out=$("$ws" workspace new n2 --kind packages --path "$sandbox/n2" --no-plugins 2>&1) || fail "ws workspace new (instance): $out"
 [[ $(cat "$sandbox/n2/README.md" 2>/dev/null) == '# n2 of the instance' && ! -e $sandbox/n2/CLAUDE.md ]] ||
-  fail "ws new: the instance's template does not win"
+  fail "ws workspace new: the instance's template does not win"
 rm -rf "$WS_HOME/templates/workspace" "$WS_DATA/templates/workspace"
-out=$("$ws" new g/n3 --kind packages --path "$sandbox/n3" --no-plugins --no-bootstrap 2>&1) && fail 'ws new without a template'
-grep -q 'run: ws setup' <<<"$out" || fail "ws new without a template does not say to run ws setup ($out)"
+out=$("$ws" workspace new n3 --kind packages --path "$sandbox/n3" --no-plugins 2>&1) && fail 'ws workspace new without a template'
+grep -q 'run: ws bootstrap' <<<"$out" || fail "ws workspace new without a template does not say to run ws bootstrap ($out)"
 
 # --- the real instance's roles ----------------------------------------------------------------------------------
 config=$real_home/.ws/config
@@ -116,5 +116,5 @@ if [[ -f $config ]]; then
   done
   ((status)) || echo "   the instance's roles: $(echo $roles | sed 's/ /, /g')"
 fi
-((status)) || echo '   ws setup installs the built-ins; the lookup: scope, order, final, isolated; ws new takes the instance template'
+((status)) || echo '   ws bootstrap installs the built-ins; the lookup: scope, order, final, isolated; ws workspace new takes the instance template'
 exit $status

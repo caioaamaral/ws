@@ -2,7 +2,7 @@
 # ws document, in a sandbox WS_HOME with a workspace and the instance: mv moves a folder and a file with every link to
 # it rewritten (relative, reference, home-relative), leaves code and the packages alone, keeps the moved file's own
 # links, moves with git mv, and to <name>.trailer.md runs mdtrack init (refused without mdtrack); the git setup that
-# `ws setup` runs sets the merge and diff drivers once; lint-markdown reads a trackable file through mdtrailer cat.
+# `ws bootstrap` runs sets the merge and diff drivers once; lint-markdown reads a trackable file through mdtrailer cat.
 # mdtrack and mdtrailer are small fakes here, so the checks need neither installed.
 set -uo pipefail
 status=0
@@ -99,7 +99,7 @@ out=$(run $with python3 "$linter" "$sandbox/doc.trailer.md" "$new")
 out=$(run $without python3 "$linter" "$sandbox/doc.trailer.md")
 [[ $out == *'neither mdtrailer nor mdtrack'*'1 problem(s)'* ]] || fail "lint-markdown without the tools: $out"
 
-# The git setup ws setup runs: the repositories holding a trackable file, packages excluded, once.
+# The git setup ws bootstrap runs: the repositories holding a trackable file, packages excluded, once.
 git -C "$w/src/arm" init -q && cp "$sandbox/doc.trailer.md" "$w/src/arm/"
 out=$(run $with "$document" --setup)
 [[ $out == *'set ~/ws/robots-sim: merge driver, diff driver (mdtrailer cat)'* && $out != *src/arm* ]] ||

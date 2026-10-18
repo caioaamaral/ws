@@ -18,9 +18,9 @@ vault's `.mdquill/`).
 the setup keeps the workspace root to its documents and packages, and a reader finds every tool's data in one
 place.
 
-### D2: `ws setup` MUST tell each tool the folder name; the tool MUST NOT read `ws`'s files
+### D2: `ws bootstrap` MUST tell each tool the folder name; the tool MUST NOT read `ws`'s files
 
-A tool finds its folder alone, by walking up from the document's folder as it already does. `ws setup` adds the name
+A tool finds its folder alone, by walking up from the document's folder as it already does. `ws bootstrap` adds the name
 `.ws/<tool>` to the list of folder names the tool's own config searches. For `mdquill`, its config gets:
 
 ```ini
@@ -45,8 +45,8 @@ the side that knows both.
 
 ## Consequences
 
-- **`ws setup` writes into other tools' configs:** one line per tool, idempotent; a tool that is not installed is
+- **`ws bootstrap` writes into other tools' configs:** one line per tool, idempotent; a tool that is not installed is
   skipped with a note.
-- **A new tool that keeps data in workspaces** needs its line in `ws setup` and nothing else in `ws`.
+- **A new tool that keeps data in workspaces** needs its line in `ws bootstrap` and nothing else in `ws`.
 - **An isolated workspace** (one that ignores the instance) still has its tools' folders in its own `.ws/`, so it
   works as before.

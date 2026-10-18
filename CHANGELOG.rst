@@ -17,7 +17,10 @@ Added
   found apart from the workspaces (``WS_HOME``, default ``~/ws``), so ``~/ws`` can link to the package.
 - Scripts: markdown and mermaid linters, mermaid renderer, amend helper, network probe, session evaluation harness.
 - ``ws ci``: the checks of a workspace and of this package.
-- The workspace template used by ``ws new``.
+- The templates ``workspace/``, ``instance/`` and ``package/``, used by ``ws workspace new`` and ``ws package new``.
+- Each workspace a git repository: ``ws workspace new`` makes it one and lists it in the instance; ``ws bootstrap``
+  prepares the machine and a workspace (cloned first from a URL, its upstream from ``[source]``, every workspace of an
+  instance); ``ws status`` shows what is not committed or not pushed. ``ws bootstrap`` replaces ``ws setup``.
 - The Claude Code marketplace ``ws``: plugins ``ws`` (skills and hooks) and ``linter``.
 - Documentation: architecture, Claude Code setup, workspace content formats, ADR-0001.
 - Roles and templates: ``ws setup`` installs the built-in templates into ``~/.local/share/ws/templates/``, and the

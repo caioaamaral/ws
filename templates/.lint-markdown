@@ -1,0 +1,2 @@
+# Templates: their links point into the workspace or instance a template makes ({{home}} filled then), not here.
+no-links *

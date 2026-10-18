@@ -1,0 +1,10 @@
+# OS / editors
+.DS_Store
+*.swp
+*~
+.vscode/*
+!.vscode/extensions.json
+
+# Local-only
+*.local
+.env

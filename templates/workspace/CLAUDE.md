@@ -1,27 +1,27 @@
 # {{name}} workspace
 
 {{#autoproj}}
-Autoproj workspace `{{name}}` of the group `{{group}}`, from the buildconf {{buildconf}} (branch `{{branch}}`). Build a
+Autoproj workspace `{{name}}` {{of_group}}, from the buildconf {{buildconf}} (branch `{{branch}}`). Build a
 package in an activated shell (`ws activate {{name}}`) with `amake <package>`; update with `aup`.
 Packages live in `src/<package>/`, each its own git repository; everything else here is workspace-only and never goes
 into a package repository.
 {{/autoproj}}
 {{#unreal-dev}}
-Unreal Engine workspace `{{name}}` of the group `{{group}}`, managed by `unreal-dev` from the buildconf
+Unreal Engine workspace `{{name}}` {{of_group}}, managed by `unreal-dev` from the buildconf
 `{{buildconf_dir}}/` ({{buildconf}}, branch `{{branch}}`). The engine is `/opt/UnrealEngine/current`. Build with
 `unreal-dev build`, import sources with `unreal-dev vcs import` (`ws activate {{name}}` first). The project and its
 plugins live in `src/`, each its own git repository; everything else here is workspace-only and never goes into
 those repositories.
 {{/unreal-dev}}
 {{#packages}}
-Packages workspace `{{name}}` of the group `{{group}}`: each package lives in `src/<package>/`, its own git
+Packages workspace `{{name}}` {{of_group}}: each package lives in `src/<package>/`, its own git
 repository, and builds on its own (its README says how). There is no shared build or environment: no buildconf, no
 `env.sh`; `ws activate {{name}}` only sets `WS_NAME` and `WS_ROOT` and gives `wcd`. Everything else here is
 workspace-only and never goes into a package repository.
 {{/packages}}
 
 [README.md](README.md) is the overview for people. The tooling (`ws`, plugins, hooks) lives in `~/ws`
-([its README](../../README.md)).
+([its README]({{home}}/README.md)).
 
 ## Layout
 
@@ -31,8 +31,9 @@ Per-package folders use the package name with dashes:
   `images/`; no `doc/` subfolder, no ADRs.
 - `docs/adr/`: this workspace's ADRs; a package's in `docs/adr/<package>/` (`NNNN-<title>.md`, frontmatter
   `status`, `date`; a `README.md` index per folder).
-- `repports/<package>/<report>/`: investigations, each with a README.md, a run.sh and what it needs to reproduce
-  (the spelling is intentional).
+- `repports/<package>/<report>/`: investigations, each with a README.md, a run.sh and what it needs to reproduce (the
+  spelling is intentional). A figure its README shows is copied into its `images/`: `results/` holds the runs' output,
+  and the workspace's repository ignores the images there.
 - `issues/<package>/`: issues not filed yet, one file per issue (`NNNN-<slug>.md`, frontmatter `kind`,
   `priority`, `found`) and a `README.md` index; filing or fixing one archives it (below).
 - `prs/<package>/<branch>.md`: pull request drafts, once the plan is implemented (frontmatter `branch`, `plan`).

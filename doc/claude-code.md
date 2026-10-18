@@ -108,6 +108,10 @@ Names follow Docker's: `<workspace>[/<package>][:<topic>]`, the workspace from `
   `ws:wrap-up`). Until the entrypoint is refreshed, `ws claude list` marks it "needs refresh", `ws claude fork`
   shows the requests and offers to refresh first, and a `SessionStart` hook (`ws claude refresh --hook`) tells each
   fork started from it what is out of date.
+- **Sessions stay on the machine.** A session's transcript and the project's memory live in `~/.claude/projects/`,
+  outside the workspace's repository, and `.claude/sessions.json` (which names them) is not tracked. A clone of the
+  workspace on another machine (`ws bootstrap <url>`) has its documents and rules, none of its sessions: there,
+  `ws claude refresh` makes the entrypoints again from the workspace's files, and `ws claude resume` finds nothing.
 
 ### Sessions running alongside
 
@@ -257,7 +261,7 @@ marks its goal done (`ws claude scope --done`); archive by hand a handoff no for
 
 ## The ws claude command
 
-`ws` is the CLI of this package, on `PATH` through the link `~/.local/bin/ws` that `ws setup` makes
+`ws` is the CLI of this package, on `PATH` through the link `~/.local/bin/ws` that `ws bootstrap` makes
 ([README](../README.md#commands)). `ws claude` acts on the active workspace (`ws activate`), else
 `$CLAUDE_PROJECT_DIR` when it holds a `.ws/config` (a session and its hooks); `ws -C <workspace> claude ...` names
 another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
@@ -288,6 +292,9 @@ removes them. A sibling workspace whose path shares the prefix (`~/ws/robots-ue`
 for one.
 
 ## Adding a package
+
+`ws package new <name>` makes `src/<name>` in a `packages` workspace (see the [README](../README.md#commands)).
+Then:
 
 1. Write `<workspace>/.claude/rules/<package>.md`, starting with:
 

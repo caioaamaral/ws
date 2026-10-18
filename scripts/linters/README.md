@@ -1,6 +1,6 @@
 # linters
 
-Checks for documentation, run before a document is done and by `ws ci`. `ws setup` puts both on `PATH`.
+Checks for documentation, run before a document is done and by `ws ci`. `ws bootstrap` puts both on `PATH`.
 
 - **`markdown.py`** (`lint-markdown`): links, images and `#anchors` resolve; headings do not skip levels; code fences
   close; no bare section numbers (they are not clickable). `--external` also checks http links. Skill

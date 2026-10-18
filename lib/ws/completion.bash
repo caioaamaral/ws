@@ -1,5 +1,5 @@
 # Bash completion for the ws CLI and wcd. bash-completion loads it lazily, the first time one of
-# them is completed: `ws setup` links it as ~/.local/share/bash-completion/completions/{ws,wcd}.
+# them is completed: `ws bootstrap` links it as ~/.local/share/bash-completion/completions/{ws,wcd}.
 # Only the commands that can run are offered: outside a workspace the "anywhere" ones, in one (WS_ACTIVE,
 # CLAUDE_PROJECT_DIR, or -C <workspace> on the line) all of them, with that workspace's data.
 [ -n "${BASH_VERSION:-}" ] || return 0
@@ -15,10 +15,10 @@ _ws_root() {
 }
 
 _ws_commands() {  # _ws_commands <in a workspace: 0|1>
-  local command list=(ls activate exec new document setup ide config help)
-  (($1)) && list+=(deactivate claude manifest housekeeping ci)
+  local command list=(ls activate exec workspace bootstrap document ide config help)
+  (($1)) && list+=(deactivate claude manifest package status housekeeping ci)
   for command in "${list[@]}"; do
-    [[ $command == setup || $command == help || -x $_WS_LIB/ws-$command ]] && echo "$command"
+    [[ $command == help || -x $_WS_LIB/ws-$command ]] && echo "$command"
   done
 }
 
@@ -93,16 +93,14 @@ _ws_complete() {
     return
   fi
   case $verb in
-    setup)
-      ((position == 1)) || return
-      local name list=wcd
-      for name in "$_WS_LIB"/ws-*; do
-        grep -q -- '--ws-setup' "$name" 2>/dev/null && list+=$'\n'"${name##*/ws-}"
-      done
-      COMPREPLY=($(compgen -W "$list" -- "$current"))
+    bootstrap)
+      if ((position == 2)); then COMPREPLY=($(compgen -d -- "$current")); fi
+      ;;
+    status)
+      ((inside)) && COMPREPLY=($(compgen -W $'--short\n--help' -- "$current"))
       ;;
     activate)
-      if [[ $current == -* ]]; then COMPREPLY=($(compgen -W $'--root\n--dry-run\n--help' -- "$current"))
+      if [[ $current == -* ]]; then COMPREPLY=($(compgen -W $'--root\n--dry-run\n--print-wcd\n--help' -- "$current"))
       else COMPREPLY=($(compgen -W "$(_ws_workspaces)" -- "$current")); fi
       ;;
     ide)
@@ -156,18 +154,23 @@ _ws_complete() {
         COMPREPLY=($(compgen -W "$(_ws_jobs)" -- "$current"))
       fi
       ;;
-    new)
+    workspace)
+      if ((position == 1)); then COMPREPLY=($(compgen -W $'new\n--help' -- "$current")); return; fi
       case $previous in
-        --kind) COMPREPLY=($(compgen -W $'autoproj\nunreal-dev\npackages' -- "$current")) ;;
-        --path) COMPREPLY=($(compgen -d -- "$current")) ;;
-        --buildconf|--branch) COMPREPLY=() ;;
-        *)
-          if [[ $current == -* ]]; then
-            COMPREPLY=($(compgen -W $'--kind\n--buildconf\n--branch\n--path\n--no-bootstrap\n--no-plugins\n--dry-run\n--help' -- "$current"))
-          else
-            _ws_folders "$_WS_HOME" "$current"
-          fi
-          ;;
+        --kind) COMPREPLY=($(compgen -W $'autoproj\nunreal-dev\npackages\ninstance' -- "$current")) ;;
+        --path|--source-path) COMPREPLY=($(compgen -d -- "$current")) ;;
+        --group) COMPREPLY=($(cd "$_WS_HOME" 2>/dev/null && compgen -d -- "$current")) ;;
+        --source|--branch|--url) COMPREPLY=() ;;
+        *) [[ $current == -* ]] &&
+             COMPREPLY=($(compgen -W $'--kind\n--group\n--path\n--source\n--branch\n--source-path\n--url\n--no-plugins\n--dry-run\n--help' -- "$current")) ;;
+      esac
+      ;;
+    package)
+      ((inside)) || return
+      if ((position == 1)); then COMPREPLY=($(compgen -W $'new\n--help' -- "$current")); return; fi
+      case $previous in
+        --kind|--description|-d) COMPREPLY=() ;;
+        *) [[ $current == -* ]] && COMPREPLY=($(compgen -W $'--kind\n--description\n--dry-run\n--help' -- "$current")) ;;
       esac
       ;;
     claude)
