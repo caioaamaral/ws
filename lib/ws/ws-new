@@ -6,8 +6,8 @@
 # Copies the template into ~/ws/<group>/<name> (or <dir>), filling {{name}}, {{group}}, {{kind}}, {{buildconf}},
 # {{branch}}, {{buildconf_dir}}; never overwrites a file. The template is ~/ws/templates/workspace when the instance
 # has one, else the built-in ~/.local/share/ws/templates/workspace that ws setup installs (WS_TEMPLATE names another).
-# Then installs the ws marketplace and its plugins at project scope, and prints the bootstrap commands to run by hand
-# (none for packages: each package builds on its own).
+# Then installs the ws marketplace and its plugins at project scope, adds the allow rules every workspace holds
+# (ws_allow_rules), and prints the bootstrap commands to run by hand (none for packages: each package builds alone).
 #
 # Template rules: lines between "{{#<kinds>}}" and "{{/<kinds>}}" are kept only for those kinds; a file named
 # "<file>@<kinds>" is copied as <file> only for those kinds (<kinds>: one kind, or several joined by commas, e.g.
@@ -106,6 +106,9 @@ if ((plugins)); then
     fi
   done
 fi
+
+echo "allow rules (${WS_ALLOW_RULES[*]}):"
+if ((dry)); then echo "   ${path/#$HOME/\~}/.claude/settings.json"; else ws_allow_rules "$path" | sed 's/^  / /'; fi
 
 if ((bootstrap)) && [[ $kind == packages ]]; then
   echo

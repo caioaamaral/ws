@@ -49,7 +49,7 @@ Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
 ~/ws/bin/ws setup        # links ws, its completion and the lint-* commands; installs the built-in templates;
-                         # sets up trackable files and mdquill
+                         # sets up trackable files and mdquill; adds the allow rules
 ws ls                    # the workspaces it finds
 ```
 
@@ -68,6 +68,10 @@ ws ls                    # the workspaces it finds
 - **`.ws/mdquill` in mdquill's `[lookup] dirs`:** so `mdquill` finds the kinds of a workspace and of the instance
   in their `.ws/mdquill/` alone; and in `~/ws/.ws/mdquill/config`, the guards that send `mdquill write` of a plan or
   a report to `ws document write`.
+- **`Bash(ws claude:*)` in each workspace's `.claude/settings.json`:** the allow rule that lets sessions run the
+  `ws claude` commands its hooks ask for (the brief, the scope) without a question, added to every workspace `ws ls`
+  finds when it is missing; `ws new` writes it into a new workspace. It also lets `ws claude rm` and `prune` run
+  unasked.
 
 `ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
 it.

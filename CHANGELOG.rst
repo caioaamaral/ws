@@ -27,3 +27,6 @@ Added
 - ``ws document write``: starts a document where its role puts it, its content from ``mdquill write``.
 - ``ws setup`` guards the ``plan`` and ``report`` kinds in mdquill, so those documents start with
   ``ws document write``.
+- ``ws claude brief``: a session keeps the brief of its goal (done, next, the questions it leaves open) in
+  ``.ws/agents/briefs/``, told how at every start; ``ws setup`` and ``ws new`` give every workspace the allow rule
+  ``Bash(ws claude:*)``.

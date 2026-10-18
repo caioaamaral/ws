@@ -190,6 +190,35 @@ ws_template() {  # ws_template <role> [<ws>]
   return 1
 }
 
+# The allow rules every workspace's .claude/settings.json holds, so that sessions run the ws commands their hooks ask
+# for (`ws claude brief`, `scope`...) without a question in any permission mode.
+WS_ALLOW_RULES=('Bash(ws claude:*)')
+
+ws_allow_rules() {  # ws_allow_rules <ws>: adds the missing WS_ALLOW_RULES, keeping the rest; prints ok or add
+  python3 - "$1/.claude/settings.json" "${WS_ALLOW_RULES[@]}" <<'EOF'
+import json, os, sys, tempfile
+path, rules = sys.argv[1], sys.argv[2:]
+settings = json.load(open(path)) if os.path.exists(path) else {}
+allow = settings.setdefault('permissions', {}).setdefault('allow', [])
+missing = [rule for rule in rules if rule not in allow]
+shown = path.replace(os.path.expanduser('~'), '~', 1)
+if not missing:
+    print(f'  ok      {shown}')
+    sys.exit()
+allow.extend(missing)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.settings.')
+with os.fdopen(fd, 'w') as out:
+    out.write(json.dumps(settings, indent=2, ensure_ascii=False) + '\n')
+if os.path.exists(path):
+    os.chmod(tmp, os.stat(path).st_mode & 0o777)
+else:
+    os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+print(f'  add     {shown}: {", ".join(missing)}')
+EOF
+}
+
 # The environment from before any workspace: the first `ws activate` saves it (WS_BASE_ENV, a file of NUL-separated
 # NAME=value, mode 600); a later `ws activate` from that shell starts from it again, so the previous
 # workspace's env.sh (PATH, LD_LIBRARY_PATH, AMENT_PREFIX_PATH...) does not leak into the next one.

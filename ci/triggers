@@ -23,7 +23,7 @@ ci/*                        self
 # The tooling shared by every workspace (the ws package)
 ~ws/*.md                    markdown
 ~ws/bin/*                   cli completion scripts templates document
-~ws/lib/ws/*                cli completion peers
+~ws/lib/ws/*                cli completion peers briefs
 ~ws/lib/ws/common.sh        new housekeeping relocate templates
 ~ws/lib/ws/ws-housekeeping  housekeeping
 ~ws/lib/ws/ws-claude        relocate

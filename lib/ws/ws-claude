@@ -822,16 +822,39 @@ def live_name(info):
     return info.get('name') if info.get('nameSource') == 'user' else None
 
 
+def refused_name(registry, session_id, name):
+    """Why a fork may not take `name` from /rename, or None: it must read `<entrypoint or tag>:<topic>` and be free."""
+    prefixes = set(registry['entrypoints']) | {e['tag'] for e in registry['entrypoints'].values() if e.get('tag')}
+    prefix, colon, topic = name.rpartition(':')
+    if not colon or prefix not in prefixes or not re.fullmatch(r'[a-z0-9][a-z0-9._-]*', topic):
+        return (f'it does not read <entrypoint>:<topic> with an entrypoint of this workspace '
+                f'({", ".join(sorted(prefixes))}) and a topic in lower case, digits, dots or dashes')
+    if name in registry['entrypoints'] or any(f.get('name') == name for i, f in registry['forks'].items()
+                                              if i != session_id):
+        return 'another session has that name'
+    return None
+
+
 def sync_names(registry):
-    """A fork renamed with /rename keeps its old name in the registry: take the live one. Saves when one changed."""
-    changed = False
+    """A fork renamed with /rename keeps its old name in the registry: take the live one, and move its brief, when
+    the name is valid and free. Saves when one changed; returns {session id: why its new name was refused}."""
+    changed, refused = False, {}
     for session_id, info in running_sessions().items():
         fork, name = registry['forks'].get(session_id), live_name(info)
-        if fork and name and fork.get('name') != name:
-            fork['name'] = name
-            changed = True
+        if not (fork and name and fork.get('name') != name):
+            continue
+        reason = refused_name(registry, session_id, name)
+        if reason:
+            refused[session_id] = (f'Your /rename to `{name}` was not taken by ws: {reason}. ws still names you '
+                                   f'`{fork.get("name")}`; /rename again with a valid name.')
+            continue
+        if fork.get('name'):
+            move_brief(fork['name'], name)
+        fork['name'] = name
+        changed = True
     if changed:
         save_registry(registry)
+    return refused
 
 
 def cmd_peers(args):
@@ -846,24 +869,36 @@ def cmd_peers(args):
         session_id, name = event.get('session_id'), event.get('hook_event_name', 'SessionStart')
         if not session_id or session_id in {e['id'] for e in registry['entrypoints'].values()}:
             return
-        sync_names(registry)
+        refused = sync_names(registry).get(session_id)
+        # A refused /rename is said once, not on every prompt after it.
+        said_refused = PEERS_STATE / f'{session_id}.rename'
+        if refused and said_refused.exists() and said_refused.read_text() == refused:
+            refused = None
+        elif refused:
+            PEERS_STATE.mkdir(parents=True, exist_ok=True)
+            said_refused.write_text(refused)
         if is_done(registry['forks'].get(session_id)):
             print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': DONE_NOTICE}}))
             return
         text, peers = describe_peers(session_id, registry)
+        if name == 'SessionStart':
+            text += '\n' + BRIEF_NOTICE
         # On each prompt, speak only when the set of peers, their goals or their bounds changed.
         fingerprint = json.dumps([[p['id'], p['goal'], p['paths']] for p in peers])
         state = PEERS_STATE / session_id
         if name == 'UserPromptSubmit' and state.exists() and state.read_text() == fingerprint:
-            # Peers unchanged: say nothing, unless the session still runs on inherited bounds or no goal.
-            nag = bounds_nag(session_id, registry)
-            if nag:
-                print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': nag}}))
+            # Peers unchanged: say nothing, unless the session still runs on inherited bounds or no goal, or its
+            # /rename was refused.
+            said = [line for line in (refused, bounds_nag(session_id, registry)) if line]
+            if said:
+                print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': '\n'.join(said)}}))
             return
         PEERS_STATE.mkdir(parents=True, exist_ok=True)
         state.write_text(fingerprint)
         if name == 'UserPromptSubmit':
             text = 'The sessions running alongside you changed.\n' + text
+        if refused:
+            text = refused + '\n' + text
         print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': text}}))
         return
     session_id = find_session(args.session).id if args.session else os.environ.get('CLAUDE_CODE_SESSION_ID')
@@ -971,6 +1006,332 @@ def archive_handoff(fork):
         lines.insert(end, row)
     index.write_text(''.join(lines))
     return dest.relative_to(root).as_posix()
+
+
+# --- Briefs: where a session's goal stands and the questions it waits on, read by the VS Code window. One file per
+# session, <workspace>/.ws/agents/briefs/<stem>.json, written only through `ws claude brief`, which keeps the open
+# questions from one call to the next and checks the format on every write.
+
+BRIEFS_DIR = ROOT / '.ws' / 'agents' / 'briefs'
+BRIEF_VERSION = 2
+
+BRIEF_NOTICE = '\n'.join([
+    'Your brief: the VS Code window shows, under your terminal, where your goal stands and a form with the questions '
+    'still open on it. Keep it with `ws claude brief` (never edit its file); the goal is your `ws claude scope --goal`.',
+    '- At the end of a turn that moved your goal (a step done, a decision taken, a point opened or closed): '
+    '`ws claude brief set --done "<one to three lines>" --next "<one line: what comes next, what waits for the user>"`. '
+    'A turn that changes nothing runs nothing.',
+    '- A turn on a side question leaves done and next as they are: a side answer is never written into done.',
+    '- Every question your reply asks the user goes in the brief, after your reply\'s last question: '
+    '`ws claude brief ask "<text>" [--option "<label>[=<detail>]"]... [--recommend <label>] [--link <path>[:<line>]]`, '
+    '`--side` for one off the goal; it prints its id. Ask there and end your turn; do not use Claude Code\'s own '
+    'question tool (AskUserQuestion), whose answer must be typed in the terminal.',
+    '- The brief keeps its questions from one call to the next: `ws claude brief show` lists them; '
+    '`ws claude brief drop <id>...` removes those answered in chat or no longer applying.',
+    '- The answers come as one prompt, `Answers to your brief of <time>:` then `<id>: <answer>` per line; your next '
+    '`set` clears the questions answered.',
+])
+
+
+def brief_stem(name):
+    """The file name of a session's brief, without `.json`: `/` as `__`, `:` as `--` (`ws/pkg:topic` ->
+    `ws__pkg--topic`)."""
+    return name.replace('/', '__').replace(':', '--')
+
+
+def brief_path(name, root=None):
+    return ((root / '.ws' / 'agents' / 'briefs') if root else BRIEFS_DIR) / f'{brief_stem(name)}.json'
+
+
+def brief_now():
+    return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def check_brief(data):
+    """The first problem of a brief against the format, or None. Reads version 2 (written by this command) and
+    version 1 (written by hand by sessions started before it)."""
+    is_str = lambda v: isinstance(v, str)
+    if not isinstance(data, dict):
+        return 'not a JSON object'
+    if data.get('version') not in (1, BRIEF_VERSION):
+        return f'version is not 1 or {BRIEF_VERSION}'
+    if not is_str(data.get('session')) or not data['session']:
+        return 'session is not a name'
+    if data['version'] == 1:
+        text = data.get('brief')
+        if not isinstance(text, dict) or not all(is_str(text.get(k)) for k in ('done', 'next')):
+            return 'brief needs goal, done and next, as strings'
+        if not isinstance(data.get('answered'), bool):
+            return 'answered is not true or false'
+    else:
+        for key in ('done', 'next', 'updated'):
+            if not is_str(data.get(key)):
+                return f'{key} is not a string'
+        if data.get('goal') is not None and not is_str(data['goal']):
+            return 'goal is not a string'
+        if data.get('read') is not None and not is_str(data['read']):
+            return 'read is not a time'
+    questions = data.get('questions')
+    if not isinstance(questions, list):
+        return 'questions is not a list'
+    seen = set()
+    for i, q in enumerate(questions):
+        where = f'question {i + 1}'
+        if not isinstance(q, dict):
+            return f'{where} is not an object'
+        if not is_str(q.get('id')) or not q['id']:
+            return f'{where} has no id'
+        if q['id'] in seen:
+            return f'{where}: id {q["id"]} twice'
+        seen.add(q['id'])
+        if not is_str(q.get('text')) or not q['text'].strip():
+            return f'{q["id"]} has no text'
+        options = q.get('options')
+        if options is not None:
+            if not isinstance(options, list) or not options or not all(
+                    isinstance(o, dict) and is_str(o.get('label')) and o['label'].strip()
+                    and (o.get('detail') is None or is_str(o['detail'])) for o in options):
+                return f'{q["id"]}: options need a label each'
+        recommended = q.get('recommended')
+        if recommended is not None and not (isinstance(recommended, int) and not isinstance(recommended, bool)
+                                            and options and 0 <= recommended < len(options)):
+            return f'{q["id"]}: recommended is not one of its options'
+        for key in ('link', 'asked', 'answer', 'answered', 'delivered'):
+            if q.get(key) is not None and not is_str(q[key]):
+                return f'{q["id"]}: {key} is not a string'
+        if q.get('side') is not None and not isinstance(q['side'], bool):
+            return f'{q["id"]}: side is not true or false'
+        if (q.get('answer') is None) != (q.get('answered') is None):
+            return f'{q["id"]}: an answer comes with its time'
+    return None
+
+
+def brief_from_v1(data, written=''):
+    """A hand-written brief of version 1 as version 2: its text, its questions, all answered when it was; dated by
+    `written` (the file's time) when it says nothing, so its date stays once the window answers it."""
+    text = data['brief']
+    out = {'version': BRIEF_VERSION, 'session': data['session'], 'goal': text.get('goal'),
+           'done': text.get('done', ''), 'next': text.get('next', ''), 'updated': data.get('updated') or written,
+           'questions': [dict(q) for q in data['questions']]}
+    if data.get('answered'):
+        out['read'] = out['updated'] or brief_now()
+        out['questions'] = []
+    return out
+
+
+def read_brief_file(path):
+    """(brief as version 2, None) or (None, the problem)."""
+    try:
+        data = json.loads(Path(path).read_text())
+    except OSError as error:
+        return None, f'cannot read: {error.strerror}'
+    except json.JSONDecodeError as error:
+        return None, f'not JSON: {error.msg} at line {error.lineno}'
+    problem = check_brief(data)
+    if problem:
+        return None, problem
+    if data['version'] == 1:
+        written = dt.datetime.fromtimestamp(Path(path).stat().st_mtime, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        return brief_from_v1(data, written), None
+    return data, None
+
+
+class brief_lock:
+    """The brief's own lock (`.<stem>.lock` next to it): the session and the window may write at the same moment."""
+
+    def __init__(self, path):
+        self.path = Path(path).with_name(f'.{Path(path).stem}.lock')
+
+    def __enter__(self):
+        import fcntl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open('w')
+        fcntl.flock(self.stream, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.close()
+
+
+def write_brief(path, data):
+    problem = check_brief(data)
+    if problem:
+        sys.exit(f'ws claude brief: not written, {problem}')
+    path = Path(path)
+    temporary = path.with_name(f'.{path.name}.tmp-{os.getpid()}')
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+    os.replace(temporary, path)
+
+
+def brief_session(args, registry):
+    """(name, goal) of the session a brief command is about: --session, else the one running it."""
+    if getattr(args, 'session', None):
+        # By the registry's name first: the window names the session, which may have no transcript yet.
+        named = [i for i, f in registry['forks'].items() if f.get('name') == args.session]
+        session_id = named[0] if len(named) == 1 else find_session(args.session).id
+    else:
+        session_id = os.environ.get('CLAUDE_CODE_SESSION_ID')
+        if not session_id:
+            sys.exit('ws claude brief: run it from inside a session, or name one with --session')
+    name, goal, _, declared = bounds_of(session_id, registry)
+    if not name:
+        info = running_sessions().get(session_id)
+        name = (info and live_name(info)) or None
+    if not name:
+        sys.exit('ws claude brief: this session has no name; name it first (ws claude rename, or /rename)')
+    return name, goal if declared else None
+
+
+def load_brief(path, name):
+    if not Path(path).exists():
+        return {'version': BRIEF_VERSION, 'session': name, 'goal': None, 'done': '', 'next': '', 'updated': '',
+                'questions': []}
+    brief, problem = read_brief_file(path)
+    if problem:
+        sys.exit(f'ws claude brief: {path} is unreadable ({problem}); remove it to start a new one')
+    brief['session'] = name
+    return brief
+
+
+def parse_option(text):
+    label, _, detail = text.partition('=')
+    option = {'label': label.strip()}
+    if detail.strip():
+        option['detail'] = detail.strip()
+    return option
+
+
+def describe_brief(brief):
+    lines = [f'{bold(brief["session"])}  {dim("updated " + (brief.get("updated") or "never"))}']
+    for key in ('goal', 'done', 'next'):
+        lines.append(f'  {key}: {brief.get(key) or dim("none")}')
+    for q in brief['questions']:
+        state = ''
+        if q.get('answered'):
+            state = f'  {style("answered" + (", delivered" if q.get("delivered") else ""), "36")}: {q["answer"]}'
+        lines.append(f'  {q["id"]}{" (side)" if q.get("side") else ""}: {q["text"]}{state}')
+        for i, o in enumerate(q.get('options') or []):
+            mark = ' (recommended)' if q.get('recommended') == i else ''
+            lines.append(f'      {i}. {o["label"]}{" - " + o["detail"] if o.get("detail") else ""}{mark}')
+        if q.get('link'):
+            lines.append(f'      read: {q["link"]}')
+    if not brief['questions']:
+        lines.append(f'  {dim("no question open")}')
+    return '\n'.join(lines)
+
+
+def cmd_brief(args):
+    if args.action == 'read':
+        # For the window: each file checked, as JSON; one line, a list in the order given.
+        out = []
+        for file in args.files:
+            brief, problem = read_brief_file(file)
+            out.append({'file': file, 'ok': True, 'brief': brief} if brief else {'file': file, 'ok': False,
+                                                                                    'error': problem})
+        print(json.dumps(out, ensure_ascii=False))
+        return
+    registry = load_registry()
+    name, goal = brief_session(args, registry)
+    path = brief_path(name)
+    with brief_lock(path):
+        brief = load_brief(path, name)
+        if args.action == 'show':
+            print(json.dumps(brief, indent=2, ensure_ascii=False) if args.json else describe_brief(brief))
+            return
+        if args.action == 'set':
+            if args.done is None and args.next is None:
+                sys.exit('ws claude brief set: give --done, --next or both')
+            if args.done is not None:
+                brief['done'] = args.done.strip()
+            if args.next is not None:
+                brief['next'] = args.next.strip()
+            # The answers delivered were seen: the session acted on them in the turn this ends.
+            brief['questions'] = [q for q in brief['questions'] if not q.get('delivered')]
+            brief.pop('read', None)
+        elif args.action == 'ask':
+            last = max([brief.get('lastId', 0)] + [int(q['id'][1:]) for q in brief['questions']
+                                                   if re.fullmatch(r'q\d+', q['id'])])
+            question = {'id': f'q{last + 1}', 'text': args.text.strip(), 'asked': brief_now()}
+            if args.option:
+                question['options'] = [parse_option(o) for o in args.option]
+            if args.recommend is not None:
+                # By the option's label: a session counted an index from 1 and recommended the other choice (t6 8.2).
+                # A label that is not an option is kept as -1, which the format check refuses.
+                labels = [o['label'] for o in question.get('options', [])]
+                question['recommended'] = labels.index(args.recommend) if args.recommend in labels else -1
+            if args.link:
+                question['link'] = args.link
+            if args.side:
+                question['side'] = True
+            brief['questions'].append(question)
+            brief['lastId'] = last + 1
+            brief.pop('read', None)
+        elif args.action == 'drop':
+            # In any case: a session wrote `Q6` for the `q6` that ask printed (1.27).
+            ids = [i.lower() for i in args.ids]
+            missing = [i for i in ids if i not in {q['id'] for q in brief['questions']}]
+            if missing:
+                sys.exit(f'ws claude brief drop: no question {", ".join(missing)}')
+            brief['questions'] = [q for q in brief['questions'] if q['id'] not in ids]
+        elif args.action == 'answer':
+            # From the window: --answers '{"<id>": {"text": "<question as shown>", "answer": "<text>"}}'. A question
+            # reworded or dropped meanwhile is skipped, so an answer never lands on a question it was not for.
+            try:
+                answers = json.loads(args.answers)
+            except json.JSONDecodeError as error:
+                sys.exit(f'ws claude brief answer: --answers is not JSON ({error.msg})')
+            if not isinstance(answers, dict):
+                sys.exit('ws claude brief answer: --answers is not a JSON object')
+            recorded, skipped, now = [], [], brief_now()
+            for q in brief['questions']:
+                given = answers.get(q['id'])
+                if isinstance(given, dict) and given.get('text') == q['text'] and isinstance(given.get('answer'), str):
+                    q.update(answer=given['answer'], answered=now)
+                    q.pop('delivered', None)
+                    recorded.append(q['id'])
+            skipped = [i for i in answers if i not in recorded]
+            brief['read'] = now
+            write_brief(path, brief)
+            print(json.dumps({'recorded': recorded, 'skipped': skipped, 'file': str(path)}))
+            return
+        elif args.action == 'delivered':
+            now = brief_now()
+            for q in brief['questions']:
+                if q['id'] in args.ids and q.get('answered'):
+                    q['delivered'] = now
+            write_brief(path, brief)
+            return
+        elif args.action == 'seen':
+            brief['read'] = brief_now()
+            write_brief(path, brief)
+            return
+        brief['goal'] = goal
+        brief['updated'] = brief_now()
+        write_brief(path, brief)
+        if args.action == 'ask':
+            print(brief['questions'][-1]['id'])
+        else:
+            print(f'brief of {name}: {sum(not q.get("answered") for q in brief["questions"])} question(s) open')
+
+
+def move_brief(old, new, root=None):
+    """Moves a renamed session's brief to its new name and rewrites its `session`; returns the new path, or None."""
+    source, target = brief_path(old, root), brief_path(new, root)
+    if not source.exists() or target.exists():
+        return None
+    with brief_lock(source):
+        try:
+            data = json.loads(source.read_text())
+        except (OSError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            data['session'] = new
+            target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+            source.unlink()
+        else:
+            os.rename(source, target)
+    source.with_name(f'.{source.stem}.lock').unlink(missing_ok=True)
+    return target
 
 
 def cmd_entrypoint_tag(args):
@@ -1130,7 +1491,8 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
     if new in taken_names(registry):
         sys.exit(f'ws claude: a session named {new} exists')
     if session_id in running:
-        sys.exit(f'ws claude: {current} is running; close it first')
+        sys.exit(f'ws claude: {current} is running; close it, rename it, then `ws claude resume {new}` '
+                 '(or rename it from inside with /rename)')
     if not dry_run:
         if kind == 'entrypoint':
             registry['entrypoints'][new] = registry['entrypoints'].pop(current)
@@ -1139,6 +1501,9 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
                     fork['entrypoint'] = new
         elif kind == 'fork':
             registry['forks'][session_id]['name'] = new
+        moved_brief = move_brief(current, new)
+    else:
+        moved_brief = None
     transcript = Path(folder) / f'{session_id}.jsonl'
     if transcript.exists():
         if not dry_run:
@@ -1146,7 +1511,7 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
         where = 'registry and transcript' if kind != 'session' else 'transcript'
     else:
         where = 'registry (no transcript)'
-    return f'{kind} {current} -> {new} ({where})'
+    return f'{kind} {current} -> {new} ({where}{", brief" if moved_brief else ""})'
 
 
 def cmd_rename(args):
@@ -1538,6 +1903,34 @@ def main():
                      help='the goal is reached: mark the session done and archive the handoff it started from '
                      '(a new --goal clears it)')
     sub.set_defaults(func=cmd_scope)
+
+    sub = commands.add_parser('brief', help="keep this session's brief, read by the VS Code window")
+    actions = sub.add_subparsers(dest='action', required=True, metavar='ACTION')
+    act = actions.add_parser('set', help="where the goal stands: what is done, what is next")
+    act.add_argument('--done', help='one to three lines: what is done toward the goal')
+    act.add_argument('--next', help='one line: what comes next, and what waits for the user')
+    act = actions.add_parser('ask', help='add a question for the user; prints its id')
+    act.add_argument('text')
+    act.add_argument('--option', action='append', metavar='LABEL[=DETAIL]', help='a choice (repeat for each)')
+    act.add_argument('--recommend', metavar='LABEL', help='the label of the choice recommended')
+    act.add_argument('--link', metavar='PATH[:LINE]', help='what to read before answering, relative to the workspace')
+    act.add_argument('--side', action='store_true', help='a question off the goal')
+    act = actions.add_parser('drop', help='remove questions that no longer apply')
+    act.add_argument('ids', nargs='+', metavar='ID')
+    act = actions.add_parser('show', help='the brief as it stands')
+    act.add_argument('--json', action='store_true')
+    act = actions.add_parser('read', help='for the window: check brief files and print them as JSON')
+    act.add_argument('files', nargs='+', metavar='FILE')
+    act = actions.add_parser('answer', help='for the window: record the answers given as JSON')
+    act.add_argument('--answers', required=True, metavar='JSON',
+                     help='{"<id>": {"text": "<question as shown>", "answer": "<text>"}}')
+    act = actions.add_parser('delivered', help='for the window: the answers of these questions reached the session')
+    act.add_argument('ids', nargs='+', metavar='ID')
+    act = actions.add_parser('seen', help='for the window: the user read a brief that asks nothing')
+    for act in actions.choices.values():
+        if act.prog.split()[-1] not in ('read',):
+            act.add_argument('--session', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
+    sub.set_defaults(func=cmd_brief)
 
     sub = commands.add_parser('peers', help='running sessions whose bounds overlap a session (default: this one)')
     sub.add_argument('session', nargs='?', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
