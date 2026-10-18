@@ -63,9 +63,10 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/ws/ci
 stamp=$state/$name
 since=${since:-$stamp}
 
-# The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash.
+# The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash. A ci/
+# holding a runner is a ws package's (the instance's link into the tool), not the workspace's own jobs.
 job_dirs=("$here/jobs")
-[[ -n $root && -d $root/ci/jobs && $root/ci != "$here" ]] && job_dirs+=("$root/ci/jobs")
+[[ -n $root && -d $root/ci/jobs && ! -e $root/ci/run ]] && job_dirs+=("$root/ci/jobs")
 declare -A job_path=()
 for dir in "${job_dirs[@]}"; do
   for script in "$dir"/*.sh; do
@@ -93,12 +94,17 @@ fi
 
 changed_files() {
   # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go;
-  # a report's sandbox and results/ do not), the tool's as ~ws/<path> (relative to the ws package).
+  # a report's sandbox and results/ do not), the workspaces nested in it left out (the instance holds them all), the
+  # tool's as ~ws/<path> (relative to the ws package).
   if [[ ! -e $since ]]; then
     echo '(no stamp: running every job)' >&2
     return 1
   fi
-  [[ -n $root ]] && (cd "$root" && find . \( -path ./src -o -path ./build -o -path ./install -o -path ./log -o -path ./.autoproj \
+  local nested=() dir
+  while IFS= read -r dir; do
+    [[ $dir == "$root"/* ]] && nested+=(-o -path "./${dir#"$root"/}")
+  done < <([[ -n $root ]] && ws_list)
+  [[ -n $root ]] && (cd "$root" && find . \( -path ./src "${nested[@]}" -o -path ./build -o -path ./install -o -path ./log -o -path ./.autoproj \
       -o -path ./autoproj -o -path ./archived -o -path ./scratchpads -o -name .git -o -name out \
       -o -name node_modules -o -name __pycache__ -o -path './repports/*/sandbox' -o -path './repports/*/results' \) \
       -prune -o -type f -newer "$since" -print | sed 's|^\./||'
