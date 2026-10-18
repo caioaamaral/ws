@@ -1,0 +1,122 @@
+"""Where the records go, and how a line is appended.
+
+Each workspace keeps its own sessions' records in `<ws>/metrics/`; `$WS_HOME/metrics/` (`~/ws/metrics/`) keeps the
+machine-wide ones (the OpenTelemetry events) and the tables built from all of them. The workspaces are the ones `ws`
+finds (`ws_list` of `lib/ws/common.sh`). `CLAUDE_METRICS_ROOT`, when set, sends everything to one folder instead:
+the tests use it.
+"""
+import json
+import os
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def ws_home():
+    return Path(os.environ.get('WS_HOME') or Path.home() / 'ws')
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def is_workspace(path):
+    return bool(path) and (Path(path) / '.ws' / 'config').is_file()
+
+
+def instance_metrics():
+    return Path(os.environ.get('CLAUDE_METRICS_ROOT') or ws_home() / 'metrics')
+
+
+COMMON_SH = Path(__file__).resolve().parent.parent / 'ws' / 'common.sh'
+
+
+def workspaces():
+    """(name, path) of `$WS_HOME` and of every workspace `ws` finds, deepest paths first."""
+    home = ws_home()
+    found = {home.resolve() if home.exists() else home: config_name(home) or home.name}
+    try:
+        out = subprocess.run(['bash', '-c', '. "$1" && ws_list', 'ws_list', str(COMMON_SH)],
+                             capture_output=True, text=True).stdout
+    except OSError:
+        out = ''
+    for line in out.splitlines():
+        path = Path(line)
+        found.setdefault(path, config_name(path) or path.name)
+    return sorted(((name, path) for path, name in found.items()), key=lambda item: len(str(item[1])), reverse=True)
+
+
+def config_name(path):
+    try:
+        return subprocess.run(['git', 'config', '-f', str(Path(path) / '.ws' / 'config'), 'workspace.name'],
+                              capture_output=True, text=True).stdout.strip() or None
+    except OSError:
+        return None
+
+
+def workspace_from_env(env=None):
+    """The session's workspace: $WS_TARGET, else $WS_ACTIVE, else $CLAUDE_PROJECT_DIR, the first holding a .ws/config;
+    else $WS_HOME."""
+    env = os.environ if env is None else env
+    for key in ('WS_TARGET', 'WS_ACTIVE', 'CLAUDE_PROJECT_DIR'):
+        if is_workspace(env.get(key)):
+            return Path(env[key])
+    return ws_home()
+
+
+def workspace_of_path(path, roots=None):
+    """The deepest workspace holding `path`, else the instance: for records found outside a session. `roots` is
+    `workspaces()` when the caller already has it."""
+    path = Path(path)
+    for _, root in roots if roots is not None else workspaces():
+        try:
+            path.relative_to(root)
+            return root
+        except ValueError:
+            pass
+    return ws_home()
+
+
+def metrics_of(workspace):
+    if os.environ.get('CLAUDE_METRICS_ROOT'):
+        return instance_metrics()
+    return Path(workspace) / 'metrics'
+
+
+def all_metrics():
+    """Every metrics folder the build reads, once each."""
+    if os.environ.get('CLAUDE_METRICS_ROOT'):
+        return [instance_metrics()]
+    seen, out = set(), []
+    for _, root in workspaces():
+        folder = (root / 'metrics').resolve()
+        if folder not in seen and folder.is_dir():
+            seen.add(folder)
+            out.append(root / 'metrics')
+    return out
+
+
+def append(metrics, source, record):
+    """Append one JSON line to `<metrics>/raw/<source>/<UTC day>.jsonl`, in a single write."""
+    folder = Path(metrics) / 'raw' / source
+    folder.mkdir(parents=True, exist_ok=True)
+    line = (json.dumps(record, separators=(',', ':'), ensure_ascii=False) + '\n').encode()
+    fd = os.open(folder / f'{datetime.now(timezone.utc):%Y-%m-%d}.jsonl', os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+                 0o600)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
+def read_jsonl(path):
+    """The records of a JSON lines file, gzipped or not; a broken line (a write cut short) is skipped."""
+    import gzip
+    path = Path(path)
+    opener = gzip.open if path.suffix == '.gz' else open
+    with opener(path, 'rt', encoding='utf-8', errors='replace') as f:
+        for number, line in enumerate(f):
+            try:
+                yield number, json.loads(line)
+            except json.JSONDecodeError:
+                continue

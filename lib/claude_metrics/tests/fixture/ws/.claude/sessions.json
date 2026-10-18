@@ -1,0 +1,17 @@
+{
+ "entrypoints": {
+  "demo": {
+   "id": "e0000000-0000-0000-0000-000000000000",
+   "scope": "workspace"
+  }
+ },
+ "forks": {
+  "f0000000-0000-0000-0000-000000000001": {
+   "name": "demo:task",
+   "entrypoint": "demo",
+   "goal": "Do the task (registry)",
+   "handoff": ".ws/agents/handoffs/task.md",
+   "created": "2026-10-16T08:59:30"
+  }
+ }
+}

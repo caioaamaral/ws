@@ -1,0 +1,2 @@
+{"time": "2026-10-16T12:00:00.010Z", "event": "UserPromptSubmit", "session": "f0000000-0000-0000-0000-000000000001", "prompt_chars": 31}
+{"time": "2026-10-16T12:10:05.000Z", "event": "SessionEnd", "session": "f0000000-0000-0000-0000-000000000001", "reason": "exit"}
