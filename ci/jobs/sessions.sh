@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# What tools read and write about the sessions, in a sandbox (a fake HOME with made-up transcripts and running-session
+# files, two made-up workspaces): `ws claude list --json` (its fields, the live state from ~/.claude/sessions/, forks
+# without a transcript, --all without a workspace); requests (`ws claude request`: the markdown file, its state times,
+# --list, --done, --decline, --back, --take with concurrent takers, the SessionStart hook `request --hook`, old closed
+# ones deleted, a fork whose goal is done told to decide); `fork --prompt`, `--print`, and the handoff written instead
+# of starting Claude from inside a session, whole at once (`ws claude handoff`, `--start`, setups, `fork --handoff`
+# marking it started); `rm` of a fork never started.
+set -uo pipefail
+ws=$WS_TOOL/bin/ws
+wc=$WS_TOOL/lib/ws/ws-claude
+for need in "$ws" "$wc" "$CI_DIR/lib/fake-claude"; do [[ -e $need ]] || { echo "   missing $need"; exit 1; }; done
+status=0
+fail() { echo "   FAIL: $*"; status=1; }
+sandbox=$(mktemp -d)
+trap 'rm -rf "$sandbox"' EXIT
+home=$sandbox/home
+one=$home/ws/robots-sim two=$home/ws/renderer
+mkdir -p "$home/.claude/sessions" "$sandbox/bin" "$one/.claude/handoffs" "$two/.claude"
+cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
+for root in "$one" "$two"; do
+  mkdir -p "$root/.ws"
+  git config -f "$root/.ws/config" workspace.name "${root##*/}"
+  git config -f "$root/.ws/config" workspace.kind packages
+  git config -f "$root/.ws/config" workspace.group robots
+done
+# A clean environment: the sandbox HOME and WS_HOME, no workspace and no session from the caller.
+sb() { env -i HOME="$home" WS_HOME="$home/ws" PATH="$sandbox/bin:/usr/bin:/bin" TERM=dumb "$@"; }
+in_one() { sb WS_TARGET="$one" "$@"; }
+mc() { in_one python3 "$wc" "$@"; }
+
+# Made-up sessions of robots-sim: an entrypoint, a fork with a transcript (running, waiting), a fork without one, and
+# a session of renderer. The running file names this script's own pid, so it is alive, with its real start time.
+read -r ep fk unstarted other < <(python3 - "$home" "$one" "$two" "$$" <<'PY'
+import json, re, sys
+from pathlib import Path
+home, one, two, pid = Path(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
+ep, fk, unstarted, other = ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222',
+                            '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444')
+def transcript(root, sid, uuid, title):
+    folder = home / '.claude' / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', root)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f'{sid}.jsonl').write_text(
+        json.dumps({'type': 'user', 'uuid': uuid, 'cwd': root, 'timestamp': '2026-10-11T10:00:00Z'}) + '\n'
+        + json.dumps({'type': 'custom-title', 'customTitle': title}) + '\n')
+transcript(one, ep, 'u-ep', 'robots-sim')
+transcript(one, fk, 'u-fk', 'robots-sim:lidar')
+transcript(two, other, 'u-other', 'renderer:shadows')
+Path(one, '.claude', 'sessions.json').write_text(json.dumps({
+    'entrypoints': {'robots-sim': {'id': ep, 'scope': 'workspace'}},
+    'forks': {fk: {'name': 'robots-sim:lidar', 'entrypoint': 'robots-sim', 'goal': 'lidar driver',
+                   'paths': ['src/lidar/**'], 'created': '2026-10-11T10:00:00'},
+              unstarted: {'name': 'robots-sim:fresh', 'entrypoint': 'robots-sim', 'created': '2026-10-11T11:00:00'}}}))
+start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+(home / '.claude' / 'sessions' / f'{pid}.json').write_text(json.dumps({
+    'pid': pid, 'sessionId': fk, 'cwd': one, 'procStart': start, 'name': 'robots-sim:lidar', 'nameSource': 'user',
+    'status': 'waiting', 'waitingFor': 'permission', 'statusUpdatedAt': 1791739297640}))
+print(ep, fk, unstarted, other)
+PY
+)
+# Only the sandbox: stop before anything writes if ws-claude resolves another workspace.
+resolved=$(in_one python3 - "$wc" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader))
+loader.exec_module(module)
+print(module.ROOT)
+PY
+)
+[[ $resolved == "$one" ]] || { echo "   FAIL: ws-claude resolved $resolved, not the sandbox: stopping before it writes anything"; exit 1; }
+
+# --- list --json ---------------------------------------------------------------------------------------------------
+check_json() {  # check_json <what> <python expression on d, the parsed output>  (stdin: the JSON)
+  python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if eval(sys.argv[1]) else 1)' "$2" || fail "$1"
+}
+out=$(mc list --json) || fail 'list --json runs'
+check_json 'list --json: version, generated, one workspace' \
+  'd["version"] == 1 and d["generated"].endswith("Z") and [w["name"] for w in d["workspaces"]] == ["robots-sim"]' <<<"$out"
+check_json 'list --json: workspace path, group, kind' \
+  'd["workspaces"][0]["path"] == "'"$one"'" and d["workspaces"][0]["group"] == "robots" and d["workspaces"][0]["kind"] == "packages"' <<<"$out"
+check_json 'list --json: the entrypoint and its session' \
+  '(e := d["workspaces"][0]["entrypoints"][0])["name"] == "robots-sim" and e["session"]["kind"] == "entrypoint" and not e["missing"] and e["needsRefresh"] == 0' <<<"$out"
+check_json 'list --json: a running fork, waiting, with its file fields' \
+  '(f := {s["id"]: s for s in d["workspaces"][0]["entrypoints"][0]["forks"]}["'"$fk"'"])["state"] == "waiting" and f["waitingFor"] == "permission" and f["pid"] == '"$$"' and f["statusUpdatedAt"] == "2026-10-11T17:21:37Z" and f["goal"] == "lidar driver" and f["paths"] == ["src/lidar/**"] and f["pathsDeclared"] and f["transcript"] and f["entrypoint"] == "robots-sim"' <<<"$out"
+check_json 'list --json: a fork without a transcript, not running, with its registry date' \
+  '(f := {s["id"]: s for s in d["workspaces"][0]["entrypoints"][0]["forks"]}["'"$unstarted"'"])["state"] == "not-running" and not f["transcript"] and f["sizeBytes"] == 0 and f["lastActivity"].endswith("Z") and f["pid"] is None' <<<"$out"
+check_json 'list --json: every session object has the contract fields' \
+  'all(set(s) >= {"id","name","kind","entrypoint","goal","paths","handoff","done","state","waitingFor","pid","statusUpdatedAt","lastActivity","sizeBytes","pending","peers"} for e in d["workspaces"][0]["entrypoints"] for s in e["forks"] + [e["session"]])' <<<"$out"
+out=$(cd / && sb python3 "$wc" list --json --all) || fail 'list --json --all runs without a workspace'
+check_json 'list --json --all: both workspaces' \
+  'sorted(w["name"] for w in d["workspaces"]) == ["renderer", "robots-sim"]' <<<"$out"
+check_json 'list --json --all: a session of no entrypoint goes to sessions' \
+  '[s["name"] for w in d["workspaces"] if w["name"] == "renderer" for s in w["sessions"]] == ["renderer:shadows"]' <<<"$out"
+(cd / && sb python3 "$wc" list --json) >/dev/null 2>&1 && fail 'list --json without --all needs a workspace'
+mc list | head -1 | grep -q '^NAME' || fail 'list: the text table stays'
+out=$(cd / && sb python3 "$wc" list --all) || fail 'list --all (text) runs without a workspace'
+grep -q '== renderer' <<<"$out" && grep -q '== robots-sim' <<<"$out" || fail "list --all: a table per workspace ($out)"
+
+# --- requests ------------------------------------------------------------------------------------------------------
+reqs=$one/.ws/agents/requests/robots-sim--fresh
+only_request() { ls "$reqs"/*.md 2>/dev/null | sort | tail -1; }  # the newest: ids sort by time
+field() { python3 - "$wc" "$1" "$2" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
+fields, body = m.read_frontmatter(open(sys.argv[2]).read())
+print(body.strip() if sys.argv[3] == 'body' else fields.get(sys.argv[3]))
+PY
+}
+out=$(mc request robots-sim:fresh $'rename the lidar topic\nand its launch file: both') || fail "request to a fork not running ($out)"
+file=$(only_request)
+id=$(basename "$file" .md)
+[[ $id =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}$ ]] || fail "request id is time-based and sortable (got $id)"
+[[ $(field "$file" for) == robots-sim:fresh && $(field "$file" state) == pending && $(field "$file" from) == None ]] ||
+  fail 'request file: for, state, from null outside a session'
+[[ $(field "$file" title) == 'rename the lidar topic' && $(field "$file" body) == $'rename the lidar topic\nand its launch file: both' ]] ||
+  fail 'request file: the title is the first line, the body the text as written'
+[[ $(field "$file" asked) =~ ^2[0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || fail 'request file: asked, in UTC'
+head -1 "$file" | grep -qx -- '---' || fail 'request file: a markdown file with frontmatter'
+ls -A "$reqs" | grep -v '^\.[^.]*\.lock$' | grep -qv '\.md$' && fail 'request: no temporary file left'
+mc request robots-sim x >/dev/null 2>&1 && fail 'request to an entrypoint is refused'
+mc request robots-sim:lidar x >/dev/null 2>&1 && fail 'request to a running session is refused (SendMessage reaches it)'
+mc request robots-sim:fresh '   ' >/dev/null 2>&1 && fail 'request with no text is refused'
+mc request --list | grep -q "^$id  pending  for robots-sim:fresh, from the user: rename" || fail 'request --list'
+mc request --list --json | check_json 'request --list --json' 'len(d) == 1 and d[0]["id"] == "'"$id"'" and d[0]["path"] == ".ws/agents/requests/robots-sim--fresh/'"$id"'.md" and d[0]["text"].endswith("both")'
+mc list --json | check_json 'list --json: pending count and open requests' \
+  '{s["id"]: s for s in d["workspaces"][0]["entrypoints"][0]["forks"]}["'"$unstarted"'"]["pending"] == 1 and [r["id"] for r in d["workspaces"][0]["requests"]] == ["'"$id"'"]'
+sleep 1
+out=$(mc request robots-sim:fresh 'second' --now) && second=$(basename "$(only_request)" .md)
+sleep 1
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" request robots-sim:fresh 'third: # not a comment' >/dev/null
+third=$(basename "$(only_request)" .md)
+[[ $(field "$reqs/$third.md" from) == robots-sim:lidar ]] || fail 'request from inside a session: from is its name'
+[[ $(field "$reqs/$third.md" title) == 'third: # not a comment' ]] || fail 'request: a title with ": " and " #" reads back'
+[[ $(field "$reqs/$second.md" now) == True ]] || fail 'request --now recorded'
+
+# the SessionStart hook: the session's requests in its context, the pending ones taken
+event="{\"session_id\": \"$unstarted\", \"hook_event_name\": \"SessionStart\"}"
+hook=$(echo "$event" | mc request --hook)
+python3 -c 'import json, sys; c = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]; sys.exit(not ("rename the lidar topic" in c and "ws claude request --done '"$id"'" in c and "--decline '"$id"' --reason" in c and "propose" in c and "`robots-sim:lidar`" in c))' "$hook" ||
+  fail "request --hook: texts, the --done and --decline commands, the ask to propose first ($hook)"
+[[ $(field "$reqs/$id.md" state) == taken && $(field "$reqs/$id.md" taken_by) == "$unstarted" && -n $(field "$reqs/$id.md" taken) ]] ||
+  fail 'request --hook marks the request taken, by the session, with the time'
+echo "$event" | mc request --hook | grep -q 'rename the lidar topic' || fail 'request --hook: a taken request is shown again at the next start'
+[[ -z $(echo "{\"session_id\": \"$fk\"}" | mc request --hook) ]] || fail 'request --hook: nothing for a session without requests'
+[[ -z $(echo "$event" | in_one env WS_SETUP=1 python3 "$wc" request --hook) ]] || fail 'request --hook quiet in setup'
+hook=$(echo "$event" | sb CLAUDE_PROJECT_DIR="$one" "$ws" -C "$one" claude request --hook)
+grep -q additionalContext <<<"$hook" || fail 'the hooks.json form: ws -C "$CLAUDE_PROJECT_DIR" claude request --hook'
+grep -q 'claude request --hook' "$WS_TOOL/plugins/ws/hooks/hooks.json" || fail 'hooks.json runs request --hook at SessionStart'
+
+# closing, putting back, the times
+mc request --back "$id" --reason 'the start failed' | grep -q pending || fail 'request --back of a taken request'
+[[ $(field "$reqs/$id.md" state) == pending && $(field "$reqs/$id.md" taken) == None && $(field "$reqs/$id.md" taken_by) == None && $(field "$reqs/$id.md" reason) == 'the start failed' ]] ||
+  fail 'request --back: pending, taken and taken_by removed, the reason kept'
+mc request --back "$id" >/dev/null 2>&1 && fail 'request --back of a pending request fails'
+mc request --take "$id" --by 'pid 42' >/dev/null && [[ $(field "$reqs/$id.md" taken_by) == 'pid 42' ]] || fail 'request --take --by'
+mc request --done "$id" | grep -q 'done' || fail 'request --done of a taken request'
+[[ -n $(field "$reqs/$id.md" done) ]] || fail 'request --done writes its time'
+mc request --done "$id" >/dev/null 2>&1 && fail 'request --done twice fails'
+mc request --take "$id" >/dev/null 2>&1 && fail 'request --take of a done request fails'
+mc request --decline "$third" --reason 'not this sprint' >/dev/null || fail 'request --decline --reason'
+[[ $(field "$reqs/$third.md" state) == declined && -n $(field "$reqs/$third.md" declined) && $(field "$reqs/$third.md" reason) == 'not this sprint' ]] ||
+  fail 'request --decline: its time and reason'
+mc request --done nope >/dev/null 2>&1 && fail 'request --done of an unknown id fails'
+mc request --done "$id" --reason x >/dev/null 2>&1 && fail '--reason goes with --decline or --back only'
+mc request --list | grep -q "$id" && fail 'request --list leaves out closed requests'
+mc request robots-sim:fresh 'race' >/dev/null && race=$(basename "$(only_request)" .md)
+takers=()
+for _ in 1 2 3 4; do mc request --take "$race" >/dev/null 2>&1 & takers+=($!); done
+won=0; for t in "${takers[@]}"; do wait "$t" && won=$((won + 1)); done
+[[ $won == 1 ]] || fail "request --take: one of four concurrent takers wins (got $won)"
+ls -A "$reqs" | grep -q 'tmp-' && fail 'request --take leaves no temporary file'
+mc request --done "$second" robots-sim:fresh >/dev/null 2>&1 && fail 'request --done takes no session'
+# closed requests live as long as Claude Code keeps transcripts (cleanupPeriodDays, 30 by default), or less with
+# the workspace's claude.requests-kept-days, never more; counted from the time they were closed
+set_closed() { python3 - "$wc" "$1" "$2" <<'PY'
+import importlib.machinery, importlib.util, sys, time
+loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
+fields, body = m.read_frontmatter(open(sys.argv[2]).read())
+fields[fields['state']] = m.iso(time.time() - int(sys.argv[3]) * 86400)
+m.atomic_write(sys.argv[2], m.write_frontmatter(fields, body, m.REQUEST_FIELDS))
+PY
+}
+set_closed "$reqs/$id.md" 10
+mc request robots-sim:fresh 'fourth' >/dev/null
+[[ -e $reqs/$id.md ]] || fail 'a request closed 10 days ago is kept under the default 30 days'
+set_closed "$reqs/$id.md" 40
+mc request robots-sim:fresh 'fifth' >/dev/null
+[[ -e $reqs/$id.md ]] && fail "a new request deletes the requests closed longer ago than Claude Code's cleanupPeriodDays"
+[[ -e $reqs/$third.md ]] || fail 'a recent closed request is kept'
+set_closed "$reqs/$third.md" 5
+git config -f "$one/.ws/config" claude.requests-kept-days 60
+mc request robots-sim:fresh 'sixth' >/dev/null
+[[ -e $reqs/$third.md ]] || fail 'claude.requests-kept-days longer than cleanupPeriodDays changes nothing'
+git config -f "$one/.ws/config" claude.requests-kept-days 3
+mc request robots-sim:fresh 'seventh' >/dev/null
+[[ -e $reqs/$third.md ]] && fail 'claude.requests-kept-days shorter than cleanupPeriodDays deletes sooner'
+git config -f "$one/.ws/config" --unset claude.requests-kept-days
+# a fork whose goal is done still gets its requests: it decides with the user, and declines with the reason given
+mark_done() { python3 - "$one/.claude/sessions.json" "$1" "$2" <<'PY'
+import json, sys
+path, name, done = sys.argv[1:]
+reg = json.load(open(path))
+fork = next(f for f in reg['forks'].values() if f.get('name') == name)
+if done:
+    fork.update(status='done', done=done)
+else:
+    fork.pop('status', None); fork.pop('done', None)
+json.dump(reg, open(path, 'w'))
+PY
+}
+mark_done robots-sim:fresh 2026-10-16
+done_id=$(mc request robots-sim:fresh 'more work' | grep -o '20[0-9]*T[0-9]*Z-[0-9a-f]*' | head -1)
+[[ -e $reqs/$done_id.md ]] || fail 'request to a fork whose goal is done is written'
+hook=$(echo "$event" | mc request --hook)
+grep -q 'Your goal is done' <<<"$hook" || fail 'request --hook: a done fork is told to decide whether a request is its'
+grep -qF -- "--decline $done_id --reason \\\"goal done (2026-10-16); ask a new fork instead, through a handoff: ws claude fork robots-sim <topic>" <<<"$hook" ||
+  fail "request --hook: a done fork is given the decline that points to a new fork ($hook)"
+mc request --decline "$done_id" --reason 'goal done' >/dev/null || fail 'a done fork declines a request'
+mark_done robots-sim:fresh ''
+mark_done robots-sim:lidar 2026-10-16
+[[ -z $(echo "{\"session_id\": \"$fk\"}" | mc request --hook) ]] || fail 'request --hook: nothing for a done fork without requests'
+mark_done robots-sim:lidar ''
+
+# --- fork --prompt, --print, and fork requests from inside a session ------------------------------------------------
+registry=$one/.claude/sessions.json
+fork_field() { python3 -c 'import json, sys; print(next(f.get(sys.argv[3], "") for f in json.load(open(sys.argv[1]))["forks"].values() if f["name"] == sys.argv[2]))' "$registry" "$1" "$2"; }
+out=$(mc fork robots-sim p1 --prompt $'Port the driver\nthen test it' </dev/null)
+[[ $out == *'fake claude --resume'*' -n robots-sim:p1 Port the driver'*'then test it' ]] || fail "fork --prompt: the prompt is the last argument ($out)"
+[[ $(fork_field robots-sim:p1 goal) == 'Port the driver' ]] || fail 'fork --prompt: the goal is its first line'
+[[ $(fork_field robots-sim:p1 prompt) == $'Port the driver\nthen test it' ]] || fail 'fork --prompt: the registry keeps the prompt'
+printf '# Handoff: build the map\n' >"$one/.claude/handoffs/map.md"
+out=$(mc fork robots-sim p2 --handoff .claude/handoffs/map.md --prompt 'start with the parser' </dev/null)
+grep -qx 'start with the parser' <<<"$out" && grep -q 'Read `.claude/handoffs/map.md` and follow it.$' <<<"$out" ||
+  fail "fork --handoff --prompt: one message, the handoff line then the prompt ($out)"
+[[ $(fork_field robots-sim:p2 goal) == 'build the map' ]] || fail 'fork --handoff --prompt: the goal is the handoff title'
+echo 'from stdin' | mc fork robots-sim p3 --prompt - | grep -q 'from stdin$' || fail 'fork --prompt - reads stdin'
+out=$(mc fork robots-sim p4 'do this' </dev/null 2>&1) && fail 'fork: an extra positional argument is refused'
+grep -q -- '--prompt' <<<"$out" || fail "fork: the refusal names --prompt ($out)"
+mc fork robots-sim p5 --model opus </dev/null | grep -q -- '--model opus' || fail 'fork: claude options still pass through'
+before=$(md5sum <"$registry")
+out=$(mc fork robots-sim p6 --prompt 'it is "quoted"' --paths 'src/a/**' --print)
+[[ $(md5sum <"$registry") == "$before" ]] || fail 'fork --print records nothing'
+python3 -c 'import shlex, sys; w = shlex.split(sys.argv[1]); sys.exit(not (w[:7] == ["ws", "-C", sys.argv[2], "claude", "fork", "robots-sim", "p6"] and w[w.index("--prompt") + 1] == "it is \"quoted\"" and w[-1] == "--start"))' "$out" "$one" ||
+  fail "fork --print: the command parses back to the arguments ($out)"
+out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p7 --prompt 'map the yard' --paths 'src/yard/**' </dev/null)
+[[ $(md5sum <"$registry") == "$before" ]] || fail 'fork inside a session records nothing'
+grep -q 'fake claude' <<<"$out" && fail 'fork inside a session does not start claude'
+handoff=$one/.ws/agents/handoffs/p7.md
+[[ -f $handoff ]] || fail "fork inside a session writes a handoff named after the topic ($out)"
+[[ $(field "$handoff" from) == robots-sim:lidar && $(field "$handoff" for) == robots-sim:p7 && $(field "$handoff" entrypoint) == robots-sim && $(field "$handoff" topic) == p7 && $(field "$handoff" goal) == 'map the yard' && $(field "$handoff" paths) == "['src/yard/**']" && $(field "$handoff" state) == pending ]] ||
+  fail 'the handoff: from, for, entrypoint, topic, goal, paths, state'
+grep -qx '# Handoff: map the yard' "$handoff" || fail 'the handoff has a title, its goal'
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p7 --prompt 'again' >/dev/null 2>&1 </dev/null &&
+  fail 'fork inside a session refuses a handoff that exists'
+mc handoff --list --json | check_json 'handoff --list --json: the handoff with its command' \
+  'len(d) == 1 and d[0]["name"] == "p7" and d[0]["path"] == ".ws/agents/handoffs/p7.md" and d[0]["for"] == "robots-sim:p7" and d[0]["command"].endswith("--start") and "--handoff .ws/agents/handoffs/p7.md" in d[0]["command"]'
+command=$(mc handoff --list --json | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["command"])')
+grep -qF "$command" <<<"$out" || fail 'fork inside a session prints the command'
+mc list --json | check_json 'list --json: the open handoffs' '[h["name"] for h in d["workspaces"][0]["handoffs"]] == ["p7"]'
+mc handoff --take p7 --by 'pid 7' >/dev/null && [[ $(field "$handoff" state) == taken && $(field "$handoff" taken_by) == 'pid 7' ]] || fail 'handoff --take'
+mc handoff --take p7 >/dev/null 2>&1 && fail 'handoff --take of a taken handoff fails'
+mc handoff --back p7 --reason 'window closed' >/dev/null && [[ $(field "$handoff" state) == pending && $(field "$handoff" reason) == 'window closed' ]] || fail 'handoff --back'
+mc handoff --take .ws/agents/handoffs/p7.md >/dev/null || fail 'handoff --take by path'
+out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" bash -c "${command/#ws /\"$ws\" }" </dev/null)
+grep -q 'fake claude --resume.* -n robots-sim:p7 ' <<<"$out" || fail "the handoff's command starts the fork, even inside a session ($out)"
+[[ $(field "$handoff" state) == started && -n $(field "$handoff" started) ]] || fail 'fork --handoff marks the handoff started'
+mc handoff --list | grep -q p7 && fail 'a started handoff is no longer open'
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p10 --handoff .claude/handoffs/map.md </dev/null >/dev/null ||
+  fail 'fork inside a session with --handoff'
+[[ $(field "$one/.claude/handoffs/map.md" for) == robots-sim:p10 && $(field "$one/.claude/handoffs/map.md" state) == pending ]] ||
+  fail 'fork inside a session with --handoff adds the fork to that handoff'
+grep -qx '# Handoff: build the map' "$one/.claude/handoffs/map.md" || fail 'the handoff given keeps its body'
+mc handoff --decline map --reason 'not now' >/dev/null && [[ $(field "$one/.claude/handoffs/map.md" state) == declined && -n $(field "$one/.claude/handoffs/map.md" declined) ]] ||
+  fail 'handoff --decline: its time'
+mc handoff --take map >/dev/null 2>&1 && fail 'handoff --take of a declined handoff fails'
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p8 --start </dev/null | grep -q 'fake claude' ||
+  fail 'fork --start starts claude inside a session'
+in_one env CLAUDE_CODE_SESSION_ID="$fk" WS_SETUP=1 python3 "$wc" fork robots-sim p9 </dev/null | grep -q 'fake claude' ||
+  fail 'fork during a setup starts claude as before'
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim lidar --prompt x >/dev/null 2>&1 </dev/null &&
+  fail 'fork inside a session still refuses a name taken'
+out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p11 --goal 'a goal only' 2>&1 </dev/null) &&
+  fail 'fork inside a session with neither --prompt nor --handoff is refused'
+grep -q -- '--prompt - reads stdin' <<<"$out" || fail "fork without a brief says how to give one (got $out)"
+[[ -e $one/.ws/agents/handoffs/p11.md ]] && fail 'fork without a brief writes no handoff'
+printf 'the whole brief\nin two lines\n' | in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p12 --prompt - >/dev/null ||
+  fail 'fork --prompt - inside a session'
+grep -q '^in two lines$' "$one/.ws/agents/handoffs/p12.md" || fail 'fork --prompt - writes the whole brief as the handoff body'
+echo "$event" | mc peers --hook | grep -q 'never fill the handoff in afterwards' ||
+  fail 'the SessionStart notice says to give a fork its whole brief at once'
+
+# --- rm of a fork never started: the registry entry goes, nothing else ------------------------------------------------
+has_fork() { python3 -c 'import json, sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1]))["forks"])' "$registry" "$1"; }
+mc rm robots-sim:fresh </dev/null >/dev/null 2>&1 && fail 'rm of a fork never started asks first (no terminal: aborted)'
+has_fork "$unstarted" || fail 'rm aborted keeps the entry'
+out=$(mc rm robots-sim:fresh -y 2>&1) || fail "rm of a fork never started drops its entry instead of refusing ($out)"
+grep -q 'never started' <<<"$out" || fail "rm says the fork never started ($out)"
+has_fork "$unstarted" && fail 'rm dropped the registry entry of the fork never started'
+mc list --json | check_json 'list --json: the dropped fork is gone' \
+  '"'"$unstarted"'" not in {s["id"] for e in d["workspaces"][0]["entrypoints"] for s in e["forks"]}'
+p1=$(python3 -c 'import json, sys; print(next(i for i, f in json.load(open(sys.argv[1]))["forks"].items() if f["name"] == "robots-sim:p1"))' "$registry")
+mc rm "${p1:0:8}" -y >/dev/null 2>&1 || fail 'rm of a fork never started by id prefix'
+has_fork "$p1" && fail 'rm by id prefix dropped the entry'
+out=$(mc rm robots-sim:lidar -y 2>&1) && fail 'rm still refuses a running session'
+grep -q running <<<"$out" || fail "rm of a running fork says it runs ($out)"
+has_fork "$fk" || fail 'rm of a running fork keeps its entry'
+mc rm robots-sim:nothing -y >/dev/null 2>&1 && fail 'rm of an unknown name fails'
+
+((status)) || echo '   list --json, requests (write, list, hook, close, back, times, concurrent take, prune, a done fork deciding), fork --prompt, --print, handoffs asked from a session (whole at once) and rm of a fork never started checked'
+exit $status

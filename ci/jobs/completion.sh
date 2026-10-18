@@ -15,13 +15,13 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 home=$sandbox/home
 cws=$home/ws/grp/ci-ws
-mkdir -p "$home/bin" "$home/completions" "$home/.config/ws" "$cws/.ws" "$cws/.claude" "$cws/src/alpha_pkg"
+mkdir -p "$home/bin" "$home/completions" "$home/.config/ws" "$cws/.ws/agents/handoffs" "$cws/.claude" "$cws/src/alpha_pkg"
 ln -s "$ws" "$home/bin/ws"
 for command in ws wcd; do ln -s "$completion" "$home/completions/$command"; done
 git config -f "$home/.config/ws/config" ws.search "$home/ws/*/*/"
 git config -f "$cws/.ws/config" workspace.name ci-ws
 git config -f "$cws/.ws/config" workspace.kind autoproj
-touch "$cws/src/alpha_pkg/package.xml"
+touch "$cws/src/alpha_pkg/package.xml" "$cws/.ws/agents/handoffs/pkg-zeta.md"
 if [[ -n ${WS_ROOT:-} && -f $WS_ROOT/.claude/sessions.json ]]; then
   cp "$WS_ROOT/.claude/sessions.json" "$cws/.claude/"
 else
@@ -64,6 +64,10 @@ inside=(
   'ws claude br=brief'
   'ws claude brief dr=drop'
   'ws claude brief ask --re=--recommend'
+  'ws claude hando=handoff'
+  'ws claude handoff --dec=--decline'
+  'ws claude handoff --take pkg-z=pkg-zeta'
+  'ws claude request --ba=--back'
   'ws manifest =sync'
   'ws manifest add =alpha_pkg'
   'ws ci =markdown'

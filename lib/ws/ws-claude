@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -246,7 +247,7 @@ def find_session(key, sessions=None):
     if not matches:
         if any(fork.get('name') == key for fork in unstarted_forks(registry).values()):
             sys.exit(f'ws claude: the fork {key} was quit before its first message, so it has no transcript; '
-                     f'fork it again (ws claude fork drops the old entry)')
+                     f'fork it again (ws claude fork drops the old entry), or drop it with: ws claude rm {key}')
         sys.exit(f'ws claude: no session matches {key!r}')
     if len(matches) > 1:
         listed = ', '.join(f'{s.id[:8]} ({s.scan_header().name or "no name"})' for s in matches)
@@ -287,6 +288,17 @@ def state_of(session, running, fork=None):
 # ----- commands -------------------------------------------------------------------------------
 
 def cmd_list(args):
+    if args.json:
+        return print_json_list(args.all)
+    if not args.all:
+        return print_table(args)
+    for index, root in enumerate(list_workspaces()):
+        use_root(root)
+        print(('\n' if index else '') + bold(f'== {workspace_name()}') + dim(f'  {short(root)}'))
+        print_table(args)
+
+
+def print_table(args):
     registry = load_registry()
     sessions = all_sessions(include_legacy=True)
     entry_by_id = {e['id']: name for name, e in registry['entrypoints'].items()}
@@ -335,6 +347,745 @@ def cmd_list(args):
         print('  '.join(c + ' ' * (w - len(plain(c))) for c, w in zip(cells, widths)))
     for name in missing:
         print(style(f'entrypoint {name} points to a missing session; run: ws claude refresh {name}', '31'))
+
+
+# ----- requests between sessions --------------------------------------------------------------
+#
+# A request is work asked of a session that exists but is not running, waiting until it is resumed: one markdown
+# file each, <workspace>/.ws/agents/requests/<stem>/<id>.md, the fields in its frontmatter (who it is for, who asked,
+# a time for each state) and the text as its body. Only ws writes them; a state change holds the request's lock
+# (`.<id>.lock` next to it) while it checks the state, so two takers never both win. A new session asked from inside
+# a session is a handoff instead (see `handoffs`, below). Not to be confused with the refresh requests of
+# entrypoints (`refresh --request`), kept in the registry.
+
+REQUEST_STATES = ('pending', 'taken', 'done', 'declined')
+CLAUDE_CLEANUP_DAYS = 30
+REQUEST_FIELDS = ('for', 'from', 'asked', 'state', 'now', 'title', 'taken', 'taken_by', 'done', 'declined',
+                  'reason')
+
+
+def requests_dir(root=None):
+    return Path(root or ROOT) / '.ws' / 'agents' / 'requests'
+
+
+def yaml_value(value):
+    """A frontmatter value: null, true/false, a JSON list, a plain string, or a JSON-quoted string when plain YAML
+    would read it otherwise (': ', ' #', a leading special character, a newline, a word YAML takes for another type)."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False)
+    text = str(value)
+    if (not text or text != text.strip() or ': ' in text or ' #' in text or '\n' in text or text[0] in '!&*?|>%@`"\'[]{},#-'
+            or text.lower() in ('null', 'true', 'false', 'yes', 'no', '~') or re.fullmatch(r'[-+.\d]+', text)):
+        return json.dumps(text, ensure_ascii=False)
+    return text
+
+
+def parse_yaml_value(text):
+    text = text.strip()
+    if text in ('', 'null', '~'):
+        return None
+    if text in ('true', 'false'):
+        return text == 'true'
+    if text[0] in '"[{':
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
+    if text[0] == "'" and text.endswith("'") and len(text) > 1:
+        return text[1:-1].replace("''", "'")
+    return text
+
+
+def read_frontmatter(text):
+    """(fields, body) of a markdown file: the `key: value` lines between the first two `---` lines, read as
+    yaml_value writes them; ({}, text) without a frontmatter."""
+    lines = text.split('\n')
+    if not lines or lines[0].strip() != '---':
+        return {}, text
+    for n, line in enumerate(lines[1:], 1):
+        if line.strip() == '---':
+            fields = {}
+            for entry in lines[1:n]:
+                key, colon, value = entry.partition(':')
+                if colon and key.strip() and not entry.startswith((' ', '\t')):
+                    fields[key.strip()] = parse_yaml_value(value)
+            return fields, '\n'.join(lines[n + 1:])
+    return {}, text
+
+
+def write_frontmatter(fields, body, order=()):
+    """The file's text: the fields in `order` first, then the others as they came, then the body."""
+    keys = [k for k in order if k in fields] + [k for k in fields if k not in order]
+    head = '\n'.join(f'{key}: {yaml_value(fields[key])}' for key in keys)
+    return f'---\n{head}\n---\n{body.lstrip(chr(10))}'
+
+
+def atomic_write(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.tmp-{os.getpid()}')
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
+class file_lock:
+    """A lock beside a file (`.<stem>.lock`), held while its state is read, checked and written again."""
+
+    def __init__(self, path):
+        self.path = Path(path).with_name(f'.{Path(path).stem}.lock')
+
+    def __enter__(self):
+        import fcntl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open('w')
+        fcntl.flock(self.stream, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.close()
+
+
+def request_object(path, root=None):
+    """A request file as tools see it (`request --list --json`, `list --json`); None when it does not read."""
+    try:
+        fields, body = read_frontmatter(Path(path).read_text())
+    except OSError:
+        return None
+    if not fields.get('for') or fields.get('state') not in REQUEST_STATES:
+        return None
+    root = Path(root or ROOT)
+    out = {'id': Path(path).stem}
+    for key in REQUEST_FIELDS:
+        out[key] = fields.get(key)
+    out['now'] = bool(out['now'])
+    out['text'] = body.strip()
+    try:
+        out['path'] = str(Path(path).relative_to(root))
+    except ValueError:
+        out['path'] = str(path)
+    return out
+
+
+def request_files(root=None):
+    """The request files of a workspace, oldest first (ids sort by time); dot files are locks or being written."""
+    return sorted((p for p in requests_dir(root).glob('*/*.md') if not p.name.startswith('.')), key=lambda p: p.name)
+
+
+def read_requests(root=None):
+    return [r for r in (request_object(p, root) for p in request_files(root)) if r]
+
+
+def claude_cleanup_days(root=None):
+    """Claude Code's `cleanupPeriodDays`, read in its order: the workspace's settings.local.json, its settings.json,
+    then the user's settings; 30, Claude Code's default, when none sets it."""
+    folder = Path(root or ROOT) / '.claude'
+    for path in (folder / 'settings.local.json', folder / 'settings.json', CLAUDE_HOME / 'settings.json'):
+        try:
+            days = json.loads(path.read_text()).get('cleanupPeriodDays')
+        except (OSError, json.JSONDecodeError, AttributeError):
+            continue
+        if isinstance(days, int) and not isinstance(days, bool) and days >= 0:
+            return days
+    return CLAUDE_CLEANUP_DAYS
+
+
+def closed_kept_days(root=None):
+    """How long closed requests are kept: as long as Claude Code keeps the transcripts, so a request lives as long as
+    the sessions it names; less when the workspace's .ws/config sets `claude.requests-kept-days`, never more."""
+    days = claude_cleanup_days(root)
+    try:
+        override = int(read_conf(root or ROOT).get('claude.requests-kept-days', ''))
+    except ValueError:
+        return days
+    return min(override, days) if override >= 0 else days
+
+
+def new_request_id():
+    """A sortable, time-based id: 20261013T101500Z-a1b2."""
+    return time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-' + uuid.uuid4().hex[:4]
+
+
+def utc_seconds(text):
+    try:
+        return dt.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=dt.timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def prune_requests(root=None):
+    """Deletes the requests done or declined more than `closed_kept_days()` ago (by the time they were closed);
+    open ones stay until closed."""
+    limit = time.time() - closed_kept_days(root) * 86400
+    for path in request_files(root):
+        request = request_object(path, root)
+        if not request or request['state'] not in ('done', 'declined'):
+            continue
+        closed = utc_seconds(request.get(request['state']))
+        if closed is None:
+            closed = path.stat().st_mtime
+        if closed < limit:
+            path.unlink(missing_ok=True)
+            path.with_name(f'.{path.stem}.lock').unlink(missing_ok=True)
+
+
+def find_request(request_id, root=None):
+    found = [p for p in requests_dir(root).glob(f'*/{request_id}.md')]
+    if not found:
+        sys.exit(f'ws claude: no request {request_id} in {short_rel(requests_dir(root))}')
+    return found[0]
+
+
+def change_file(path, change, order=REQUEST_FIELDS):
+    """Under the file's lock: reads its frontmatter, lets `change(fields)` edit it (an error text refuses and leaves
+    the file as it was: exit 1), and writes it back through a temporary file."""
+    with file_lock(path):
+        try:
+            fields, body = read_frontmatter(Path(path).read_text())
+        except FileNotFoundError:
+            sys.exit(f'ws claude: {short_rel(path)} is gone')
+        error = change(fields)
+        if error:
+            sys.exit(f'ws claude: {error}')
+        atomic_write(path, write_frontmatter(fields, body, order))
+    return fields
+
+
+def caller(registry):
+    """{id, name} of the session running this command ($CLAUDE_CODE_SESSION_ID), or None outside a session."""
+    session_id = os.environ.get('CLAUDE_CODE_SESSION_ID')
+    if not session_id:
+        return None
+    name = live_name(running_sessions().get(session_id) or {}) or bounds_of(session_id, registry)[0]
+    return {'id': session_id, 'name': name}
+
+
+def done_reason(fork):
+    """The reason a fork whose goal is done gives when it declines a request: ask a new fork, through a handoff."""
+    entrypoint = fork.get('entrypoint') or '<entrypoint>'
+    return (f"goal done ({fork.get('done') or 'no date'}); ask a new fork instead, through a handoff: "
+            f"ws claude fork {entrypoint} <topic> --prompt '<text>' (run from a session, it writes the handoff)")
+
+
+def request_target(key, registry):
+    """{id, name} of the session a request is for: a fork's name in the registry, else a session's name, id or id
+    prefix. Entrypoints are refused: they are never worked in."""
+    if key in registry['entrypoints']:
+        sys.exit(f'ws claude: {key} is an entrypoint, never worked in; fork it with the request as its prompt: '
+                 f'ws claude fork {key} <topic> --prompt "<text>"')
+    for session_id, fork in registry['forks'].items():
+        if fork.get('name') == key:
+            return {'id': session_id, 'name': key}
+    session = find_session(key)
+    if session.id in {e['id'] for e in registry['entrypoints'].values()}:
+        sys.exit(f'ws claude: {key} is an entrypoint, never worked in')
+    name = registry['forks'].get(session.id, {}).get('name') or session.name
+    if not name:
+        sys.exit(f'ws claude: {key} has no name, and a request is filed under its session\'s name; name it first')
+    return {'id': session.id, 'name': name}
+
+
+def describe_request(request):
+    """One line: id, state, for whom, who asks, the title."""
+    now = ', now' if request.get('now') else ''
+    return (f"{request['id']}  {request['state']}{now}  for {request['for']}, from {request.get('from') or 'the user'}: "
+            f"{request.get('title') or ''}")
+
+
+def request_title(text):
+    line = next((line.strip() for line in text.splitlines() if line.strip()), '')
+    return line if len(line) <= 80 else line[:79].rstrip() + '…'
+
+
+def cmd_request(args):
+    actions = [a for a in ('done', 'decline', 'take', 'back', 'list', 'hook') if getattr(args, a)]
+    if len(actions) > 1:
+        sys.exit('ws claude: give one of --done, --decline, --take, --back, --list, --hook')
+    if actions and (args.session or args.now):
+        sys.exit(f'ws claude: --{actions[0]} takes no session, text or --now')
+    if args.reason and not (args.decline or args.back):
+        sys.exit('ws claude: --reason goes with --decline or --back')
+    if args.by and not args.take:
+        sys.exit('ws claude: --by goes with --take')
+    if args.hook:
+        return request_hook()
+    if args.list:
+        return list_session_requests(args.json)
+    if args.done or args.decline or args.take or args.back:
+        return close_request(args)
+    if not args.session or args.text is None:
+        sys.exit('ws claude: usage: ws claude request <session> "<text>" [--now] (or --list, --done <id>)')
+    registry = load_registry()
+    target = request_target(args.session, registry)
+    if target['id'] in running_sessions():
+        sys.exit(f"ws claude: {target['name']} is running: send it a message (SendMessage) instead; a request waits "
+                 'for a session that is not running')
+    text = sys.stdin.read() if args.text == '-' else args.text
+    if not text.strip():
+        sys.exit('ws claude: the request has no text')
+    asker = caller(registry)
+    fields = {'for': target['name'], 'from': asker['name'] if asker else None, 'asked': iso(time.time()),
+              'state': 'pending', 'now': bool(args.now), 'title': request_title(text)}
+    request_id = new_request_id()
+    prune_requests()
+    atomic_write(requests_dir() / brief_stem(target['name']) / f'{request_id}.md',
+                 write_frontmatter(fields, text.strip() + '\n', REQUEST_FIELDS))
+    when = ('a ws window resumes it now, or it takes the request at its next start' if args.now else
+            'it takes the request when it is next resumed')
+    print(f"request {request_id} for {target['name']}: {when}")
+
+
+def close_request(args):
+    request_id = args.done or args.decline or args.take or args.back
+    path = find_request(request_id)
+    now = iso(time.time())
+    if args.take:
+        def change(fields):
+            if fields.get('state') != 'pending':
+                return f"the request {request_id} is {fields.get('state')}, not pending"
+            fields.update(state='taken', taken=now,
+                          taken_by=args.by or os.environ.get('CLAUDE_CODE_SESSION_ID') or f'pid {os.getppid()}')
+    elif args.back:
+        def change(fields):
+            if fields.get('state') != 'taken':
+                return f"the request {request_id} is {fields.get('state')}, not taken"
+            fields.pop('taken', None)
+            fields.pop('taken_by', None)
+            fields['state'] = 'pending'
+            if args.reason:
+                fields['reason'] = args.reason
+    else:
+        state = 'done' if args.done else 'declined'
+
+        def change(fields):
+            if fields.get('state') in ('done', 'declined'):
+                return f"the request {request_id} is already {fields.get('state')}"
+            fields['state'] = state
+            fields[state] = now
+            if args.reason:
+                fields['reason'] = args.reason
+    fields = change_file(path, change)
+    print(f"request {request_id}: {fields['state']}")
+
+
+def list_session_requests(as_json):
+    requests = [r for r in read_requests() if r['state'] in ('pending', 'taken')]
+    if as_json:
+        print(json.dumps(requests, indent=2, ensure_ascii=False))
+        return
+    for request in requests:
+        print(describe_request(request))
+    if not requests:
+        print('no open requests; ask a session with: ws claude request <session> "<text>"')
+
+
+REQUESTS_NOTICE = (
+    'Requests other sessions left for you while you were not running. For each one, tell the user what it asks and '
+    'propose how you would do it; start only once the user agrees. Close each one you were given: '
+    '`ws claude request --done <id>` once its work is done, `ws claude request --decline <id> --reason "<why>"` if it '
+    'will not be done.')
+
+
+REQUESTS_DONE_NOTICE = (
+    'Your goal is done. Decide with the user whether a request belongs to it: take it by giving yourself a new goal '
+    '(`ws claude scope --goal "<one line>"`); otherwise decline it with the reason given below, which tells the asker '
+    'to ask a new fork.')
+
+
+def request_hook():
+    """SessionStart: hands a session the requests left for it (the folder of its name), and marks the pending ones
+    taken. Taken ones are shown again: a session resumed before it closed one is reminded of it."""
+    if os.environ.get('WS_SETUP'):
+        return
+    try:
+        event = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        return
+    session_id = event.get('session_id')
+    if not session_id:
+        return
+    registry = load_registry()
+    name = (registry['forks'].get(session_id) or {}).get('name') or live_name(running_sessions().get(session_id) or {})
+    if not name:
+        return
+    folder = requests_dir() / brief_stem(name)
+    fork = registry['forks'].get(session_id)
+    lines = [REQUESTS_NOTICE]
+    decline = '<why>'
+    if is_done(fork):
+        decline = done_reason(fork)
+        lines.append(REQUESTS_DONE_NOTICE)
+    notices = len(lines)
+    for path in sorted(p for p in folder.glob('*.md') if not p.name.startswith('.')):
+        request = request_object(path)
+        if not request or request['state'] not in ('pending', 'taken'):
+            continue
+        if request['state'] == 'pending':
+            def take(fields):
+                if fields.get('state') not in ('pending', 'taken'):
+                    return 'closed meanwhile'
+                if fields.get('state') == 'pending':
+                    fields.update(state='taken', taken=iso(time.time()), taken_by=session_id)
+            try:
+                change_file(path, take)
+            except SystemExit:
+                continue
+        lines.append(f"- Request {request['id']} from `{request.get('from') or 'the user'}` (asked {request['asked']}): "
+                     f"{request['text']}\n  When done: `ws claude request --done {request['id']}`; if not: "
+                     f"`ws claude request --decline {request['id']} --reason \"{decline}\"`.")
+    if len(lines) == notices:
+        return
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': event.get('hook_event_name', 'SessionStart'),
+                                             'additionalContext': '\n'.join(lines)}}))
+
+
+def move_requests(old, new, root=None):
+    """Moves a renamed session's requests to its new name's folder and rewrites their `for`; True when it did."""
+    source = requests_dir(root) / brief_stem(old)
+    target = requests_dir(root) / brief_stem(new)
+    if not source.is_dir():
+        return False
+    target.mkdir(parents=True, exist_ok=True)
+    for path in sorted(source.glob('*.md')):
+        if path.name.startswith('.'):
+            continue
+        with file_lock(path):
+            fields, body = read_frontmatter(path.read_text())
+            fields['for'] = new
+            atomic_write(target / path.name, write_frontmatter(fields, body, REQUEST_FIELDS))
+            path.unlink()
+    for leftover in source.glob('.*'):
+        leftover.unlink(missing_ok=True)
+    try:
+        source.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+# ----- handoffs asked from inside a session ---------------------------------------------------------------------
+#
+# `ws claude fork` run inside a session cannot start Claude in its place: it writes a handoff, the brief of the new
+# fork, with `for` (its name), `entrypoint`, `topic`, `goal`, `paths` and a state in its frontmatter, and prints the
+# command that starts it. A ws window offers to start it (`list --json`, `handoffs`); `fork --handoff` marks it
+# started.
+
+HANDOFF_FIELDS = ('from', 'for', 'entrypoint', 'topic', 'goal', 'paths', 'asked', 'state', 'taken', 'taken_by',
+                  'started', 'declined', 'reason')
+HANDOFF_STATES = ('pending', 'taken', 'started', 'declined')
+
+
+LEGACY_HANDOFFS = Path('.claude') / 'handoffs'
+
+
+def handoff_role_dir():
+    """Where ws writes a handoff, relative to the workspace: the folder of the instance's `role.handoff.path`
+    (~/ws/.ws/config, `.ws/agents/handoffs/<name>.md`), `.ws/agents/handoffs` when the instance does not say."""
+    path = ''
+    config = WS_HOME / '.ws' / 'config'
+    if config.is_file():
+        try:
+            path = subprocess.run(['git', 'config', '-f', str(config), '--get', 'role.handoff.path'],
+                                  capture_output=True, text=True, check=False).stdout.strip()
+        except OSError:
+            path = ''
+    return Path(path).parent if path else Path('.ws') / 'agents' / 'handoffs'
+
+
+def handoffs_dir(root=None):
+    """The folder ws writes handoffs to (the handoff role's)."""
+    return Path(root or ROOT) / handoff_role_dir()
+
+
+def handoff_dirs(root=None):
+    """The folders handoffs are read from: the role's, then `.claude/handoffs/`, where hand-written ones stay until
+    the migration moves them."""
+    first = handoffs_dir(root)
+    legacy = Path(root or ROOT) / LEGACY_HANDOFFS
+    return [first] if legacy == first else [first, legacy]
+
+
+def handoff_file_name(entrypoint, entry, topic):
+    """`<package>-<topic>.md` for a package entrypoint (`caioaamaral/ws` -> `ws-<topic>.md`), `<topic>.md` for the
+    workspace's own."""
+    topic = topic.split(':')[-1]
+    if entry.get('scope') and entry['scope'] != 'workspace':
+        return f"{entry['scope'].replace('_', '-')}-{topic}.md"
+    return f'{topic}.md'
+
+
+def handoff_command(fields, path, root=None):
+    root = Path(root or ROOT)
+    words = ['ws', '-C', str(root), 'claude', 'fork', fields.get('entrypoint') or '', fields.get('topic') or '']
+    try:
+        rel = str(Path(path).relative_to(root))
+    except ValueError:
+        rel = str(path)
+    words += ['--handoff', rel]
+    if fields.get('for') and fields['for'] != f"{fields.get('entrypoint')}:{fields.get('topic')}":
+        words += ['--name', fields['for']]
+    if fields.get('goal'):
+        words += ['--goal', fields['goal']]
+    if fields.get('paths'):
+        words += ['--paths'] + list(fields['paths'])
+    return ' '.join(shlex.quote(word) for word in words + ['--start'])
+
+
+def handoff_object(path, registry, root=None):
+    """An open handoff as tools see it (`handoff --list --json`, `list --json`): one with `for` in its frontmatter,
+    pending or taken, whose fork no one started yet; None otherwise."""
+    try:
+        fields, _ = read_frontmatter(Path(path).read_text())
+    except OSError:
+        return None
+    if not fields.get('for') or fields.get('state') not in ('pending', 'taken'):
+        return None
+    root = Path(root or ROOT)
+    rel = str(Path(path).relative_to(root)) if Path(path).is_relative_to(root) else str(path)
+    if any(f.get('handoff') == rel for f in registry['forks'].values()):
+        return None
+    out = {'name': Path(path).stem, 'path': rel}
+    for key in HANDOFF_FIELDS:
+        if key not in ('started',):
+            out[key] = fields.get(key)
+    out['paths'] = list(out['paths'] or [])
+    out['command'] = handoff_command(fields, path, root)
+    return out
+
+
+def read_handoffs(root=None, registry=None):
+    registry = registry or load_registry()
+    found = sorted(p for d in handoff_dirs(root) for p in d.glob('*.md')
+                   if not p.name.startswith('.') and p.name != 'README.md')
+    return [h for h in (handoff_object(p, registry, root) for p in found) if h]
+
+
+def find_handoff(key, root=None):
+    path = Path(key)
+    candidates = [path if path.is_absolute() else Path(root or ROOT) / path]
+    candidates += [d / name for d in handoff_dirs(root) for name in (f'{key}.md', key)]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    sys.exit(f'ws claude: no handoff {key} in {short_rel(handoffs_dir(root))}')
+
+
+def cmd_handoff(args):
+    actions = [a for a in ('take', 'back', 'decline', 'list') if getattr(args, a)]
+    if len(actions) != 1:
+        sys.exit('ws claude handoff: give one of --list, --take, --back, --decline')
+    if args.reason and not (args.decline or args.back):
+        sys.exit('ws claude handoff: --reason goes with --decline or --back')
+    if args.list:
+        handoffs = read_handoffs()
+        if args.json:
+            print(json.dumps(handoffs, indent=2, ensure_ascii=False))
+            return
+        for h in handoffs:
+            print(f"{h['name']}  {h['state']}  {h['for']}, from {h.get('from') or 'the user'}: {h.get('goal') or ''}")
+        if not handoffs:
+            print('no open handoffs')
+        return
+    key = args.take or args.back or args.decline
+    path = find_handoff(key)
+    now = iso(time.time())
+    if args.take:
+        def change(fields):
+            if not fields.get('for'):
+                return f'{short_rel(path)} names no fork (`for`): start it with ws claude fork --handoff'
+            if fields.get('state') != 'pending':
+                return f"the handoff {path.stem} is {fields.get('state')}, not pending"
+            fields.update(state='taken', taken=now,
+                          taken_by=args.by or os.environ.get('CLAUDE_CODE_SESSION_ID') or f'pid {os.getppid()}')
+    elif args.back:
+        def change(fields):
+            if fields.get('state') != 'taken':
+                return f"the handoff {path.stem} is {fields.get('state')}, not taken"
+            fields.pop('taken', None)
+            fields.pop('taken_by', None)
+            fields['state'] = 'pending'
+            if args.reason:
+                fields['reason'] = args.reason
+    else:
+        def change(fields):
+            if fields.get('state') not in ('pending', 'taken'):
+                return f"the handoff {path.stem} is {fields.get('state')}, not open"
+            fields.update(state='declined', declined=now)
+            if args.reason:
+                fields['reason'] = args.reason
+    fields = change_file(path, change, HANDOFF_FIELDS)
+    print(f"handoff {path.stem}: {fields['state']}")
+
+
+def mark_handoff_started(path):
+    """`fork --handoff` started its fork: a handoff written for one (`for`) is marked started, unless declined."""
+    try:
+        fields, _ = read_frontmatter(Path(path).read_text())
+    except OSError:
+        return
+    if not fields.get('for') or fields.get('state') == 'declined':
+        return
+
+    def change(f):
+        if f.get('state') == 'declined':
+            return None
+        f.update(state='started', started=iso(time.time()))
+        f.pop('taken_by', None)
+    change_file(path, change, HANDOFF_FIELDS)
+
+
+# ----- list --json ---------------------------------------------------------------------------
+#
+# The machine-readable list, read by tools that show the sessions (the VS Code extension). Its shape is a contract,
+# described in doc/claude-code.md ("The list as JSON"): add fields, never rename or drop one without a new
+# `version`.
+
+LIST_VERSION = 1
+
+
+def use_root(root):
+    """Points the module's workspace paths (ROOT, its Claude Code project folder, its registry) at another workspace.
+    The commands that read one workspace use these globals; `list --all` walks the workspaces with it."""
+    global ROOT, PROJECT_DIR, MEMORY_DIR, REGISTRY
+    ROOT = Path(root)
+    PROJECT_DIR = project_dir(ROOT)
+    MEMORY_DIR = PROJECT_DIR / 'memory'
+    REGISTRY = ROOT / '.claude' / 'sessions.json'
+
+
+def iso(timestamp):
+    """An epoch time (seconds) as ISO 8601 in UTC, e.g. 2026-10-11T14:02:11Z; None stays None."""
+    if timestamp is None:
+        return None
+    return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def local_iso(text):
+    """A local time as the registry writes it (2026-10-11T16:02:11) in UTC ISO; None when it does not parse."""
+    try:
+        return iso(dt.datetime.fromisoformat(text).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def live_state(info):
+    """(state, waitingFor, statusUpdatedAt, pid) from a running session's file, or not-running when there is none.
+    Claude Code writes `status` (busy, idle, waiting) and `statusUpdatedAt` (epoch milliseconds); a value it adds
+    later passes through as it is, a file without `status` (an older Claude Code) reads `unknown`."""
+    if not info:
+        return 'not-running', None, None, None
+    state = info.get('status') or 'unknown'
+    updated = info.get('statusUpdatedAt') or info.get('updatedAt')
+    updated = iso(updated / 1000) if isinstance(updated, (int, float)) else None
+    return state, info.get('waitingFor') if state == 'waiting' else None, updated, info.get('pid')
+
+
+def session_object(session_id, kind, registry, running, pending, session=None, entrypoint=None, inferred=False):
+    """One session of the JSON list. `session` is its transcript (a Session), None for a fork recorded by
+    `ws claude fork` that has written no transcript yet (Claude Code writes it at the first message)."""
+    fork = registry['forks'].get(session_id) or {}
+    info = running.get(session_id)
+    state, waiting_for, updated, pid = live_state(info)
+    name, goal, paths, declared = bounds_of(session_id, registry)
+    if kind == 'entrypoint':
+        goal = None
+    name = (live_name(info or {}) if kind != 'entrypoint' else None) or name or (session.name if session else None)
+    if kind == 'legacy':
+        paths = []
+    return {
+        'id': session_id,
+        'name': name,
+        'kind': kind,
+        'entrypoint': entrypoint or fork.get('entrypoint') if kind == 'fork' else None,
+        'entrypointInferred': inferred,
+        'goal': goal,
+        'paths': paths,
+        'pathsDeclared': bool(fork.get('paths')),
+        'handoff': fork.get('handoff'),
+        'prompt': fork.get('prompt'),
+        'done': fork.get('done') if is_done(fork) else None,
+        'state': state,
+        'waitingFor': waiting_for,
+        'pid': pid,
+        'statusUpdatedAt': updated,
+        'lastActivity': iso(session.mtime) if session else local_iso(fork.get('created')),
+        'sizeBytes': session.size if session else 0,
+        'transcript': session is not None,
+        'pending': pending.get(session_id, 0),
+        'peers': list_peers(session_id, registry) if info and kind != 'entrypoint' else [],
+    }
+
+
+def list_peers(session_id, registry):
+    """The running sessions whose bounds overlap this running one's, as `ws claude peers` finds them."""
+    return [{'id': p['id'], 'name': p['name'], 'state': p['status'], 'workspace': p.get('workspace')}
+            for p in peers_of(session_id, registry)]
+
+
+def workspace_object(root, running):
+    """One workspace of the JSON list: its entrypoints with their forks, the other sessions, the open requests."""
+    use_root(root)
+    registry = load_registry()
+    sessions = all_sessions(include_legacy=True)
+    by_id = {s.id: s for s in sessions}
+    entry_by_id = {e['id']: name for name, e in registry['entrypoints'].items()}
+    entry_by_uuid = {by_id[i].scan_header().first_uuid: name for i, name in entry_by_id.items() if i in by_id}
+    requests = [r for r in read_requests(root) if r['state'] in ('pending', 'taken')]
+    by_name = {}
+    for request in requests:
+        if request['state'] == 'pending':
+            by_name[request['for']] = by_name.get(request['for'], 0) + 1
+    # Counted by name: a request is filed under its session's name.
+    names = {sid: f.get('name') for sid, f in registry['forks'].items()}
+    for session in sessions:
+        names.setdefault(session.id, session.scan_header().name)
+    pending = {sid: by_name[name] for sid, name in names.items() if name in by_name}
+
+    entrypoints = {name: {'name': name, 'id': e['id'], 'tag': e.get('tag'),
+                          'needsRefresh': len(e.get('refresh_requests', [])), 'missing': e['id'] not in by_id,
+                          'session': None, 'forks': []}
+                   for name, e in sorted(registry['entrypoints'].items())}
+    others = []
+    for session in sessions:
+        session.scan_header()
+        kind, parent = classify(session, registry, entry_by_id, entry_by_uuid)
+        inferred = bool(parent and parent.endswith(' (inferred)'))
+        parent = parent[:-len(' (inferred)')] if inferred else parent
+        item = session_object(session.id, kind, registry, running, pending, session, parent, inferred)
+        if kind == 'entrypoint':
+            entrypoints[entry_by_id[session.id]]['session'] = item
+        elif kind == 'fork' and parent in entrypoints:
+            entrypoints[parent]['forks'].append(item)
+        else:
+            others.append(item)
+    # Forks recorded but without a transcript: just started (no first message yet), or quit before one.
+    for session_id, fork in registry['forks'].items():
+        if session_id in by_id:
+            continue
+        item = session_object(session_id, 'fork', registry, running, pending)
+        (entrypoints[fork['entrypoint']]['forks'] if fork.get('entrypoint') in entrypoints else others).append(item)
+    for entry in entrypoints.values():
+        entry['forks'].sort(key=lambda s: s['lastActivity'] or '', reverse=True)
+    conf = read_conf(root)
+    return {'name': conf.get('name') or root.name, 'path': str(root), 'group': conf.get('group'),
+            'kind': conf.get('kind'), 'entrypoints': list(entrypoints.values()), 'sessions': others,
+            'requests': requests, 'handoffs': read_handoffs(root, registry)}
+
+
+def print_json_list(every):
+    running = running_sessions()
+    roots = list_workspaces() if every else [ROOT]
+    workspaces = []
+    for root in roots:
+        try:
+            workspaces.append(workspace_object(root, running))
+        except (OSError, ValueError, KeyError) as error:
+            # One broken registry must not hide every other workspace from a view that lists them all.
+            workspaces.append({'name': root.name, 'path': str(root), 'error': f'{type(error).__name__}: {error}'})
+    print(json.dumps({'version': LIST_VERSION, 'generated': iso(time.time()), 'workspaces': workspaces}, indent=2))
 
 
 def run_setup(name, prompt, resume=None):
@@ -527,33 +1278,86 @@ def handoff_goal(path):
     return None
 
 
+def prompt_goal(text):
+    """The goal a prompt gives: its first line, cut at 100 characters."""
+    line = next((line.strip() for line in text.splitlines() if line.strip()), '')
+    return line if len(line) <= 100 else line[:99].rstrip() + '…'
+
+
+def check_claude_args(extra):
+    """Arguments ws does not know go to claude, but a sentence after the topic is a prompt given by accident: it
+    would reach claude unrecorded. Refuses a first extra argument that is not an option, and two plain words in a
+    row (an option takes at most one value)."""
+    plain = [not arg.startswith('-') for arg in extra]
+    if plain[:1] == [True] or any(a and b for a, b in zip(plain, plain[1:])):
+        sys.exit('ws claude: fork takes the first message with --prompt "<text>" (or --handoff <file>), not as an '
+                 'extra argument')
+
+
+def inside_session():
+    """True when run by a Claude Code session (it sets CLAUDE_CODE_SESSION_ID), outside an entrypoint setup."""
+    return bool(os.environ.get('CLAUDE_CODE_SESSION_ID')) and not (
+        os.environ.get('WS_SETUP'))
+
+
+def fork_command(args, handoff):
+    """The exact line that starts this fork from any shell: `ws -C <workspace> claude fork ... --start`. `--start`
+    makes it start Claude even when the shell it runs in belongs to a session."""
+    words = ['ws', '-C', str(ROOT), 'claude', 'fork', args.entrypoint, args.topic]
+    for flag, value in (('--name', args.name), ('--goal', args.goal),
+                        ('--handoff', short_rel(handoff) if handoff else None), ('--prompt', args.prompt)):
+        if value:
+            words += [flag, value]
+    if args.paths:
+        words += ['--paths'] + args.paths
+    words += args.claude_args + ['--start']
+    return ' '.join(shlex.quote(word) for word in words)
+
+
 def cmd_fork(args):
+    check_claude_args(args.claude_args)
+    if args.prompt == '-':
+        args.prompt = sys.stdin.read().strip()
+    if args.prompt is not None and not args.prompt.strip():
+        sys.exit('ws claude: --prompt is empty')
     registry = load_registry()
     entry = registry['entrypoints'].get(args.entrypoint)
     if not entry:
         names = ', '.join(sorted(registry['entrypoints'])) or 'none'
         sys.exit(f'ws claude: no entrypoint {args.entrypoint} (have: {names})')
     name = args.name or fork_name(args.entrypoint, entry, args.topic)
-    for sid, fork in unstarted_forks(registry).items():
-        if fork.get('name') == name:
-            del registry['forks'][sid]
-            print(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
-    taken = {fork.get('name') for fork in registry['forks'].values()}
+    handoff = None
+    if args.handoff:
+        handoff = (ROOT / args.handoff).resolve() if not Path(args.handoff).is_absolute() else Path(args.handoff)
+        if not handoff.is_file():
+            sys.exit(f'ws claude: no handoff {args.handoff}')
+    unstarted = {sid for sid, fork in unstarted_forks(registry).items() if fork.get('name') == name}
+    taken = {fork.get('name') for sid, fork in registry['forks'].items() if sid not in unstarted}
     if name in taken:
         sys.exit(f'ws claude: a session named {name} exists; resume it with: ws claude resume {name}')
+    goal = args.goal or (handoff_goal(handoff) if handoff else None) or (prompt_goal(args.prompt) if args.prompt
+                                                                         else None)
+    if args.print:
+        print(fork_command(args, handoff))
+        return
+    # Asked from inside a session: write a request for the user (or a ws window) to start, since a session cannot
+    # open an interactive Claude Code in its own place. --start overrides; setups never get here.
+    if inside_session() and not args.start:
+        return fork_request(args, name, goal, handoff, entry, registry)
+    for sid in unstarted:
+        del registry['forks'][sid]
+        print(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
     if entry.get('refresh_requests'):
         print(style(describe_requests(args.entrypoint, entry['refresh_requests']), '33'))
         if confirm('refresh it before forking?'):
             refresh_entrypoints([args.entrypoint])
             registry = load_registry()
             entry = registry['entrypoints'][args.entrypoint]
-    goal, first_message = args.goal, []
-    if args.handoff:
-        handoff = (ROOT / args.handoff).resolve() if not Path(args.handoff).is_absolute() else Path(args.handoff)
-        if not handoff.is_file():
-            sys.exit(f'ws claude: no handoff {args.handoff}')
-        goal = goal or handoff_goal(handoff)
-        first_message = [f'Read `{short_rel(handoff)}` and follow it.']
+    first_message = []
+    if handoff:
+        first_message.append(f'Read `{short_rel(handoff)}` and follow it.')
+    if args.prompt:
+        first_message.append(args.prompt)
     session_id = str(uuid.uuid4())
     fork = {'name': name, 'entrypoint': args.entrypoint,
             'created': dt.datetime.now().isoformat(timespec='seconds')}
@@ -561,14 +1365,58 @@ def cmd_fork(args):
         fork['goal'] = goal
     if args.paths:
         fork['paths'] = args.paths
-    if args.handoff:
+    if handoff:
         fork['handoff'] = short_rel(handoff)
+    if args.prompt:
+        fork['prompt'] = args.prompt
     registry['forks'][session_id] = fork
     save_registry(registry)
+    if handoff:
+        mark_handoff_started(handoff)
     os.chdir(ROOT)
     sys.stdout.flush()
-    os.execvp('claude', ['claude', '--resume', entry['id'], '--fork-session',
-                         '--session-id', session_id, '-n', name] + args.claude_args + first_message)
+    os.execvp('claude', ['claude', '--resume', entry['id'], '--fork-session', '--session-id', session_id, '-n', name]
+              + args.claude_args + (['\n\n'.join(first_message)] if first_message else []))
+
+
+def fork_request(args, name, goal, handoff, entry, registry):
+    """Asked from inside a session: writes a handoff for the new fork (or adds the fork's fields to the one given
+    with --handoff) and prints the command that starts it, for the user or a ws window. The handoff is offered as
+    soon as it is written, so it must be whole then: the brief comes with --prompt or --handoff, never after."""
+    if not handoff and not args.prompt:
+        sys.exit('ws claude: inside a session, fork writes a handoff that a ws window offers at once; give its whole '
+                 'brief now: --prompt "<text>" (--prompt - reads stdin), or write the file first and pass '
+                 '--handoff <file>. Never fill the handoff in afterwards.')
+    asker = caller(registry)
+    fields_new = {'from': asker['name'] if asker else None, 'for': name, 'entrypoint': args.entrypoint,
+                  'topic': args.topic, 'goal': goal, 'paths': args.paths or [], 'asked': iso(time.time()),
+                  'state': 'pending'}
+    if handoff:
+        path = handoff
+        with file_lock(path):
+            fields, body = read_frontmatter(path.read_text())
+            if fields.get('for') and fields.get('state') in ('pending', 'taken'):
+                sys.exit(f"ws claude: {short_rel(path)} already asks for {fields['for']} ({fields['state']})")
+            for key in ('reason', 'taken', 'taken_by', 'started', 'declined'):
+                fields.pop(key, None)
+            fields.update(fields_new)
+            if args.prompt:
+                body = body.rstrip('\n') + f'\n\n{args.prompt}\n'
+            atomic_write(path, write_frontmatter(fields, body, HANDOFF_FIELDS))
+    else:
+        path = handoffs_dir() / handoff_file_name(args.entrypoint, entry, args.topic)
+        legacy = ROOT / LEGACY_HANDOFFS / path.name
+        if legacy.exists() and legacy != path:
+            path = legacy
+        if path.exists():
+            sys.exit(f'ws claude: the handoff {short_rel(path)} exists; give another topic, or start from it with '
+                     f'--handoff {short_rel(path)}')
+        body = f"# Handoff: {goal or name}\n\n{args.prompt or goal or ''}\n"
+        atomic_write(path, write_frontmatter(fields_new, body, HANDOFF_FIELDS))
+    command = handoff_command(fields_new, path)
+    print(f'wrote the handoff {short_rel(path)} for the new session {name}: this runs inside a Claude Code session, '
+          'so it does not start here. A ws window offers to start it; otherwise give the user this command:')
+    print(f'  {command}')
 
 
 # ----- bounds and peers -----------------------------------------------------------------------
@@ -850,6 +1698,7 @@ def sync_names(registry):
             continue
         if fork.get('name'):
             move_brief(fork['name'], name)
+            move_requests(fork['name'], name)
         fork['name'] = name
         changed = True
     if changed:
@@ -882,7 +1731,7 @@ def cmd_peers(args):
             return
         text, peers = describe_peers(session_id, registry)
         if name == 'SessionStart':
-            text += '\n' + BRIEF_NOTICE
+            text += '\n' + BRIEF_NOTICE + '\n' + FORK_NOTICE
         # On each prompt, speak only when the set of peers, their goals or their bounds changed.
         fingerprint = json.dumps([[p['id'], p['goal'], p['paths']] for p in peers])
         state = PEERS_STATE / session_id
@@ -1031,6 +1880,12 @@ BRIEF_NOTICE = '\n'.join([
     '- The answers come as one prompt, `Answers to your brief of <time>:` then `<id>: <answer>` per line; your next '
     '`set` clears the questions answered.',
 ])
+
+
+FORK_NOTICE = ('A new session for other work: `ws claude fork <entrypoint> <topic> --goal "<one line>"` writes its '
+               'handoff, which the window offers at once, so give the whole brief in the same call: '
+               '`--prompt -` with the text on stdin, or a file written first and passed with `--handoff <file>`; '
+               'never fill the handoff in afterwards.')
 
 
 def brief_stem(name):
@@ -1356,8 +2211,30 @@ def confirm(question):
     return input(f'{question} [y/N] ').strip().lower() in ('y', 'yes')
 
 
+def unstarted_fork(key, registry):
+    """The fork quit before its first message that `key` names (its name, id or id prefix), as (id, fork), or None."""
+    unstarted = unstarted_forks(registry)
+    matches = [sid for sid in unstarted if sid == key]
+    matches = matches or [sid for sid, fork in unstarted.items() if fork.get('name') == key]
+    matches = matches or [sid for sid in unstarted if sid.startswith(key)]
+    return (matches[0], unstarted[matches[0]]) if len(matches) == 1 else None
+
+
 def cmd_remove(args):
     registry = load_registry()
+    # A fork quit before its first message has only its registry entry: removing it drops that entry, nothing else.
+    # Only when no transcript answers to the same key, so a started session is never mistaken for it.
+    found = unstarted_fork(args.session, registry)
+    if found and not any(s.id.startswith(args.session) or s.scan_header().name == args.session
+                         for s in all_sessions()):
+        sid, fork = found
+        name = fork.get('name') or 'no name'
+        if not args.yes and not confirm(f'drop {sid[:8]} ({name}), a fork never started?'):
+            sys.exit('aborted')
+        registry['forks'].pop(sid, None)
+        save_registry(registry)
+        print(f'dropped {sid[:8]} ({name}), never started: registry entry only')
+        return
     session = find_session(args.session)
     if session.id in {e['id'] for e in registry['entrypoints'].values()}:
         sys.exit('ws claude: that is an entrypoint; remove it with: ws claude entrypoint remove <name>')
@@ -1502,6 +2379,7 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
         elif kind == 'fork':
             registry['forks'][session_id]['name'] = new
         moved_brief = move_brief(current, new)
+        move_requests(current, new)
     else:
         moved_brief = None
     transcript = Path(folder) / f'{session_id}.jsonl'
@@ -1849,6 +2727,10 @@ def main():
 
     sub = commands.add_parser('list', aliases=['ls'], help='list sessions: entrypoints, forks, state')
     sub.add_argument('--stale', action='store_true', help='only stale and legacy sessions')
+    sub.add_argument('--json', action='store_true',
+                     help='one JSON object for tools (the contract is in doc/claude-code.md); --stale is ignored')
+    sub.add_argument('--all', action='store_true', help='every workspace ws ls finds, not only this one; '
+                     'needs no active workspace')
     sub.set_defaults(func=cmd_list)
 
     entry = commands.add_parser('entrypoint', aliases=['ep'], help='add, tag or remove entrypoints')
@@ -1876,7 +2758,10 @@ def main():
     sub.set_defaults(func=cmd_refresh)
 
     sub = commands.add_parser('fork', help='start a session from an entrypoint, named <entrypoint>:<topic>',
-                              epilog='Arguments ws does not know are passed to claude (e.g. --model opus).')
+                              epilog='Arguments ws does not know are passed to claude (e.g. --model opus). Run from '
+                              'inside a Claude Code session ($CLAUDE_CODE_SESSION_ID set), it writes a handoff for '
+                              'the fork and prints the start command instead of starting Claude (ws claude handoff '
+                              '--list).')
     sub.add_argument('entrypoint', help='e.g. robots-sim or robots-sim/renderer')
     sub.add_argument('topic', help='short topic; the session is named <entrypoint>:<topic>, e.g. '
                      'robots-sim/renderer:shadows (a topic that already has a colon is used as the '
@@ -1887,7 +2772,46 @@ def main():
                      help="the session's bounds, globs relative to the workspace root (default: the entrypoint's)")
     sub.add_argument('--handoff', metavar='FILE',
                      help='start from a handoff: its title is the goal and the first message tells it to follow it')
+    sub.add_argument('--prompt', metavar='TEXT',
+                     help='the first message ("-" reads it from stdin); its first line is the goal unless --goal or '
+                     '--handoff gives one; with --handoff it follows the handoff line')
+    sub.add_argument('--start', action='store_true',
+                     help='start Claude even from inside a Claude Code session (there, fork writes a handoff instead)')
+    sub.add_argument('--print', action='store_true', help='print the command that starts this fork; record nothing')
     sub.set_defaults(func=cmd_fork)
+
+    sub = commands.add_parser(
+        'request', help='ask a session that is not running for work, waiting until it is resumed; list, close',
+        description='Writes <workspace>/.ws/agents/requests/<session>/<id>.md. The session takes it at its next start '
+        '(the SessionStart hook `request --hook`) and runs `ws claude request --done <id>` when the work is done. Not '
+        "the entrypoints' refresh requests (ws claude refresh --request).")
+    sub.add_argument('session', nargs='?', help='name, id or id prefix of the session the request is for')
+    sub.add_argument('text', nargs='?', help='what to do ("-" reads it from stdin)')
+    sub.add_argument('--now', action='store_true', help='ask for the session to be resumed at once (a ws window does '
+                     'it; without one the request waits like any other)')
+    sub.add_argument('--done', metavar='ID', help='mark a request done')
+    sub.add_argument('--decline', metavar='ID', help='mark a request declined (with --reason)')
+    sub.add_argument('--take', metavar='ID', help='mark a pending request taken; fails when it is not pending')
+    sub.add_argument('--back', metavar='ID', help='put a taken request back to pending (with --reason)')
+    sub.add_argument('--reason', metavar='TEXT', help='with --decline or --back: one line, why')
+    sub.add_argument('--by', metavar='WHO', help='with --take: who takes it (default: this session, or pid <n>)')
+    sub.add_argument('--list', action='store_true', help='the open requests (pending and taken) of the workspace')
+    sub.add_argument('--json', action='store_true', help='with --list: a JSON array')
+    sub.add_argument('--hook', action='store_true', help="SessionStart hook: hand a session its requests")
+    sub.set_defaults(func=cmd_request)
+
+    sub = commands.add_parser('handoff', help='the handoffs asked for new sessions: list, take, put back, decline',
+                              description='A handoff written by `ws claude fork` inside a session names its fork in '
+                              'its frontmatter (`for`); a ws window takes it, starts it (`fork --handoff`, which marks '
+                              'it started) or declines it.')
+    sub.add_argument('--list', action='store_true', help='the open handoffs (pending, taken) whose fork has not started')
+    sub.add_argument('--json', action='store_true', help='with --list: a JSON array')
+    sub.add_argument('--take', metavar='HANDOFF', help='mark a pending handoff taken (name or path)')
+    sub.add_argument('--back', metavar='HANDOFF', help='put a taken handoff back to pending (with --reason)')
+    sub.add_argument('--decline', metavar='HANDOFF', help='mark a handoff declined (with --reason)')
+    sub.add_argument('--reason', metavar='TEXT', help='with --decline or --back: one line, why')
+    sub.add_argument('--by', metavar='WHO', help='with --take: who takes it (default: this session, or pid <n>)')
+    sub.set_defaults(func=cmd_handoff)
 
     sub = commands.add_parser('scope', help="show or set a session's goal and bounds (default: this session)")
     sub.add_argument('session', nargs='?', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
@@ -1981,7 +2905,8 @@ def main():
         print('claude: Claude Code CLI found')
         return
 
-    if NO_WORKSPACE and sys.argv[1:] and sys.argv[1] not in ('-h', '--help', 'relocate'):
+    anywhere = sys.argv[1:2] in (['list'], ['ls']) and '--all' in sys.argv[2:]
+    if NO_WORKSPACE and sys.argv[1:] and sys.argv[1] not in ('-h', '--help', 'relocate') and not anywhere:
         sys.exit('ws claude: no active workspace (ws activate <name>, or ws -C <name> claude ...)')
     args, extra = parser.parse_known_args()
     if extra and args.command not in ('fork', 'resume'):

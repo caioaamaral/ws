@@ -134,7 +134,7 @@ In a workspace (active, or named with `-C`):
 | `ws deactivate` | Leaves the activated shell. |
 | `ws config [--local] ...` | The workspace's `.ws/config`, through `git config -f`; `workspace.root` and `workspace.active` are computed. |
 | `ws manifest ...` | The packages linked in `packages/`, the workspace's working set (`list`, `available`, `add`, `remove`, `sync`). |
-| `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes ([Claude Code in the workspaces](doc/claude-code.md)). |
+| `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes, requests left for a session that is not running (`request`) and handoffs for new ones (`handoff`) ([Claude Code in the workspaces](doc/claude-code.md)). |
 | `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
 | `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package (`--all`, `--list`, `--live`). |
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Briefs (`ws claude brief`): set, ask, drop and show keep the questions from one call to the next; every write is
 # checked; read, answer, delivered and seen for the window; version 1 files read; a rename (`ws claude rename`, or
-# /rename followed by the hook) moves the brief; a /rename to a bad or taken name is refused and said once; the
-# SessionStart hook gives every session the brief's instructions.
+# /rename followed by the hook) moves the brief and the requests; a /rename to a bad or taken name is refused and
+# said once; the SessionStart hook gives every session the brief's instructions.
 set -uo pipefail
 wc=$WS_TOOL/lib/ws/ws-claude
 [[ -f $wc ]] || { echo "   missing $wc"; exit 1; }
@@ -68,9 +68,13 @@ echo '{"version": 1, "session": "ws:old", "brief": {"goal": "g", "done": "d", "n
 mc brief read "$v1" | python3 -c 'import json,sys; b=json.load(sys.stdin)[0]["brief"]; sys.exit(not (b["version"] == 2 and b["done"] == "d" and b["questions"][0]["text"] == "T?"))' \
   || fail 'a version 1 brief is read as version 2'
 
-# --- rename moves the brief
+# --- rename moves the brief, and the session's requests
 unset CLAUDE_CODE_SESSION_ID
+mc request ws:a 'a request for a' >/dev/null || fail 'a request for the session to rename'
 mc rename ws:a ws:renamed | grep -q brief || fail 'rename says it moved the brief'
+req=$(ls "$sandbox"/.ws/agents/requests/ws--renamed/*.md 2>/dev/null | head -1)
+[[ -n $req && ! -d $sandbox/.ws/agents/requests/ws--a ]] || fail 'rename moves the requests folder'
+grep -qx 'for: ws:renamed' "${req:-/dev/null}" || fail "rename rewrites the requests' for"
 moved=$sandbox/.ws/agents/briefs/ws--renamed.json
 [[ -e $moved && ! -e $brief ]] || fail 'rename moves the brief'
 python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["session"] != "ws:renamed")' "$moved" || fail 'rename rewrites session'
@@ -122,6 +126,8 @@ hook('f-renamed', 'UserPromptSubmit')
 check(mc.load_registry()['forks']['f-renamed']['name'] == 'ws:after-rename', '/rename is followed in the registry')
 check((root / '.ws/agents/briefs/ws--after-rename.json').exists()
       and not (root / '.ws/agents/briefs/ws--renamed.json').exists(), '/rename moves the brief')
+check((root / '.ws/agents/requests/ws--after-rename').is_dir()
+      and not (root / '.ws/agents/requests/ws--renamed').exists(), '/rename moves the requests')
 names['f-renamed'] = 'ws:b'
 said = hook('f-renamed', 'UserPromptSubmit')
 check('was not taken by ws: another session has that name' in said, f'a taken name is refused and said ({said!r})')

@@ -160,9 +160,10 @@ What happens when a Claude Code session starts in a workspace and runs a git com
 
 1. Claude Code reads the workspace's `.claude/settings.json`, finds the marketplace at `~/ws/.claude/plugins` (a link
    into this package) and loads the enabled plugins with their hooks.
-2. The `SessionStart` hooks run `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` and `... claude refresh --hook`:
-   `bin/ws` resolves the workspace, `ws-claude` reads `.claude/sessions.json` and the running sessions, and prints the
-   session's goal, bounds, peers and the refresh requests of its entrypoint, which Claude Code adds to the context.
+2. The `SessionStart` hooks run `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` and
+   `... claude request --hook`: `bin/ws` resolves the workspace, `ws-claude` reads `.claude/sessions.json`, the
+   running sessions and `.ws/agents/requests/`, and prints the session's goal, bounds, peers, the refresh requests of
+   its entrypoint and the requests other sessions left for it, which Claude Code adds to the context.
 3. On each prompt, `UserPromptSubmit` runs the peers hook again; it prints only when the peers changed or the bounds
    are still inherited.
 4. Before each Bash command, `plugins/ws/hooks/git-gh.py` approves read-only `git -C <dir> ...` commands and refuses

@@ -55,8 +55,9 @@ if [[ -n $root ]]; then
   kind=$(ws_conf "$root" workspace.kind)
 fi
 # Jobs get the workspace under test as WS_ROOT only: nothing that ws or ws-claude would resolve on its own, so a job
-# that forgets to sandbox a command cannot act on the real workspace.
-unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR
+# that forgets to sandbox a command cannot act on the real workspace. Nor the session running the checks: inside one,
+# `ws claude fork` writes a handoff instead of starting Claude, and the jobs set CLAUDE_CODE_SESSION_ID themselves.
+unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID
 export WS_ROOT=$root WS_HOME=$WS_HOME WS_TOOL=$tool CI_DIR=$here TESTS_DIR=$here WS_KIND=$kind WS_CI_TOOLING=$tooling
 state=${XDG_STATE_HOME:-$HOME/.local/state}/ws/ci
 stamp=$state/$name
