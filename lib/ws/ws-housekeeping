@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# ws: check the active workspace's layout; fix what is mechanical, list the rest
+#
+# Usage: ws housekeeping [--check] [--no-gh]
+# Checks: packages/ against .ws/manifest, markdown links and anchors, the kind indexes (issues/, prs/, plans/,
+# docs/adr/) list every file, COLCON_IGNORE in the workspace folders (kinds autoproj and unreal-dev; packages has no colcon),
+# env.sh newer than the buildconf (autoproj), PR drafts whose PR is posted (gh), and lists the handoffs, the
+# entrypoints waiting for a refresh and the stale sessions. Without --check it runs `ws manifest sync` and creates
+# the missing COLCON_IGNORE files; everything else is reported with the command that fixes it. --check changes
+# nothing and exits 1 when something is wrong. --no-gh skips the PR lookups (network).
+
+set -euo pipefail
+
+lib=$(dirname "$(readlink -f "$0")")
+# shellcheck source=common.sh
+source "$lib/common.sh"
+
+check=0 gh=1
+for arg in "$@"; do
+  case $arg in
+    -h|--help) sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) check=1 ;;
+    --no-gh) gh=0 ;;
+    *) echo "ws housekeeping: unknown argument '$arg' (--check, --no-gh)" >&2; exit 2 ;;
+  esac
+done
+ws_require housekeeping || exit 2
+root=$WS_TARGET
+name=$(ws_conf "$root" workspace.name)
+kind=$(ws_conf "$root" workspace.kind)
+ws_cmd=("$WS_TOOL/bin/ws" -C "$root")
+
+problems=0
+section() { printf '\n%s\n' "$1"; }
+ok() { echo "   ok: $*"; }
+problem() { echo "   $*"; problems=$((problems + 1)); }
+fixed() { echo "   fixed: $*"; }
+note() { echo "   $*"; }
+
+echo "ws housekeeping: ${name:-?} (${kind:-?}) at ${root/#$HOME/\~}$( ((check)) && echo ', check only')"
+
+# --- packages/ follows .ws/manifest ------------------------------------------------------------------------------
+section 'packages/ and .ws/manifest'
+manifest=$root/.ws/manifest
+declare -A wanted=()
+if [[ -f $manifest ]]; then
+  while read -r key path; do
+    [[ -n $key ]] || continue
+    package=${key#package.}
+    wanted[${package%.path}]=$path
+  done < <(git config -f "$manifest" --get-regexp '^package\..*\.path$' 2>/dev/null || true)
+fi
+mismatches=()
+for package in "${!wanted[@]}"; do
+  link=$root/packages/$package
+  if [[ ! -L $link ]]; then mismatches+=("$package: in the manifest, no link in packages/")
+  elif [[ $(readlink "$link") != "../${wanted[$package]}" ]]; then
+    mismatches+=("$package: links to $(readlink "$link"), the manifest says ${wanted[$package]}")
+  elif [[ ! -e $link ]]; then mismatches+=("$package: ${wanted[$package]} does not exist (broken link)")
+  fi
+done
+shopt -s nullglob
+for link in "$root"/packages/*; do
+  [[ -L $link ]] || continue
+  [[ -n ${wanted[${link##*/}]:-} ]] || mismatches+=("${link##*/}: a link in packages/, not in the manifest")
+done
+shopt -u nullglob
+if [[ ! -f $manifest ]] && ((${#mismatches[@]})); then
+  problem "no .ws/manifest, but packages/ holds links (ws manifest add <name>... records them)"
+elif [[ ! -f $manifest ]]; then
+  ok 'no .ws/manifest and no package linked'
+elif ((${#mismatches[@]} == 0)); then
+  ok "${#wanted[@]} package(s), packages/ matches"
+elif ((check)); then
+  for line in "${mismatches[@]}"; do problem "$line"; done
+  note "fix: ws manifest sync"
+else
+  "${ws_cmd[@]}" manifest sync | sed 's/^/   /' || true
+  # what sync could not fix (a path that does not exist) stays a problem
+  for package in "${!wanted[@]}"; do
+    [[ -e $root/packages/$package ]] || problem "$package: ${wanted[$package]} does not exist (ws manifest remove $package?)"
+  done
+  fixed "ran ws manifest sync"
+fi
+
+# --- COLCON_IGNORE ------------------------------------------------------------------------------------------------
+if [[ $kind == autoproj || $kind == unreal-dev ]]; then
+  section 'COLCON_IGNORE in the workspace folders'
+  missing=()
+  for folder in packages docs plans repports issues prs scratchpads archived presentations; do
+    [[ -d $root/$folder && ! -e $root/$folder/COLCON_IGNORE ]] && missing+=("$folder")
+  done
+  if ((${#missing[@]} == 0)); then ok 'every workspace folder has one'
+  elif ((check)); then for folder in "${missing[@]}"; do problem "$folder/ has no COLCON_IGNORE"; done
+  else for folder in "${missing[@]}"; do : >"$root/$folder/COLCON_IGNORE"; fixed "created $folder/COLCON_IGNORE"; done
+  fi
+fi
+
+# --- env.sh and the buildconf -------------------------------------------------------------------------------------
+if [[ $kind == autoproj ]]; then
+  section 'env.sh and the buildconf'
+  if [[ ! -f $root/env.sh ]]; then problem 'no env.sh (bootstrap the workspace, then aup)'
+  elif newer=$(find "$root/autoproj" -maxdepth 2 -type f \( -name '*.yml' -o -name '*.rb' -o -name manifest \) \
+      -newer "$root/env.sh" 2>/dev/null | head -3) && [[ -n $newer ]]; then
+    problem "the buildconf changed after env.sh was written ($(sed "s|^$root/||" <<<"$newer" | tr '\n' ' ')): run aup"
+  else ok 'env.sh is newer than the buildconf'
+  fi
+fi
+
+# --- kind indexes -------------------------------------------------------------------------------------------------
+section 'kind indexes (issues/, prs/, plans/, docs/adr/)'
+index_report=$(python3 - "$root" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+link = re.compile(r'\]\(([^)#\s]+)(?:#[^)]*)?\)')
+for kind in ('issues', 'prs', 'plans', 'docs/adr'):
+    base = os.path.join(root, kind)
+    if not os.path.isdir(base):
+        continue
+    files, listed, indexes = set(), set(), []
+    for dirpath, dirnames, filenames in os.walk(base):
+        depth = os.path.relpath(dirpath, base).count(os.sep) + (dirpath != base)
+        dirnames[:] = [d for d in dirnames if d not in ('images', 'doc', 'out', 'node_modules')] if depth < 1 else []
+        for f in filenames:
+            path = os.path.join(dirpath, f)
+            if f == 'README.md':
+                indexes.append(path)
+            elif f.endswith('.md'):
+                files.add(os.path.normpath(path))
+    for index in indexes:
+        for target in link.findall(open(index, errors='ignore').read()):
+            if '://' not in target:
+                listed.add(os.path.normpath(os.path.join(os.path.dirname(index), target)))
+    if files and not indexes:
+        print(f'{kind}/: {len(files)} file(s) and no README.md index')
+        continue
+    for f in sorted(files - listed):
+        print(f'{os.path.relpath(f, root)}: in no index ({kind}/README.md or its folder\'s README.md)')
+PY
+)
+if [[ -z $index_report ]]; then ok 'every file is listed'
+else while IFS= read -r line; do problem "$line"; done <<<"$index_report"; note 'fix: add the rows by hand (or drop the file)'
+fi
+
+# --- markdown links and anchors -----------------------------------------------------------------------------------
+section 'markdown links and anchors'
+targets=()
+for target in README.md CLAUDE.md .claude docs plans issues prs repports presentations; do
+  [[ -e $root/$target ]] && targets+=("$target")
+done
+if ((${#targets[@]} == 0)); then ok 'no markdown'
+else
+  # only links and anchors: the style of a package's documents is its own session's business
+  report=$(cd "$root" && python3 "$WS_TOOL/scripts/linters/markdown.py" --quiet "${targets[@]}" 2>&1 || true)
+  broken=$(grep -E ': (missing file|missing anchor|undefined reference)' <<<"$report" || true)
+  if [[ -z $broken ]]; then ok "no broken link or anchor ($(tail -1 <<<"$report" | sed 's/^lint-markdown: //'))"
+  else
+    head -15 <<<"$broken" | sed 's/^/   /'
+    (($(wc -l <<<"$broken") > 15)) && note "... $(($(wc -l <<<"$broken") - 15)) more"
+    problem "$(wc -l <<<"$broken") broken link(s) or anchor(s): fix them (lint-markdown <file>)"
+  fi
+fi
+
+# --- PR drafts whose PR is posted ---------------------------------------------------------------------------------
+section 'PR drafts (prs/)'
+shopt -s nullglob
+drafts=("$root"/prs/*/*.md)
+shopt -u nullglob
+posted=0 checked=0
+for draft in "${drafts[@]}"; do
+  [[ ${draft##*/} == README.md ]] && continue
+  branch=$(sed -n '/^---$/,/^---$/s/^branch:[[:space:]]*//p' "$draft" | head -1)
+  branch=${branch:-$(basename "$draft" .md)}   # prs/<package>/<branch>.md names the branch when the frontmatter does not
+  package=$(basename "$(dirname "$draft")")
+  if ((gh == 0)) || ! command -v gh >/dev/null 2>&1 || [[ -z $branch ]]; then continue; fi
+  repo=
+  for dir in "$root/src/${package//-/_}" "$root/src/$package" "$root/packages/${package//-/_}"; do
+    [[ -d $dir ]] && repo=$(git -C "$dir" remote get-url origin 2>/dev/null) && break
+  done
+  repo=$(sed -E 's#^(git@[^:]+:|https?://[^/]+/)##; s#\.git$##' <<<"$repo")
+  [[ -n $repo ]] || continue
+  checked=$((checked + 1))
+  url=$(timeout 20 gh pr list --repo "$repo" --head "$branch" --state all --json url -q '.[0].url' 2>/dev/null) || continue
+  if [[ -n $url ]]; then
+    problem "${draft#"$root"/}: its PR is posted ($url): archive the draft (archived/prs/, its row out of prs/README.md, one in archived/README.md: \"posted as $url\")"
+    posted=$((posted + 1))
+  fi
+done
+if ((${#drafts[@]} == 0)); then ok 'no drafts'
+elif ((gh == 0)) || ! command -v gh >/dev/null 2>&1; then note "${#drafts[@]} draft(s), PRs not looked up (--no-gh, or no gh)"
+elif ((posted == 0)); then ok "$checked of ${#drafts[@]} draft(s) looked up, none posted"
+fi
+
+# --- to look at (not counted as problems) -------------------------------------------------------------------------
+section 'to look at'
+shopt -s nullglob
+handoffs=()
+for handoff in "$root"/.claude/handoffs/*.md; do [[ ${handoff##*/} == README.md ]] || handoffs+=("$handoff"); done
+shopt -u nullglob
+if ((${#handoffs[@]})); then
+  note "handoffs (delete one when its task is done):"
+  for handoff in "${handoffs[@]}"; do note "  ${handoff#"$root"/}  ($(date -r "$handoff" +%F))"; done
+fi
+if [[ -f $root/.claude/sessions.json ]]; then
+  pending=$("${ws_cmd[@]}" claude refresh 2>/dev/null |
+    sed -n 's/^Entrypoint `\([^`]*\)` is waiting for a refresh.*/\1/p' | tr '\n' ' ' || true)
+  [[ -n $pending ]] && note "entrypoints waiting for a refresh: ${pending% } (ws claude refresh ${pending% })"
+  stale=$("${ws_cmd[@]}" claude list --stale 2>/dev/null | grep -c -E 'stale|legacy' || true)
+  ((stale > 0)) && note "stale or legacy sessions: $stale (ws claude list --stale; ws claude prune)"
+fi
+
+echo
+if ((problems)); then
+  echo "ws housekeeping: $problems problem(s)$( ((check)) && echo '; run ws housekeeping to fix the mechanical ones')"
+  exit 1
+fi
+echo 'ws housekeeping: nothing to fix'

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# ws: create a workspace from the template (~/ws/templates/workspace)
+#
+# Usage: ws new <group>/<name> --kind autoproj|unreal-dev|packages [--buildconf <url>] [--branch <b>] [--path <dir>]
+#               [--no-bootstrap] [--no-plugins] [--dry-run]
+# Copies the template into ~/ws/<group>/<name> (or <dir>), filling {{name}}, {{group}}, {{kind}}, {{buildconf}},
+# {{branch}}, {{buildconf_dir}}; never overwrites a file. Then installs the ws marketplace and its plugins at project
+# scope, and prints the bootstrap commands to run by hand (none for packages: each package builds on its own).
+#
+# Template rules: lines between "{{#<kinds>}}" and "{{/<kinds>}}" are kept only for those kinds; a file named
+# "<file>@<kinds>" is copied as <file> only for those kinds (<kinds>: one kind, or several joined by commas, e.g.
+# COLCON_IGNORE@autoproj,unreal-dev); a trailing ".template" is dropped (the template's .ws/config.template, so that
+# ws does not take the template for a workspace); {{name}} in a file name is replaced.
+
+set -euo pipefail
+
+tool=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")}
+home=${WS_HOME:-$HOME/ws}
+template=${WS_TEMPLATE:-$tool/templates/workspace}
+kinds=(autoproj unreal-dev packages)
+
+usage() { sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "ws new: $*" >&2; exit 2; }
+
+target= kind= buildconf= branch= path= bootstrap=1 plugins=1 dry=0
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -h|--help) usage; exit 0 ;;
+    --kind) kind=${2:?--kind needs a value}; shift 2 ;;
+    --buildconf) buildconf=${2:?--buildconf needs a value}; shift 2 ;;
+    --branch) branch=${2:?--branch needs a value}; shift 2 ;;
+    --path) path=${2:?--path needs a value}; shift 2 ;;
+    --no-bootstrap) bootstrap=0; shift ;;
+    --no-plugins) plugins=0; shift ;;
+    --dry-run) dry=1; shift ;;
+    -*) die "unknown option $1" ;;
+    *) [[ -z $target ]] || die "one workspace at a time"; target=$1; shift ;;
+  esac
+done
+
+[[ -n $target ]] || { usage >&2; exit 2; }
+[[ $target =~ ^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]] || die "expected <group>/<name>, got '$target'"
+group=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
+[[ " ${kinds[*]} " == *" $kind "* ]] || die "--kind must be one of: ${kinds[*]}"
+[[ -d $template ]] || die "no template at $template"
+branch=${branch:-main}
+buildconf_dir=$(basename "${buildconf:-buildconf}" .git)
+path=${path:-$home/$group/$name}
+path=$(realpath -m "$path")
+
+escape() { printf '%s' "$1" | sed 's/[\\|&]/\\&/g'; }
+substitutions="s|{{name}}|$(escape "$name")|g; s|{{group}}|$(escape "$group")|g; s|{{kind}}|$(escape "$kind")|g"
+substitutions+="; s|{{buildconf}}|$(escape "${buildconf:-<buildconf url>}")|g; s|{{branch}}|$(escape "$branch")|g"
+substitutions+="; s|{{buildconf_dir}}|$(escape "$buildconf_dir")|g"
+
+render() {  # render <template file>: the file for this kind, placeholders filled
+  awk -v kind="$kind" '
+    /^\{\{#[a-z,-]+\}\}$/ { block = "," substr($0, 4, length($0) - 5) ","; next }
+    /^\{\{\/[a-z,-]+\}\}$/ { block = ""; next }
+    block == "" || index(block, "," kind ",")' "$1" | sed "$substitutions"
+}
+
+echo "ws new: $group/$name ($kind) in ${path/#$HOME/\~}"
+created=0 skipped=0
+while IFS= read -r -d '' file; do
+  relative=${file#"$template"/}
+  if [[ $relative =~ ^(.*)@([a-z,-]+)$ ]]; then
+    [[ ,${BASH_REMATCH[2]}, == *",$kind,"* ]] || continue
+    relative=${BASH_REMATCH[1]}
+  fi
+  relative=${relative%.template}
+  relative=${relative//\{\{name\}\}/$name}   # {{name}} in a file name, e.g. {{name}}.code-workspace
+  destination=$path/$relative
+  if [[ -e $destination ]]; then
+    echo "   skip   $relative (exists)"; skipped=$((skipped + 1)); continue
+  fi
+  if ((dry)); then echo "   create $relative"; created=$((created + 1)); continue; fi
+  mkdir -p "$(dirname "$destination")"
+  render "$file" >"$destination"
+  [[ -x $file ]] && chmod +x "$destination"
+  echo "   create $relative"; created=$((created + 1))
+done < <(find "$template" -type f -print0 | sort -z)
+# The template's folders, also those whose only file belongs to other kinds (packages/, repports/... for packages).
+while IFS= read -r -d '' dir; do
+  relative=${dir#"$template"/}
+  [[ -e $path/$relative ]] && continue
+  ((dry)) || mkdir -p "$path/$relative"
+  echo "   create $relative/"
+done < <(find "$template" -mindepth 1 -type d -print0 | sort -z)
+echo "   $created file(s) $( ((dry)) && echo 'to create' || echo created), $skipped skipped"
+
+if ((plugins)); then
+  plugin_list=(ws linter)
+  commands=("claude plugin marketplace add $home/.claude/plugins --scope project")
+  for plugin in "${plugin_list[@]}"; do commands+=("claude plugin install $plugin@ws --scope project"); done
+  echo "plugins (in ${path/#$HOME/\~}):"
+  for command in "${commands[@]}"; do
+    echo "   $command"
+    if ! ((dry)); then
+      (cd "$path" && $command) >/dev/null || die "failed: $command"
+    fi
+  done
+fi
+
+if ((bootstrap)) && [[ $kind == packages ]]; then
+  echo
+  echo "Nothing to bootstrap: each package in src/<package>/ builds on its own (its README)."
+  echo
+  echo "Then: ws activate $name"
+elif ((bootstrap)); then
+  [[ -n $buildconf ]] || die "--buildconf is needed to print the bootstrap commands (or pass --no-bootstrap)"
+  echo
+  echo "Bootstrap by hand (ws new does not run it):"
+  echo
+  echo "  cd $path"
+  case $kind in
+    autoproj)
+      echo "  wget https://raw.githubusercontent.com/rock-core/autoproj/master/bin/autoproj_bootstrap"
+      echo "  ruby autoproj_bootstrap git $buildconf branch=$branch"
+      echo "  . env.sh"
+      echo "  aup"
+      echo "  amake"
+      ;;
+    unreal-dev)
+      echo "  git clone -b $branch $buildconf"
+      echo "  UNREAL_ENGINE_DIR=/opt/UnrealEngine/current ./$buildconf_dir/bootstrap.sh --skip-deps --workspace-dir $path"
+      echo "  unreal-dev vcs import"
+      echo "  unreal-dev build"
+      ;;
+  esac
+  echo
+  echo "Then: ws activate $name"
+fi

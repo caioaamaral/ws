@@ -1,0 +1,4 @@
+# The packages shown in packages/ (git config format), one section each:
+#   [package "<name>"]
+#   	path = src/<path>
+# Change it with ws manifest add|remove|edit; ws manifest sync makes packages/ match it.

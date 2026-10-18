@@ -1,0 +1,301 @@
+# Claude Code in the workspaces
+
+How Claude Code is set up for the workspaces under `~/ws`: where its knowledge lives, how sessions are organized, the
+`ws claude` command that manages them, and the plugins and hooks every workspace shares. This page is for people; what
+Claude reads is listed in [Where knowledge lives](#where-knowledge-lives). Each workspace's own `.claude/README.md`
+adds what is specific to it.
+
+## Contents
+
+- [The idea](#the-idea)
+- [Where knowledge lives](#where-knowledge-lives)
+- [Sessions: entrypoints and forks](#sessions-entrypoints-and-forks)
+  - [Sessions running alongside](#sessions-running-alongside)
+- [Daily workflow](#daily-workflow)
+- [The ws claude command](#the-ws-claude-command)
+- [Adding a package](#adding-a-package)
+- [Keeping knowledge up to date](#keeping-knowledge-up-to-date)
+- [What Claude Code can read from .claude](#what-claude-code-can-read-from-claude)
+  - [The ws plugins](#the-ws-plugins)
+  - [Hooks](#hooks)
+- [Files](#files)
+
+## The idea
+
+A Claude Code session forgets everything when it ends, and a long session gets slower and more expensive as its
+conversation grows. So:
+
+- **Knowledge lives in files**, not in conversations. Files are always current, versionable and readable by people.
+- **Sessions are short and disposable.** Each task (a feature, a bug, a review) gets its own session, forked from a
+  prepared starting point, and is deleted when it goes stale.
+- **Every session starts in a workspace root** (the folder holding `.ws/config`), including work on this package,
+  which is done from the workspace that holds it, like any other package. Claude Code keys memory by the folder a session starts in, so every session of a workspace shares that workspace's
+  memory.
+
+## Where knowledge lives
+
+```mermaid
+flowchart LR
+  subgraph always["Loaded when any session starts"]
+    claudemd["CLAUDE.md<br/>workspace layout, conventions, sessions"]
+    memory["memory/MEMORY.md<br/>index of the user's preferences"]
+  end
+  subgraph ondemand["Loaded when needed"]
+    rules[".claude/rules/&lt;package&gt;.md<br/>package context"]
+    skills["~/ws/.claude/plugins/*/skills/<br/>procedures"]
+    memfiles["memory/*.md<br/>one preference each"]
+    docs["plans/, repports/, issues/, docs/<br/>full documents"]
+  end
+  session(("session"))
+  claudemd --> session
+  memory --> session
+  rules -->|"a file of the package is read"| session
+  skills -->|"the task matches a skill"| session
+  memfiles -->|"the index entry looks relevant"| session
+  docs -->|"Claude follows a link"| session
+```
+
+| What | Where | Loaded | Holds |
+| --- | --- | --- | --- |
+| Workspace instructions | `<workspace>/CLAUDE.md` | Every session, at start | Layout, build, conventions, how sessions work |
+| Package context | `<workspace>/.claude/rules/<package>.md` | As soon as the session reads a file of that package (`paths:` in the file's header) | Fixed facts, architecture map, pitfalls, where to look. Not branch, PR or commit state: git and `gh` have it |
+| Workspace-wide rules | `<workspace>/.claude/rules/*.md` without a package (for example `autoproj.md`) | When a matching file is read | Conventions and where things are |
+| Procedures | `~/ws/.claude/plugins/<plugin>/skills/<name>/SKILL.md` | When the task matches the skill's description | See [The ws plugins](#the-ws-plugins) |
+| Memory | `~/.claude/projects/<start folder>/memory/` (for `/home/me/ws/robots/robots-sim`: `-home-me-ws-robots-robots-sim`) | `MEMORY.md` (the index) at start; each entry when relevant | The user's preferences and corrections, written by Claude when told |
+| Documents | `<workspace>/plans/`, `repports/`, `issues/`, `docs/` | When Claude reads them | Everything long; the files above point to them |
+
+These loading rules were measured with headless sessions (2026-10-05). A rule with `paths:` loads the moment
+the session reads a matching file, so package context costs nothing in a session that does not touch the package, and
+is always the current version of the file. A `HANDOFF.md` that nothing imports is never loaded.
+
+Memory is not stored per session. It is stored per starting folder, which is why sessions must not be started from
+`src/<package>`: they would get a different, empty memory. Each workspace has its own; preferences that hold
+everywhere belong in `~/.claude/rules/`, loaded by every session of every project.
+
+## Sessions: entrypoints and forks
+
+```mermaid
+flowchart TD
+  ws["robots-sim<br/>workspace entrypoint"]
+  tvw["robots-sim/renderer<br/>package entrypoint"]
+  rlp["robots-sim/sonar-view<br/>package entrypoint"]
+  f1["robots-sim/renderer:shape-setters<br/>fork"]
+  f2["robots-sim/sonar-view:driver-monitor<br/>fork"]
+  f3["robots-sim:autoproj-cleanup<br/>fork"]
+  tvw --> f1
+  rlp --> f2
+  ws --> f3
+```
+
+Names follow Docker's: `<workspace>[/<package>][:<topic>]`, the workspace from `workspace.name` in its `.ws/config`.
+`ws claude rename` renames a session; `ws claude relocate --rename-sessions` maps the names of an older scheme.
+
+- An **entrypoint** is a session made once by `ws claude entrypoint add` and never worked in: it is only forked.
+  The workspace entrypoint knows the workspace (it read the workspace's `.claude/README.md`); a package entrypoint also
+  read the package's README, which loaded the package's rules.
+- A **fork** is a new session that starts with a copy of an entrypoint's conversation. It is where work happens.
+- Entrypoints are cheap to rebuild (`ws claude refresh <entrypoint>...`), because what they know comes from files.
+- The setup prompt of an entrypoint says that any message after its reply comes from a fork. Without that, a fork
+  reads "you are the entrypoint, never worked in" in its own history and refuses to work (seen in headless tests,
+  2026-10-05).
+- What a fork inherits from its entrypoint's setup stays frozen: the setup prompt, the files the setup read on purpose
+  and the summary it replied with. `CLAUDE.md` and memory are loaded again when the fork starts, and a rule in its
+  current version once the fork reads a matching file. When a task makes a frozen part
+  wrong, the fork records a **refresh request** on exit (`ws claude refresh --request "<why>"`, step 4 of
+  `ws:wrap-up`). Until the entrypoint is refreshed, `ws claude list` marks it "needs refresh", `ws claude fork`
+  shows the requests and offers to refresh first, and a `SessionStart` hook (`ws claude refresh --hook`) tells each
+  fork started from it what is out of date.
+
+### Sessions running alongside
+
+Several forks often run at once, all started in the workspace root. Each fork has a **goal** (one line: what it is
+for) and **bounds** (the paths it works in, as globs). By default a fork gets its entrypoint's bounds: the whole
+workspace (`**`) for the workspace entrypoint, the `paths:` of the package's rule for a package entrypoint. Declare
+them when forking (`--goal`, `--paths`, or `--handoff <file>`, which takes the goal from the handoff's title and sends
+"Read <file> and follow it" as the first message), or later from inside the session with `ws claude scope`.
+
+Two sessions are **peers** when both run and their bounds overlap (one glob's fixed prefix contains the other's, so
+a workspace fork is a peer of every fork). A `SessionStart` hook of the `ws` plugin (`ws claude peers --hook`) tells a
+starting or resumed session its own goal and bounds and lists its peers: name, state, bounds and goal (or, for a peer
+with no declared goal, its first request). The same hook on `UserPromptSubmit` speaks again only when the peers
+change. A session is asked to stay out of its peers' bounds and to tell them (`SendMessage`) or the user when it must
+step in.
+
+Bounds are meant to be semantic: the files that affect the goal (those the session edits, and those whose change by
+another session would invalidate its work). A fork derives them itself once it knows its task: while its goal or
+bounds are still inherited, the hook reminds it on every prompt to run `ws claude scope --goal ... --paths ...`.
+Work across workspaces starts in the workspace it mostly changes and declares the others' paths in its bounds as
+absolute globs.
+
+A fork whose goal is reached marks itself **done**: `ws claude scope --done` (the last step of `ws:wrap-up`) writes
+`status: done` and the date on the fork in `sessions.json`, and archives the handoff it was started from, if any
+(`archived/.claude/handoffs/`, with a row in `archived/README.md`). A
+done session holds no files, so it is no one's peer; on each prompt the hook tells it its goal is done. The user then
+gives it a new goal (`ws claude scope --goal ...`, which clears the done state) or closes it, and
+`ws claude prune --done` removes the done forks once they have exited. Entrypoints are never done.
+
+## Daily workflow
+
+```sh
+ws claude list                                                # what exists, what is running or stale
+ws -C robots-sim claude fork robots-sim/renderer shape-setters   # start: robots-sim/renderer:shape-setters
+ws -C robots-sim claude fork robots-sim sonar-plan --handoff .claude/handoffs/sonar-plan.md   # start from a handoff
+ws claude peers robots-sim:sonar-plan                          # who runs alongside it, and what for
+# ... work ...
+ws claude resume robots-sim/renderer:shape-setters             # come back to it later
+ws claude prune                                               # delete stale forks (asks first)
+ws claude prune --done                                        # delete the forks whose goal is done
+```
+
+Before a task ends, Claude updates the package's rule file if the task changed one of its lasting facts (a pitfall
+found, the architecture map, a new ADR), with the `ws:wrap-up` skill. The next fork of that package gets the new
+version as soon as it reads a file of the package. If the task made what the entrypoint captured at setup wrong, the
+skill also records a refresh request; `ws claude fork` then offers the refresh.
+
+Handoffs (briefs a new session starts from) live where that session starts: `<workspace>/.claude/handoffs/`. The
+fork started from one (`ws claude fork --handoff`) archives it when it
+marks its goal done (`ws claude scope --done`); archive by hand a handoff no fork was started from
+([workspace-content](workspace-content.md#done-documents-are-archived)): a done document is never deleted.
+
+## The ws claude command
+
+`ws` is the CLI of this package, on `PATH` through the link `~/.local/bin/ws` that `ws setup` makes
+([README](../README.md#commands)). `ws claude` acts on the active workspace (`ws activate`), else
+`$CLAUDE_PROJECT_DIR` when it holds a `.ws/config` (a session and its hooks); `ws -C <workspace> claude ...` names
+another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
+
+| Command | What it does |
+| --- | --- |
+| `ws claude list` | Every session: name, kind (entrypoint, marked when it needs a refresh; fork of which entrypoint; legacy), state (running, active in the last 3 days, stale, or `done <date>` for a fork whose goal is done), last write, size. `--stale` shows only what could be pruned. |
+| `ws claude entrypoint add <package>` | Creates the package entrypoint (`workspace` creates the workspace entrypoint). `--session <id>` registers an existing session instead. |
+| `ws claude refresh [<entrypoint>...]` | Recreates the named entrypoints from the current files, in parallel, deletes their old sessions and clears their refresh requests. Without a name, lists the pending refresh requests. `--request "<why>" [<entrypoint>]` records one (default: the entrypoint of the fork it runs in); `--hook` is the `SessionStart` hook form. |
+| `ws claude entrypoint remove <name>` | Stops treating a session as an entrypoint (the session is kept). |
+| `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. Extra arguments go to `claude`. |
+| `ws claude resume <session>` | Resumes a session by name, id or id prefix. |
+| `ws claude context <session>` | What a session knows and where each piece comes from: instructions recorded in its transcript, what a new session would load now (CLAUDE.md chain, rules and their paths, the memory index), memory files read or written, files read and edited, context size. |
+| `ws claude scope [<session>]` | Shows or sets a session's goal (`--goal`) and bounds (`--paths` adds globs, `--drop-paths` removes some, `--set-paths` replaces them, `--reset-paths` goes back to the entrypoint's); without a session, the one it runs in (`$CLAUDE_CODE_SESSION_ID`). `--done` marks its goal reached and archives its handoff; a new `--goal` clears it. |
+| `ws claude peers [<session>]` | The running sessions whose bounds overlap a session's, with their goals; `--hook` is the hook form. |
+| `ws claude rename <old> <new>` | Renames an entrypoint or a fork, in the registry and in its transcript (refuses running sessions and taken names). |
+| `ws claude relocate <old-root> <new-root>` | After a workspace folder moved, with none of its sessions running: renames its Claude project folder, rewrites the `cwd` of every transcript record and the absolute paths in `sessions.json`; `--rename-sessions` also maps old names to the Docker scheme; `--dry-run` shows it. Per-folder trust in `~/.claude.json` is not moved: Claude asks again. |
+| `ws claude rm <session>` | Deletes a session (asks first; refuses entrypoints and running sessions). |
+| `ws claude prune` | Deletes stale forks (`--days`, default 14) and legacy sessions (asks first). `--done` deletes instead the done forks that are no longer running. |
+
+Session transcripts are in `~/.claude/projects/<start folder>/<id>.jsonl`; running sessions are listed by Claude Code
+in `~/.claude/sessions/`; entrypoints and forks are recorded in `<workspace>/.claude/sessions.json`. Sessions started
+from a subfolder of the workspace ("legacy") live in other project folders and do not share the memory; `prune`
+removes them. A sibling workspace whose path shares the prefix (`~/ws/robots-ue` next to `~/ws/robots`) is not taken
+for one.
+
+## Adding a package
+
+1. Write `<workspace>/.claude/rules/<package>.md`, starting with:
+
+   ```
+   ---
+   paths:
+     - "src/<package>/**"
+     - "plans/<package-with-dashes>/**"
+     - "issues/<package-with-dashes>/**"
+     - "repports/<package-with-dashes>/**"
+   ---
+   ```
+
+   Keep it short (under ~150 lines): it is loaded whole. Link to the long documents instead of copying them.
+2. `ws claude entrypoint add <package>`.
+
+## Keeping knowledge up to date
+
+| It changed | Update |
+| --- | --- |
+| Workspace layout, a convention for every package | the workspace's `CLAUDE.md` |
+| A package's design, pitfalls, a decision | the workspace's `.claude/rules/<package>.md` |
+| How the user wants Claude to work | Tell Claude; it saves a memory |
+| A design, an investigation | `plans/`, `repports/`, `docs/`, linked from the rule file |
+| A procedure (build, test, checks, git) | Its skill in `~/ws/.claude/plugins/<plugin>/skills/<name>/SKILL.md` |
+| The tooling (CLI, scripts, plugins, hooks) | This package, in a fork of its package entrypoint |
+
+Memory should not repeat `CLAUDE.md` or a rule file; when it does, delete the memory.
+
+## What Claude Code can read from .claude
+
+Everything Claude Code can pick up from a project, where it lives, and how the workspaces use it. The same kinds of
+files exist for the user in `~/.claude/` and then apply to every project.
+
+| Kind | Where (project / user) | Loaded | Used here |
+| --- | --- | --- | --- |
+| Instructions | `CLAUDE.md` or `.claude/CLAUDE.md` / `~/.claude/CLAUDE.md`; `CLAUDE.local.md` for personal, unshared notes | Every session, at start; `@path` lines import other files | Each workspace's `CLAUDE.md`; `~/ws/CLAUDE.md`, loaded too as a parent folder's, says where the tool is |
+| Rules | `.claude/rules/*.md` / `~/.claude/rules/*.md` | At start, or with `paths:` only once a matching file is read | Package context and workspace-wide rules |
+| Memory | `~/.claude/projects/<start folder>/memory/` (written by Claude) | `MEMORY.md` index at start, entries when relevant | How the user wants Claude to work |
+| Skills | `.claude/skills/<name>/SKILL.md` (one level, no subfolders) / `~/.claude/skills/<name>/` | The description at start; the body when the task matches or `/<name>` is typed | No loose skills: they are in the plugins below |
+| Plugins | A folder with `.claude-plugin/plugin.json` bundling skills, agents, hooks or MCP servers; a plugin in `~/.claude/skills/<plugin>/` loads by itself (`claude plugin init <name>`) | At start; its skills are named `<plugin>:<skill>` | `ws`, `linter` in `~/ws/.claude/plugins/`, listed by the `ws` marketplace (see [The ws plugins](#the-ws-plugins)); `~/.claude/skills/caioaamaral/`: `caioaamaral:commit` |
+| Subagents | `.claude/agents/<name>.md` / `~/.claude/agents/` | When Claude delegates to that agent type | Not yet |
+| Workflows | `.claude/workflows/*.js` | Run on request with the Workflow tool: a script that orchestrates several agents | Per workspace (for example `split-history-by-module.js`) |
+| Commands | `.claude/commands/<name>.md` | Typed as `/<name>`; skills replace them | No |
+| Settings and hooks | `.claude/settings.json` (shared), `.claude/settings.local.json` (personal) / `~/.claude/settings.json` | At start: permissions, environment, enabled plugins, hooks (commands run on events such as before a tool call) | Each workspace's `.claude/settings.json`: allow rules for read-only git and gh, the `ws` marketplace and the plugins it enables; no hooks of its own (see [Hooks](#hooks)). The workspace holding this package also lets its sessions run the eval harness (`scripts/claude/eval/session-eval.py`, the `run.sh` of its experiments) and write `~/snapshot/ws/`, where the harness saves states |
+| Output styles | `.claude/output-styles/*.md` | When selected | No |
+| MCP servers | `.mcp.json` at the project root | At start, after approval | No |
+
+### The ws plugins
+
+The shared skills and hooks are two plugins in `plugins/` of this package (linked as `~/ws/.claude/plugins`), listed by a local directory marketplace
+named `ws` (`.claude-plugin/marketplace.json`):
+
+| Plugin | Skills | Enabled by |
+| --- | --- | --- |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`; and the [hooks](#hooks) | every workspace |
+| `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
+
+A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
+needs (`enabledPlugins`), so they load only in sessions started there. The autoproj skills (`autoproj:build`,
+`autoproj:test`, `autoproj:import`) are a user-level plugin from the dotfiles, linked to `~/.claude/skills/autoproj`,
+not part of the marketplace. From the workspace root:
+
+```sh
+claude plugin marketplace add ~/ws/.claude/plugins --scope project
+claude plugin install ws@ws --scope project
+claude plugin install linter@ws --scope project
+```
+
+If `claude plugin list` on another machine does not show them, run these commands there. A plugin of a directory
+marketplace is read from its folder, through the link too: an edited `SKILL.md` takes effect at the next session start or after
+`/reload-plugins`, with no `claude plugin update`. Check an edit with
+`claude plugin validate --strict ~/ws/.claude/plugins/<plugin>` (`~/ws/.claude/plugins` for the marketplace).
+
+The user's own skills live in the `caioaamaral` plugin in `~/.claude/skills/caioaamaral/` and are called
+`caioaamaral:<skill>` in every project. Only `~/.claude/skills/` loads a plugin by itself: the same folder in a
+project's `.claude/skills/` is not found, nor are skills in subfolders (`.claude/skills/autoproj/build/`).
+
+### Hooks
+
+The hooks ship in the `ws` plugin (`ws/hooks/hooks.json`), so every workspace that enables it gets the same ones and
+its `settings.json` holds none:
+
+| Event | Command | Does |
+| --- | --- | --- |
+| `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` | The session's goal, bounds and peers; the refresh requests of its entrypoint. |
+| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+
+## Files
+
+```
+ws/                        # this package; ~/ws links bin, lib, scripts, ci, templates, doc and .claude/plugins to it
+├── bin/ws, lib/ws/        # the CLI and its commands (ws-claude...)
+├── scripts/               # linters/, render/, git/, network/, claude/eval/, lib/
+├── doc/claude-code.md     # this page
+└── plugins/
+    ├── .claude-plugin/marketplace.json   # the ws marketplace
+    ├── ws/                # skills/{wrap-up,amend,presentation,bench,sanity,remaining}/, hooks/{hooks.json,git-gh.py,test-git-gh.sh}
+    └── linter/            # skills/{markdown,mermaid}/
+
+<workspace>/
+├── CLAUDE.md              # workspace instructions, loaded by every session
+├── .ws/                   # config (name, kind, group: ws config), manifest (packages/: ws manifest)
+└── .claude/
+    ├── README.md          # what is specific to this workspace; links here
+    ├── rules/             # context loaded by path
+    ├── settings.json      # allow rules, the ws marketplace and the plugins it enables
+    ├── workflows/         # saved multi-agent scripts
+    ├── handoffs/          # briefs to start a new session from; never loaded on their own
+    └── sessions.json      # entrypoints and forks, written by `ws claude`
+```

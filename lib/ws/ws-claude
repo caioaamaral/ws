@@ -1,0 +1,1604 @@
+#!/usr/bin/env python3
+# ws: manage the workspace's Claude Code sessions (entrypoints, forks, context)
+"""Manage a workspace's Claude Code sessions.
+
+Every session is started from the workspace root, so all of them share one memory folder. An
+entrypoint is a session that is never worked in: it is only forked. Names follow Docker's,
+<workspace>[/<package>][:<topic>], with <workspace> the workspace.name of the workspace's .ws/config: the
+workspace entrypoint is <workspace>, a package's is <workspace>/<package>, and their forks are
+<entrypoint>:<topic>.
+"""
+
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+
+def is_workspace(folder):
+    """True when the folder holds .ws/config."""
+    return (Path(folder) / '.ws' / 'config').is_file()
+
+
+def find_root():
+    """The workspace: $WS_TARGET (ws -C), else $WS_ACTIVE (an activated shell, ws exec), else $CLAUDE_PROJECT_DIR,
+    each only when it holds .ws/config; None when none does."""
+    for variable in ('WS_TARGET', 'WS_ACTIVE', 'CLAUDE_PROJECT_DIR'):
+        folder = os.environ.get(variable)
+        if folder and is_workspace(folder):
+            return Path(os.path.normpath(folder))
+    return None
+
+
+ROOT = find_root()
+NO_WORKSPACE = ROOT is None
+ROOT = ROOT or Path.cwd()
+WS_HOME = Path(os.environ.get('WS_HOME', Path.home() / 'ws'))
+CLAUDE_HOME = Path.home() / '.claude'
+PROJECTS = CLAUDE_HOME / 'projects'
+PROJECT_DIR = PROJECTS / re.sub(r'[^A-Za-z0-9]', '-', str(ROOT))
+MEMORY_DIR = PROJECT_DIR / 'memory'
+REGISTRY = ROOT / '.claude' / 'sessions.json'
+ACTIVE_DAYS = 3
+
+# Forks continue this conversation, so it must not tell them they are the entrypoint: a plain "you are the
+# entrypoint, never worked in" made most forks refuse work, when measured.
+FORKED_LATER = (
+    'The entrypoint itself is never worked in: every task forks it, and a fork continues this conversation '
+    'right after your reply. So any message that follows your reply comes from a fork: treat it as an ordinary '
+    'task in a working session.')
+WORKSPACE_SETUP = (
+    'This conversation sets up `{name}`, the entrypoint session of the workspace `{workspace}`. ' + FORKED_LATER +
+    ' Read .claude/README.md, then reply with one line: ready.')
+PACKAGE_SETUP = (
+    'This conversation sets up `{name}`, the entrypoint session for the package `{package}` of the workspace '
+    '`{workspace}`. ' + FORKED_LATER + " Read src/{package}/README.md (this loads the package's rules), then reply "
+    'with at most five lines: what the package is, its branch and open work.')
+
+TTY = sys.stdout.isatty()
+
+
+def style(text, code):
+    return f'\033[{code}m{text}\033[0m' if TTY else text
+
+
+def bold(text):
+    return style(text, '1')
+
+
+def dim(text):
+    return style(text, '2')
+
+
+def color_state(state):
+    return style(state, {'running': '32', 'idle': '32', 'active': '33', 'stale': '2', 'done': '36'}.get(
+        state.split()[0], '0'))
+
+
+def tokens(chars):
+    count = chars / 4
+    return f'{count / 1000:.1f}k tok' if count >= 1000 else f'{int(count)} tok'
+
+
+def short(path):
+    text = str(path)
+    for base, label in ((ROOT, '~/' + str(ROOT.relative_to(Path.home())) if ROOT.is_relative_to(Path.home()) else str(ROOT)),
+                        (Path.home(), '~')):
+        if text.startswith(str(base)):
+            return label + text[len(str(base)):]
+    return text
+
+
+def ago(timestamp):
+    seconds = time.time() - timestamp
+    if seconds < 3600:
+        return f'{int(seconds // 60)}m ago'
+    if seconds < 86400:
+        return f'{int(seconds // 3600)}h ago'
+    return f'{int(seconds // 86400)}d ago'
+
+
+# ----- registry -------------------------------------------------------------------------------
+
+def load_registry():
+    if REGISTRY.exists():
+        return json.loads(REGISTRY.read_text())
+    return {'entrypoints': {}, 'forks': {}}
+
+
+def save_registry(registry):
+    REGISTRY.write_text(json.dumps(registry, indent=2, sort_keys=True) + '\n')
+
+
+# ----- sessions -------------------------------------------------------------------------------
+
+class Session:
+    def __init__(self, path):
+        self.path = path
+        self.id = path.stem
+        self.project = path.parent
+        self.mtime = path.stat().st_mtime
+        self.size = path.stat().st_size
+        self._scanned = False
+        self.name = None
+        self.first_uuid = None
+        self.cwd = None
+        self.started = None
+
+    def scan_header(self):
+        if self._scanned:
+            return self
+        self._scanned = True
+        with self.path.open(errors='ignore') as stream:
+            for line in stream:
+                if '"customTitle"' in line:
+                    try:
+                        self.name = json.loads(line).get('customTitle') or self.name
+                    except json.JSONDecodeError:
+                        pass
+                    continue
+                if self.first_uuid is None and '"uuid"' in line:
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if record.get('type') in ('user', 'assistant'):
+                        self.first_uuid = record.get('uuid')
+                        self.cwd = record.get('cwd')
+                        self.started = record.get('timestamp')
+        return self
+
+    @property
+    def legacy(self):
+        return self.project != PROJECT_DIR
+
+    def records(self):
+        with self.path.open(errors='ignore') as stream:
+            for line in stream:
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+
+def process_start(pid):
+    """Start time of a process in clock ticks (field 22 of /proc/<pid>/stat), or None where /proc is missing."""
+    try:
+        stat = Path(f'/proc/{pid}/stat').read_text()
+    except OSError:
+        return None
+    # The command name (field 2) may hold spaces and parentheses: count the fields after its closing one.
+    return stat.rsplit(')', 1)[1].split()[19]
+
+
+def running_sessions():
+    """Sessions whose Claude Code process is alive. A file left by a session that crashed can name a pid the system
+    gave since to another process: its `procStart` then differs from the process's start time."""
+    running = {}
+    for entry in (CLAUDE_HOME / 'sessions').glob('*.json'):
+        try:
+            info = json.loads(entry.read_text())
+            pid = int(info['pid'])
+            os.kill(pid, 0)
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+        start = process_start(pid)
+        if start and info.get('procStart') and start != str(info['procStart']):
+            continue
+        running[info.get('sessionId')] = info
+    return running
+
+
+def started_inside(session):
+    """True if the session was started in a subfolder of ROOT that belongs to no other (nested) workspace."""
+    cwd = session.scan_header().cwd
+    if not cwd:
+        return False
+    folder = Path(cwd)
+    if folder == ROOT or not folder.is_relative_to(ROOT):
+        return False
+    while folder != ROOT:
+        if is_workspace(folder):
+            return False
+        folder = folder.parent
+    return True
+
+
+def all_sessions(include_legacy=True):
+    sessions = [Session(path) for path in PROJECT_DIR.glob('*.jsonl')]
+    if include_legacy:
+        # Sessions started in a subfolder of this workspace live in project folders named with this one's prefix. The
+        # prefix alone is not enough: `-home-u-ws-robots-ue` (the workspace ~/ws/robots-ue) also starts with
+        # `-home-u-ws-robots-`. Keep only sessions whose start folder really is inside this workspace, and not inside
+        # another workspace nested in it.
+        prefix = PROJECT_DIR.name + '-'
+        for project in PROJECTS.glob(prefix + '*'):
+            sessions += [s for s in (Session(path) for path in project.glob('*.jsonl')) if started_inside(s)]
+    return sorted(sessions, key=lambda session: session.mtime, reverse=True)
+
+
+def unstarted_forks(registry):
+    """Forks recorded by `ws claude fork` whose session is not running and never wrote a transcript: Claude Code
+    writes it at the first message, so a fork quit before one leaves only its registry entry. Returns {id: fork}."""
+    running = running_sessions()
+    return {sid: fork for sid, fork in registry['forks'].items()
+            if sid not in running and not (PROJECT_DIR / f'{sid}.jsonl').exists()}
+
+
+def find_session(key, sessions=None):
+    registry = load_registry()
+    if key in registry['entrypoints']:
+        key = registry['entrypoints'][key]['id']
+    sessions = sessions or all_sessions()
+    matches = [s for s in sessions if s.id == key]
+    matches = matches or [s for s in sessions if s.id.startswith(key)]
+    matches = matches or [s for s in sessions if s.scan_header().name == key]
+    if not matches:
+        if any(fork.get('name') == key for fork in unstarted_forks(registry).values()):
+            sys.exit(f'ws claude: the fork {key} was quit before its first message, so it has no transcript; '
+                     f'fork it again (ws claude fork drops the old entry)')
+        sys.exit(f'ws claude: no session matches {key!r}')
+    if len(matches) > 1:
+        listed = ', '.join(f'{s.id[:8]} ({s.scan_header().name or "no name"})' for s in matches)
+        sys.exit(f'ws claude: {key!r} matches several sessions: {listed}')
+    return matches[0].scan_header()
+
+
+def classify(session, registry, entry_by_id, entry_by_uuid):
+    """Returns (kind, parent entrypoint name or None)."""
+    if session.legacy:
+        return 'legacy', None
+    if session.id in entry_by_id:
+        return 'entrypoint', None
+    fork = registry['forks'].get(session.id)
+    if fork:
+        return 'fork', fork.get('entrypoint')
+    parent = entry_by_uuid.get(session.scan_header().first_uuid)
+    if parent:
+        return 'fork', parent + ' (inferred)'
+    return 'session', None
+
+
+def is_done(fork):
+    return (fork or {}).get('status') == 'done'
+
+
+def state_of(session, running, fork=None):
+    info = running.get(session.id)
+    if is_done(fork):
+        return f"done {fork.get('done', '?')}" + (f", running (pid {info['pid']})" if info else '')
+    if info:
+        return f"running ({info.get('status', 'live')}, pid {info['pid']})"
+    if time.time() - session.mtime < ACTIVE_DAYS * 86400:
+        return 'active'
+    return 'stale'
+
+
+# ----- commands -------------------------------------------------------------------------------
+
+def cmd_list(args):
+    registry = load_registry()
+    sessions = all_sessions(include_legacy=True)
+    entry_by_id = {e['id']: name for name, e in registry['entrypoints'].items()}
+    by_id = {s.id: s for s in sessions}
+    entry_by_uuid = {}
+    for entry_id, name in entry_by_id.items():
+        if entry_id in by_id:
+            entry_by_uuid[by_id[entry_id].scan_header().first_uuid] = name
+    running = running_sessions()
+
+    rows = []
+    for session in sessions:
+        session.scan_header()
+        kind, parent = classify(session, registry, entry_by_id, entry_by_uuid)
+        state = state_of(session, running, registry['forks'].get(session.id))
+        if args.stale and not state.startswith('stale') and kind != 'legacy':
+            continue
+        if kind == 'entrypoint':
+            entry = registry['entrypoints'][entry_by_id[session.id]]
+            label = entry_by_id[session.id] + (f" [tag {entry['tag']}]" if entry.get('tag') else '')
+        else:
+            label = session.name or dim('(no name)')
+        if kind == 'fork':
+            kind_text = f'fork of {parent}'
+        elif kind == 'legacy':
+            started_in = session.project.name[len(PROJECT_DIR.name) + 1:]
+            kind_text = f'legacy (started in {started_in})'
+        elif kind == 'entrypoint' and entry.get('refresh_requests'):
+            kind_text = style(f"entrypoint, needs refresh ({len(entry['refresh_requests'])})", '33')
+        else:
+            kind_text = kind
+        rows.append((kind, label, kind_text, state, ago(session.mtime),
+                     f'{session.size / 1e6:.1f} MB', session.id[:8]))
+
+    order = {'entrypoint': 0, 'fork': 1, 'session': 2, 'legacy': 3}
+    rows.sort(key=lambda row: order[row[0]])
+    missing = [name for name, e in registry['entrypoints'].items() if e['id'] not in by_id]
+
+    headers = ('NAME', 'KIND', 'STATE', 'LAST', 'SIZE', 'ID')
+    plain = lambda text: re.sub(r'\033\[[0-9;]*m', '', text)
+    widths = [max([len(h)] + [len(plain(row[i + 1])) for row in rows]) for i, h in enumerate(headers)]
+    print('  '.join(bold(h.ljust(w)) for h, w in zip(headers, widths)))
+    for row in rows:
+        cells = list(row[1:])
+        cells[2] = color_state(cells[2])
+        print('  '.join(c + ' ' * (w - len(plain(c))) for c, w in zip(cells, widths)))
+    for name in missing:
+        print(style(f'entrypoint {name} points to a missing session; run: ws claude refresh {name}', '31'))
+
+
+def run_setup(name, prompt, resume=None):
+    session_id = str(uuid.uuid4())
+    command = ['claude', '-p', '--session-id', session_id, '-n', name, '--output-format', 'json']
+    if resume:
+        command += ['--resume', resume, '--fork-session']
+    command.append(prompt)
+    print(dim(f'creating {name}...'), flush=True)
+    # WS_SETUP keeps the peers hook quiet: forks would inherit a list of peers frozen at setup time.
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+                            env=dict(os.environ, WS_SETUP='1'))
+    if result.returncode != 0:
+        sys.exit(f'ws claude: claude failed for {name}:\n{result.stderr or result.stdout}')
+    reply = json.loads(result.stdout)
+    print(f'{bold(name)}: ' + reply.get('result', '').strip(), flush=True)
+    return reply.get('session_id', session_id)
+
+
+def setup_prompt(name, scope):
+    if scope == 'workspace':
+        return WORKSPACE_SETUP.format(name=name, workspace=workspace_name())
+    return PACKAGE_SETUP.format(name=name, package=scope, workspace=workspace_name())
+
+
+def workspace_name(root=None):
+    """The workspace's name: workspace.name of its .ws/config, else its folder name."""
+    root = Path(root or ROOT)
+    return read_conf(root).get('name') or root.name
+
+
+def entrypoint_name(scope, root=None):
+    """Docker-style entrypoint name: <workspace> for the workspace, <workspace>/<package-with-dashes>."""
+    if scope == 'workspace':
+        return workspace_name(root)
+    return f"{workspace_name(root)}/{scope.replace('_', '-')}"
+
+
+def fork_name(entrypoint, entry, topic):
+    """<entrypoint>:<topic> (or <tag>:<topic> when the entrypoint has a tag); a topic with a colon is the name."""
+    if ':' in topic:
+        return topic
+    return f"{entry.get('tag') or entrypoint}:{topic}"
+
+
+def cmd_entrypoint_add(args):
+    registry = load_registry()
+    package = args.package
+    name = args.name or entrypoint_name(package)
+    if name in registry['entrypoints']:
+        sys.exit(f'ws claude: entrypoint {name} exists; use: ws claude refresh {name}')
+    if package != 'workspace' and not (ROOT / 'src' / package).is_dir():
+        sys.exit(f'ws claude: no package src/{package}')
+    if args.session:
+        session_id = find_session(args.session).id
+    else:
+        session_id = run_setup(name, setup_prompt(name, package))
+    registry['entrypoints'][name] = {
+        'id': session_id, 'scope': package, 'created': dt.datetime.now().isoformat(timespec='seconds')}
+    save_registry(registry)
+    print(f'entrypoint {bold(name)} -> {session_id}')
+
+
+def delete_session(session):
+    session.path.unlink()
+    companion = session.path.with_suffix('')
+    if companion.is_dir():
+        shutil.rmtree(companion)
+
+
+def refresh_entrypoints(names):
+    """Recreates entrypoints from the current files, in parallel, and answers their refresh requests."""
+    registry = load_registry()
+    unknown = [name for name in names if name not in registry['entrypoints']]
+    if unknown:
+        have = ', '.join(sorted(registry['entrypoints'])) or 'none'
+        sys.exit(f'ws claude: no entrypoint {", ".join(unknown)} (have: {have})')
+    sessions = {s.id: s for s in all_sessions(False)}
+    running = running_sessions()
+    busy = [name for name in names if registry['entrypoints'][name]['id'] in running]
+    if busy:
+        sys.exit(f'ws claude: {", ".join(busy)} running; close it first')
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        jobs = {name: pool.submit(run_setup, name, setup_prompt(name, registry['entrypoints'][name]['scope']))
+                for name in names}
+        results = {}
+        for name, job in jobs.items():
+            try:
+                results[name] = job.result()
+            except SystemExit as error:
+                print(style(str(error), '31'), file=sys.stderr)
+    registry = load_registry()
+    for name, new_id in results.items():
+        entry = registry['entrypoints'][name]
+        old = sessions.get(entry['id'])
+        entry.update(id=new_id, created=dt.datetime.now().isoformat(timespec='seconds'))
+        answered = entry.pop('refresh_requests', [])
+        save_registry(registry)
+        if old:
+            delete_session(old)
+        print(f'entrypoint {bold(name)} -> {new_id}' + (f' (removed {old.id[:8]})' if old else '')
+              + (f'; {len(answered)} refresh request(s) answered' if answered else ''))
+    if len(results) < len(names):
+        sys.exit(1)
+
+
+# ----- refresh requests -----------------------------------------------------------------------
+#
+# A fork that changed what an entrypoint captured at setup (its setup prompt, the files its setup read, the summary
+# it replied with) records a request on exit (`refresh --request`, from the ws:wrap-up skill). `refresh <name>`
+# answers them; until then `list` marks the entrypoint, `fork` offers to refresh it first, and a fork started from it
+# is told what is out of date (SessionStart hook `refresh --hook`).
+
+def describe_requests(name, requests):
+    lines = [f'Entrypoint `{name}` is waiting for a refresh (`ws claude refresh {name}`):']
+    lines += [f"- {r['reason']} ({r.get('by', '?')}, {r.get('at', '?')[:10]})" for r in requests]
+    return '\n'.join(lines)
+
+
+def cmd_refresh(args):
+    if args.request:
+        return refresh_request(args.names, args.request)
+    if args.hook:
+        return refresh_hook()
+    if args.names:
+        return refresh_entrypoints(list(dict.fromkeys(args.names)))
+    list_requests()
+
+
+def refresh_request(names, reason):
+    if len(names) > 1:
+        sys.exit('ws claude: --request takes at most one entrypoint')
+    registry = load_registry()
+    session_id = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
+    fork = registry['forks'].get(session_id, {})
+    name = names[0] if names else fork.get('entrypoint')
+    if not name:
+        sys.exit('ws claude: name the entrypoint (this session is not a registered fork)')
+    entry = registry['entrypoints'].get(name)
+    if not entry:
+        sys.exit(f'ws claude: no entrypoint {name}')
+    entry.setdefault('refresh_requests', []).append({
+        'reason': reason, 'by': fork.get('name') or session_id[:8] or 'user',
+        'at': dt.datetime.now().isoformat(timespec='seconds')})
+    save_registry(registry)
+    print(f'{name}: {len(entry["refresh_requests"])} refresh request(s) pending')
+
+
+def refresh_hook():
+    # Not during a setup: every fork would inherit a notice frozen at that time.
+    if os.environ.get('WS_SETUP'):
+        return
+    try:
+        event = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        return
+    registry = load_registry()
+    name = registry['forks'].get(event.get('session_id'), {}).get('entrypoint')
+    requests = registry['entrypoints'].get(name, {}).get('refresh_requests')
+    if requests:
+        text = (describe_requests(name, requests) + '\nThis session was forked from it: where the conversation '
+                'before your first task disagrees with the current files, trust the files.')
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}))
+
+
+def list_requests():
+    registry = load_registry()
+    pending = [(name, e['refresh_requests']) for name, e in sorted(registry['entrypoints'].items())
+               if e.get('refresh_requests')]
+    for name, requests in pending:
+        print(describe_requests(name, requests))
+    if not pending:
+        print('no refresh requests; refresh entrypoints with: ws claude refresh <entrypoint>...')
+
+
+def cmd_entrypoint_remove(args):
+    registry = load_registry()
+    entry = registry['entrypoints'].pop(args.name, None)
+    if not entry:
+        sys.exit(f'ws claude: no entrypoint {args.name}')
+    save_registry(registry)
+    print(f'{args.name} is no longer an entrypoint (session {entry["id"][:8]} kept)')
+
+
+def handoff_goal(path):
+    """The goal a handoff states: its title without the "Handoff:" prefix."""
+    for line in path.read_text().splitlines():
+        if line.startswith('# '):
+            return re.sub(r'^Handoff:\s*', '', line[2:]).strip()
+    return None
+
+
+def cmd_fork(args):
+    registry = load_registry()
+    entry = registry['entrypoints'].get(args.entrypoint)
+    if not entry:
+        names = ', '.join(sorted(registry['entrypoints'])) or 'none'
+        sys.exit(f'ws claude: no entrypoint {args.entrypoint} (have: {names})')
+    name = args.name or fork_name(args.entrypoint, entry, args.topic)
+    for sid, fork in unstarted_forks(registry).items():
+        if fork.get('name') == name:
+            del registry['forks'][sid]
+            print(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
+    taken = {fork.get('name') for fork in registry['forks'].values()}
+    if name in taken:
+        sys.exit(f'ws claude: a session named {name} exists; resume it with: ws claude resume {name}')
+    if entry.get('refresh_requests'):
+        print(style(describe_requests(args.entrypoint, entry['refresh_requests']), '33'))
+        if confirm('refresh it before forking?'):
+            refresh_entrypoints([args.entrypoint])
+            registry = load_registry()
+            entry = registry['entrypoints'][args.entrypoint]
+    goal, first_message = args.goal, []
+    if args.handoff:
+        handoff = (ROOT / args.handoff).resolve() if not Path(args.handoff).is_absolute() else Path(args.handoff)
+        if not handoff.is_file():
+            sys.exit(f'ws claude: no handoff {args.handoff}')
+        goal = goal or handoff_goal(handoff)
+        first_message = [f'Read `{short_rel(handoff)}` and follow it.']
+    session_id = str(uuid.uuid4())
+    fork = {'name': name, 'entrypoint': args.entrypoint,
+            'created': dt.datetime.now().isoformat(timespec='seconds')}
+    if goal:
+        fork['goal'] = goal
+    if args.paths:
+        fork['paths'] = args.paths
+    if args.handoff:
+        fork['handoff'] = short_rel(handoff)
+    registry['forks'][session_id] = fork
+    save_registry(registry)
+    os.chdir(ROOT)
+    sys.stdout.flush()
+    os.execvp('claude', ['claude', '--resume', entry['id'], '--fork-session',
+                         '--session-id', session_id, '-n', name] + args.claude_args + first_message)
+
+
+# ----- bounds and peers -----------------------------------------------------------------------
+#
+# A session's bounds are the workspace paths it works in (globs relative to the root); its goal is one line saying
+# what it is for. A fork declares them at `ws claude fork` (--goal, --paths, --handoff) or later with
+# `ws claude scope`; by default it gets its entrypoint's bounds: the whole workspace for <workspace>, the `paths:`
+# of the package's rule for <workspace>/<package>. Two sessions are peers when they run at the same time and their bounds
+# overlap. The SessionStart and UserPromptSubmit hooks (`peers --hook`) tell each session about its peers.
+
+PEERS_STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'ws' / 'peers'
+
+
+def short_rel(path):
+    path = Path(path)
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return short(path)
+
+
+def entry_paths(entry, root=None):
+    if entry['scope'] == 'workspace':
+        return ['**']
+    rule = (root or ROOT) / '.claude' / 'rules' / f'{entry["scope"]}.md'
+    return (rule_paths(rule) if rule.exists() else []) or [f'src/{entry["scope"]}/**']
+
+
+def bounds_of(session_id, registry, root=None):
+    """(name, goal, paths, declared) of a session; unregistered sessions span the whole workspace."""
+    fork = registry['forks'].get(session_id)
+    if fork:
+        entry = registry['entrypoints'].get(fork.get('entrypoint'))
+        paths = fork.get('paths') or (entry_paths(entry, root) if entry else ['**'])
+        return fork.get('name'), fork.get('goal'), paths, bool(fork.get('goal'))
+    for name, entry in registry['entrypoints'].items():
+        if entry['id'] == session_id:
+            return name, f'entrypoint {name} (never worked in)', entry_paths(entry, root), True
+    return None, None, ['**'], False
+
+
+def glob_prefix(pattern):
+    parts = []
+    for part in pattern.strip('/').split('/'):
+        if any(char in part for char in '*?['):
+            break
+        parts.append(part)
+    return parts
+
+
+def overlap(paths_a, paths_b):
+    for a in map(glob_prefix, paths_a):
+        for b in map(glob_prefix, paths_b):
+            if a[:len(b)] == b or b[:len(a)] == a:
+                return True
+    return False
+
+
+def project_dir(root):
+    return PROJECTS / re.sub(r'[^A-Za-z0-9]', '-', str(root))
+
+
+def first_request(session_id, registry, root=None):
+    """What the user first asked a fork, past the conversation copied from its entrypoint."""
+    fork = registry['forks'].get(session_id)
+    entry = registry['entrypoints'].get((fork or {}).get('entrypoint'))
+    folder = project_dir(root) if root else PROJECT_DIR
+    path = folder / f'{session_id}.jsonl'
+    if not path.exists():
+        return None
+    skip = 0
+    if entry and (folder / f'{entry["id"]}.jsonl').exists():
+        skip = sum(1 for _ in user_texts(folder / f'{entry["id"]}.jsonl'))
+    for index, text in enumerate(user_texts(path)):
+        if index >= skip:
+            text = ' '.join(text.split())
+            return text[:200] + ('...' if len(text) > 200 else '')
+    return None
+
+
+def user_texts(path):
+    for record in Session(path).records():
+        if record.get('type') != 'user' or record.get('isMeta'):
+            continue
+        content = record.get('message', {}).get('content')
+        if isinstance(content, list):
+            content = ' '.join(block.get('text', '') for block in content
+                               if isinstance(block, dict) and block.get('type') == 'text')
+        if isinstance(content, str) and content.strip() and not content.lstrip().startswith('<'):
+            yield content
+
+
+def read_conf(root):
+    """A workspace's .ws/config as {key: value}: the workspace.* keys under their short names (name, kind, group),
+    every key also under its full name (workspace.name, unreal-dev.sources). Read with `git config -f`."""
+    conf = {}
+    path = Path(root) / '.ws' / 'config'
+    if path.is_file():
+        try:
+            listing = subprocess.run(['git', 'config', '-f', str(path), '--list', '-z'], capture_output=True,
+                                     text=True, check=False).stdout
+        except OSError:
+            listing = ''
+        for entry in filter(None, listing.split('\0')):
+            key, _, value = entry.partition('\n')
+            conf[key] = value
+            if key.startswith('workspace.'):
+                conf[key[len('workspace.'):]] = value
+    return conf
+
+
+def search_globs():
+    """Where workspaces are looked for: ws.search of ~/.config/ws/config, default <WS_HOME>/*/ and
+    <WS_HOME>/*/*/."""
+    config = Path(os.environ.get('WS_GLOBAL_CONFIG') or
+                  Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'ws' / 'config')
+    globs = []
+    if config.is_file():
+        try:
+            globs = subprocess.run(['git', 'config', '-f', str(config), '--get-all', 'ws.search'],
+                                   capture_output=True, text=True, check=False).stdout.split('\n')
+        except OSError:
+            globs = []
+    globs = [os.path.expanduser(g.strip()) for g in globs if g.strip()]
+    return globs or [f'{WS_HOME}/*/', f'{WS_HOME}/*/*/']
+
+
+def list_workspaces():
+    """Every workspace root found through the search globs, resolved, without duplicates."""
+    found = []
+    for pattern in search_globs():
+        for folder in sorted(glob.glob(pattern)):
+            folder = Path(folder.rstrip('/') or '/')
+            if folder.is_dir() and is_workspace(folder) and folder.resolve() not in found:
+                found.append(folder.resolve())
+    return found
+
+
+def group_workspaces():
+    """{root: registry} of the other workspaces of this one's group (same workspace.group in their .ws/config)."""
+    group = read_conf(ROOT).get('group')
+    if not group:
+        return {}
+    found = {}
+    for root in list_workspaces():
+        if root.resolve() == ROOT.resolve() or read_conf(root).get('group') != group:
+            continue
+        registry_file = root / '.claude' / 'sessions.json'
+        try:
+            found[root] = json.loads(registry_file.read_text())
+        except (OSError, json.JSONDecodeError):
+            found[root] = {'entrypoints': {}, 'forks': {}}
+    return found
+
+
+def absolute(paths, root):
+    """Bounds as absolute globs, so bounds of two workspaces compare."""
+    return [path if path.startswith('/') else f'{root}/{path}' for path in paths]
+
+
+def peers_of(session_id, registry):
+    """Running sessions whose bounds overlap this one's, in this workspace or another of its group."""
+    _, _, paths, _ = bounds_of(session_id, registry)
+    paths = absolute(paths, ROOT)
+    workspaces = {ROOT: registry, **group_workspaces()}
+    entry_ids = {e['id'] for r in workspaces.values() for e in r.get('entrypoints', {}).values()}
+    found = []
+    for peer_id, info in running_sessions().items():
+        if peer_id in (session_id, None) or peer_id in entry_ids:
+            continue
+        root = ROOT
+        if info.get('cwd'):
+            cwd = Path(info['cwd']).resolve()
+            inside = [r for r in workspaces if cwd.is_relative_to(Path(r).resolve())]
+            if not inside:
+                continue
+            root = max(inside, key=lambda r: len(Path(r).resolve().parts))
+        peer_registry = workspaces[root]
+        if is_done(peer_registry.get('forks', {}).get(peer_id)):
+            continue
+        name, goal, peer_paths, declared = bounds_of(peer_id, peer_registry, root)
+        if not overlap(paths, absolute(peer_paths, root)):
+            continue
+        other = root != ROOT
+        # The live name first: a peer of another workspace renamed with /rename is synced only by its own hook.
+        found.append({'id': peer_id, 'name': live_name(info) or name or info.get('name') or peer_id[:8], 'goal': goal,
+                      'declared': declared, 'paths': absolute(peer_paths, root) if other else peer_paths,
+                      'status': info.get('status', 'live'), 'cwd': info.get('cwd'),
+                      'workspace': read_conf(root).get('name', root.name) if other else None,
+                      'request': None if declared else first_request(peer_id, peer_registry, root)})
+    return sorted(found, key=lambda peer: peer['name'])
+
+
+def paths_declared(session_id, registry):
+    return bool(registry['forks'].get(session_id, {}).get('paths'))
+
+
+# The three ways to change bounds, named wherever a session is told to keep them current (issue ws 0003: a session
+# that read `--paths` as "add" dropped its other bounds).
+PATHS_OPTIONS = ('`--paths <glob>...` adds bounds, `--drop-paths <glob>...` removes some, `--set-paths <glob>...` '
+                 'replaces them all')
+
+# Bounds are semantic: the session derives them from its task, which it knows better than any default.
+DECLARE = (
+    'Declare them as soon as you know your task: `ws claude scope --goal "<one line>" --paths <glob>...` '
+    '(globs relative to the workspace root; it defaults to this session). Bounds are the files that affect your '
+    'goal: those you will edit, and those whose change by another session would break or invalidate your work '
+    '(the package sources, its plan, rule, issues, the docs and decks it relies on). Keep them as narrow as the '
+    'goal; widen them when the task grows: ' + PATHS_OPTIONS + '.')
+
+
+DONE_NOTICE = ('Your goal is done (`ws claude scope --done`); set a new one with `ws claude scope --goal "<one line>"`, '
+               f'or the user closes this session. Bounds: {PATHS_OPTIONS}.')
+
+
+def bounds_nag(session_id, registry):
+    """One line while a session's goal or bounds are not declared, else None."""
+    _, goal, paths, declared = bounds_of(session_id, registry)
+    missing = [what for what, ok in (('goal', declared), ('bounds', paths_declared(session_id, registry)))
+               if not ok]
+    if not missing:
+        return None
+    return (f'Your {" and ".join(missing)} {"are" if len(missing) > 1 else "is"} not declared yet (bounds now '
+            f'{", ".join(paths)}, inherited). ' + DECLARE)
+
+
+def describe_peers(session_id, registry):
+    name, goal, paths, declared = bounds_of(session_id, registry)
+    me = name or session_id[:8]
+    lines = [f'You are the session `{me}` (id {session_id}). Your bounds: {", ".join(paths)}. '
+             + (f'Your goal: {goal}.' if declared else 'You have no declared goal.')]
+    lines.append(bounds_nag(session_id, registry) or
+                 'Keep them current with `ws claude scope`: `--goal "<one line>"`; ' + PATHS_OPTIONS + '.')
+    peers = peers_of(session_id, registry)
+    if not peers:
+        lines.append('No other running session overlaps your bounds.')
+        return '\n'.join(lines), peers
+    lines.append('Other sessions running now whose bounds overlap yours. Do not edit files inside their bounds '
+                 'without need; when you must, or when your work changes something they rely on, tell them '
+                 '(SendMessage to their name) or tell the user:')
+    for peer in peers:
+        what = f'goal: {peer["goal"]}' if peer['declared'] else (
+            f'no declared goal; first request: "{peer["request"]}"' if peer['request'] else 'no declared goal')
+        where = f', in the workspace {peer["workspace"]}' if peer.get('workspace') else ''
+        lines.append(f'- `{peer["name"]}` ({peer["status"]}{where}); bounds: {", ".join(peer["paths"])}; {what}')
+    return '\n'.join(lines), peers
+
+
+def live_name(info):
+    """The name a running session was given by the user (`claude -n`, /rename), else None."""
+    return info.get('name') if info.get('nameSource') == 'user' else None
+
+
+def sync_names(registry):
+    """A fork renamed with /rename keeps its old name in the registry: take the live one. Saves when one changed."""
+    changed = False
+    for session_id, info in running_sessions().items():
+        fork, name = registry['forks'].get(session_id), live_name(info)
+        if fork and name and fork.get('name') != name:
+            fork['name'] = name
+            changed = True
+    if changed:
+        save_registry(registry)
+
+
+def cmd_peers(args):
+    registry = load_registry()
+    if args.hook:
+        if os.environ.get('WS_SETUP'):
+            return
+        try:
+            event = json.load(sys.stdin)
+        except json.JSONDecodeError:
+            return
+        session_id, name = event.get('session_id'), event.get('hook_event_name', 'SessionStart')
+        if not session_id or session_id in {e['id'] for e in registry['entrypoints'].values()}:
+            return
+        sync_names(registry)
+        if is_done(registry['forks'].get(session_id)):
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': DONE_NOTICE}}))
+            return
+        text, peers = describe_peers(session_id, registry)
+        # On each prompt, speak only when the set of peers, their goals or their bounds changed.
+        fingerprint = json.dumps([[p['id'], p['goal'], p['paths']] for p in peers])
+        state = PEERS_STATE / session_id
+        if name == 'UserPromptSubmit' and state.exists() and state.read_text() == fingerprint:
+            # Peers unchanged: say nothing, unless the session still runs on inherited bounds or no goal.
+            nag = bounds_nag(session_id, registry)
+            if nag:
+                print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': nag}}))
+            return
+        PEERS_STATE.mkdir(parents=True, exist_ok=True)
+        state.write_text(fingerprint)
+        if name == 'UserPromptSubmit':
+            text = 'The sessions running alongside you changed.\n' + text
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': text}}))
+        return
+    session_id = find_session(args.session).id if args.session else os.environ.get('CLAUDE_CODE_SESSION_ID')
+    if not session_id:
+        sys.exit('ws claude: name a session (or run this from inside one)')
+    print(describe_peers(session_id, registry)[0])
+
+
+def cmd_scope(args):
+    registry = load_registry()
+    if args.session:
+        session = find_session(args.session)
+        session_id = session.id
+    else:
+        session_id = os.environ.get('CLAUDE_CODE_SESSION_ID')
+        if not session_id:
+            sys.exit('ws claude: name a session (or run this from inside one)')
+    if session_id in {e['id'] for e in registry['entrypoints'].values()}:
+        sys.exit('ws claude: an entrypoint is never worked in, so it cannot be done' if args.done else
+                 'ws claude: entrypoints have the bounds of their scope; set them on a fork')
+    fork = registry['forks'].get(session_id)
+    if fork is None:
+        if not (args.goal or args.paths or args.set_paths or args.drop_paths or args.done):
+            print(describe_peers(session_id, registry)[0].splitlines()[0])
+            return
+        session = find_session(session_id)
+        fork = registry['forks'][session_id] = {
+            'name': session.name, 'entrypoint': None, 'created': dt.datetime.now().isoformat(timespec='seconds')}
+    if args.goal:
+        fork['goal'] = args.goal
+        fork.pop('status', None)
+        fork.pop('done', None)
+    if (args.reset_paths or args.set_paths) and (args.paths or args.drop_paths):
+        sys.exit('ws claude: --set-paths and --reset-paths replace the bounds; give --paths or --drop-paths alone')
+    before = bounds_of(session_id, registry)[2]
+    if args.set_paths is not None:
+        fork['paths'] = list(dict.fromkeys(args.set_paths))
+    elif args.paths or args.drop_paths:
+        # Added to and removed from the bounds the session has now, inherited ones included.
+        unknown = [p for p in args.drop_paths or [] if p not in before]
+        if unknown:
+            sys.exit(f'ws claude: not in the bounds: {", ".join(unknown)} (bounds: {", ".join(before)})')
+        paths = [p for p in dict.fromkeys(before + (args.paths or [])) if p not in (args.drop_paths or [])]
+        if not paths:
+            sys.exit('ws claude: that would leave no bounds; --reset-paths goes back to the entrypoint\'s')
+        fork['paths'] = paths
+    if args.reset_paths:
+        fork.pop('paths', None)
+    archived = None
+    if args.done:
+        fork.update(status='done', done=dt.date.today().isoformat())
+        archived = archive_handoff(fork)
+    save_registry(registry)
+    name, goal, paths, declared = bounds_of(session_id, registry)
+    state = f'  {style("done " + fork["done"], "36")}' if is_done(fork) else ''
+    print(f'{bold(name or session_id[:8])}  goal: {goal or dim("none")}  bounds: {", ".join(paths)}{state}')
+    for what, changed in (('added', [p for p in paths if p not in before]),
+                          ('removed', [p for p in before if p not in paths])):
+        if changed:
+            print(f'{what}: {", ".join(changed)}')
+    if archived:
+        print(f'archived the handoff to {archived}; take its row out of .claude/handoffs/README.md')
+
+
+ARCHIVE_HEADER = '| Document | Kind | Retired | Why |\n| --- | --- | --- | --- |\n'
+
+
+def archive_handoff(fork):
+    """Archives the handoff a fork was started from (`fork --handoff`), now that its goal is done: a done document is
+    never deleted (`doc/workspace-content.md`, "Done documents are archived"). It moves to `archived/` under the path
+    it had in its workspace, its relative links one level deeper, and gets a row in `archived/README.md`. Returns the
+    new path, or None when there is no handoff left. The registry keeps the old path, as where the fork began."""
+    recorded = fork.get('handoff')
+    if not recorded:
+        return None
+    path = Path(recorded).expanduser()
+    path = path if path.is_absolute() else ROOT / path
+    if not path.is_file():
+        return None
+    root = next((p for p in path.parents if (p / '.ws' / 'config').is_file()), ROOT)
+    rel = path.relative_to(root)
+    dest = root / 'archived' / rel
+    if dest.exists():
+        print(f'ws claude: {dest} exists, so the handoff stays at {path}', file=sys.stderr)
+        return None
+    text = path.read_text()
+    title = next((line[2:].strip() for line in text.splitlines() if line.startswith('# ')), rel.stem)
+    title = re.sub(r'^Handoff:\s*', '', title)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # One folder deeper: relative links out of the file get one more `../`.
+    dest.write_text(re.sub(r'\]\((?![a-z][a-z0-9+.-]*:|#|/)', '](../', text))
+    path.unlink()
+    goal, title = (s.replace('|', '\\|') for s in (fork.get('goal', ''), title))
+    row = (f'| [{rel.stem}]({rel.as_posix()}): {title} | handoff | {dt.date.today().isoformat()} '
+           f'| goal of `{fork.get("name") or "a fork"}` done: {goal} |\n')
+    index = root / 'archived' / 'README.md'
+    lines = index.read_text().splitlines(keepends=True) if index.exists() else [f'# {root.name}: archived\n']
+    header = next((i for i, line in enumerate(lines) if line.startswith('| Document | Kind | Retired | Why |')), None)
+    if header is None:
+        lines += ['\n', ARCHIVE_HEADER, row]
+    else:
+        end = header + 2
+        while end < len(lines) and lines[end].startswith('|'):
+            end += 1
+        lines.insert(end, row)
+    index.write_text(''.join(lines))
+    return dest.relative_to(root).as_posix()
+
+
+def cmd_entrypoint_tag(args):
+    registry = load_registry()
+    entry = registry['entrypoints'].get(args.name)
+    if not entry:
+        sys.exit(f'ws claude: no entrypoint {args.name}')
+    entry['tag'] = args.tag
+    save_registry(registry)
+    print(f'forks of {args.name} are named {args.tag}:<topic>')
+
+
+def cmd_resume(args):
+    session = find_session(args.session)
+    os.chdir(session.cwd or ROOT)
+    os.execvp('claude', ['claude', '--resume', session.id] + args.claude_args)
+
+
+def confirm(question):
+    if not sys.stdin.isatty():
+        return False
+    return input(f'{question} [y/N] ').strip().lower() in ('y', 'yes')
+
+
+def cmd_remove(args):
+    registry = load_registry()
+    session = find_session(args.session)
+    if session.id in {e['id'] for e in registry['entrypoints'].values()}:
+        sys.exit('ws claude: that is an entrypoint; remove it with: ws claude entrypoint remove <name>')
+    if session.id in running_sessions():
+        sys.exit('ws claude: that session is running; close it first')
+    if not args.yes and not confirm(f'delete {session.id[:8]} ({session.name or "no name"})?'):
+        sys.exit('aborted')
+    delete_session(session)
+    registry['forks'].pop(session.id, None)
+    save_registry(registry)
+    print(f'deleted {session.id[:8]}')
+
+
+def cmd_prune(args):
+    registry = load_registry()
+    entry_ids = {e['id'] for e in registry['entrypoints'].values()}
+    running = running_sessions()
+    if args.done:
+        return prune_done(registry, entry_ids, running, args.yes)
+    limit = time.time() - args.days * 86400
+    victims = [s for s in all_sessions(True)
+               if s.id not in entry_ids and s.id not in running
+               and (s.legacy or s.mtime < limit)]
+    unstarted = unstarted_forks(registry)
+    if not victims and not unstarted:
+        print('nothing to prune')
+        return
+    for session in victims:
+        session.scan_header()
+        why = 'legacy' if session.legacy else f'stale, {ago(session.mtime)}'
+        print(f'  {session.id[:8]}  {session.name or "(no name)":36} {why}')
+    for sid, fork in unstarted.items():
+        print(f'  {sid[:8]}  {fork.get("name") or "(no name)":36} never started (registry only)')
+    if not args.yes and not confirm(f'delete these {len(victims) + len(unstarted)} sessions?'):
+        sys.exit('aborted')
+    for sid in unstarted:
+        registry['forks'].pop(sid, None)
+    for session in victims:
+        delete_session(session)
+        registry['forks'].pop(session.id, None)
+    for project in {s.project for s in victims if s.legacy}:
+        if not any(project.glob('*.jsonl')):
+            shutil.rmtree(project)
+            print(f'removed {short(project)}')
+    save_registry(registry)
+    print(f'deleted {len(victims) + len(unstarted)} sessions')
+
+
+def prune_done(registry, entry_ids, running, yes):
+    """Deletes the forks whose goal is done (`scope --done`). One still running is left until it exits: the user may
+    give it a new goal."""
+    done = {sid: fork for sid, fork in registry['forks'].items() if is_done(fork) and sid not in entry_ids}
+    waiting = {sid: fork for sid, fork in done.items() if sid in running}
+    for sid, fork in waiting.items():
+        print(dim(f'  {sid[:8]}  {fork.get("name") or "(no name)":36} done {fork.get("done", "?")}, still running: kept'))
+    done = {sid: fork for sid, fork in done.items() if sid not in running}
+    if not done:
+        print('no done forks to prune')
+        return
+    sessions = {s.id: s for s in all_sessions(False)}
+    for sid, fork in done.items():
+        print(f'  {sid[:8]}  {fork.get("name") or "(no name)":36} done {fork.get("done", "?")}')
+    if not yes and not confirm(f'delete these {len(done)} sessions?'):
+        sys.exit('aborted')
+    for sid in done:
+        if sid in sessions:
+            delete_session(sessions[sid])
+        registry['forks'].pop(sid, None)
+    save_registry(registry)
+    print(f'deleted {len(done)} sessions')
+
+
+# ----- rename and relocate --------------------------------------------------------------------
+#
+# `rename` gives a session a new name in the registry and in its transcript (the records Claude Code appends when a
+# session is renamed). `relocate` follows a workspace folder that was moved: Claude Code keys a project by the folder
+# its sessions start in, so the project folder, the `cwd` of the transcripts' records and the absolute bounds of the
+# registry must follow the move. Neither touches a running session.
+
+def encode_path(path):
+    """Claude Code's project folder name for a start folder: every non-alphanumeric becomes '-'."""
+    return re.sub(r'[^A-Za-z0-9]', '-', str(path))
+
+
+def append_title(path, name, session_id):
+    """Appends the records Claude Code writes when a session is renamed; keeps the transcript's times."""
+    stat = path.stat()
+    text = path.read_bytes()
+    with path.open('a') as stream:
+        if text and not text.endswith(b'\n'):
+            stream.write('\n')
+        for record in ({'type': 'custom-title', 'customTitle': name, 'sessionId': session_id},
+                       {'type': 'agent-name', 'agentName': name, 'sessionId': session_id}):
+            stream.write(json.dumps(record, separators=(',', ':'), ensure_ascii=False) + '\n')
+    os.utime(path, (stat.st_atime, stat.st_mtime))
+
+
+def taken_names(registry):
+    return set(registry['entrypoints']) | {f.get('name') for f in registry['forks'].values() if f.get('name')}
+
+
+def resolve_name(registry, folder, key):
+    """(kind, session id, current name) of an entrypoint, a fork or a session of `folder`, by name, id or prefix."""
+    if key in registry['entrypoints']:
+        return 'entrypoint', registry['entrypoints'][key]['id'], key
+    forks = [i for i, f in registry['forks'].items() if f.get('name') == key]
+    if len(forks) > 1:
+        sys.exit(f'ws claude: several forks are named {key!r}; name one by its id')
+    if forks:
+        return 'fork', forks[0], key
+    sessions = [Session(path) for path in Path(folder).glob('*.jsonl')]
+    matches = ([s for s in sessions if s.id == key] or [s for s in sessions if s.id.startswith(key)]
+               or [s for s in sessions if s.scan_header().name == key])
+    if len(matches) != 1:
+        sys.exit(f'ws claude: {"no" if not matches else "more than one"} session matches {key!r}')
+    session = matches[0].scan_header()
+    for name, entry in registry['entrypoints'].items():
+        if entry['id'] == session.id:
+            return 'entrypoint', session.id, name
+    fork = registry['forks'].get(session.id)
+    return ('fork' if fork else 'session'), session.id, (fork or {}).get('name') or session.name
+
+
+def rename_session(registry, folder, old, new, running, dry_run=False):
+    """Renames in `registry` (the caller saves it) and in the transcript under `folder`; returns what it did."""
+    kind, session_id, current = resolve_name(registry, folder, old)
+    if not new or new.strip() != new:
+        sys.exit(f'ws claude: bad name {new!r}')
+    if new == current:
+        return f'{kind} {current}: already named so'
+    if new in taken_names(registry):
+        sys.exit(f'ws claude: a session named {new} exists')
+    if session_id in running:
+        sys.exit(f'ws claude: {current} is running; close it first')
+    if not dry_run:
+        if kind == 'entrypoint':
+            registry['entrypoints'][new] = registry['entrypoints'].pop(current)
+            for fork in registry['forks'].values():
+                if fork.get('entrypoint') == current:
+                    fork['entrypoint'] = new
+        elif kind == 'fork':
+            registry['forks'][session_id]['name'] = new
+    transcript = Path(folder) / f'{session_id}.jsonl'
+    if transcript.exists():
+        if not dry_run:
+            append_title(transcript, new, session_id)
+        where = 'registry and transcript' if kind != 'session' else 'transcript'
+    else:
+        where = 'registry (no transcript)'
+    return f'{kind} {current} -> {new} ({where})'
+
+
+def cmd_rename(args):
+    registry = load_registry()
+    print(rename_session(registry, PROJECT_DIR, args.old, args.new, running_sessions()))
+    save_registry(registry)
+
+
+def under(value, root):
+    return value == root or value.startswith(root.rstrip('/') + '/')
+
+
+def move_path(value, old, new):
+    """`value` with the old root swapped for the new one (also in ~ form); None when not under the old root or
+    already under the new one (a new root inside the old one would otherwise be rewritten twice)."""
+    home = str(Path.home())
+    forms = [(old, new)]
+    if under(old, home) and under(new, home):
+        forms.append(('~' + old[len(home):], '~' + new[len(home):]))
+    for old_form, new_form in forms:
+        if under(value, new_form):
+            return None
+        if under(value, old_form):
+            return new_form + value[len(old_form):]
+    return None
+
+
+def rewrite_cwd(record, old, new):
+    """Rewrites every `cwd` field of a record, outside the message contents; returns how many changed."""
+    changed = 0
+    if isinstance(record, dict):
+        for key, value in record.items():
+            if key == 'cwd' and isinstance(value, str):
+                moved = move_path(value, old, new)
+                if moved is not None:
+                    record[key] = moved
+                    changed += 1
+            elif key not in ('message', 'content', 'toolUseResult'):
+                changed += rewrite_cwd(value, old, new)
+    elif isinstance(record, list):
+        changed = sum(rewrite_cwd(item, old, new) for item in record)
+    return changed
+
+
+def rewrite_transcript(path, old, new, dry_run):
+    """Rewrites the `cwd` of a transcript's records (only the lines that change); keeps its times."""
+    lines, changed = [], 0
+    with path.open(errors='surrogateescape') as stream:
+        for line in stream:
+            if '"cwd"' in line:
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    record = None
+                count = rewrite_cwd(record, old, new) if isinstance(record, dict) else 0
+                if count:
+                    changed += count
+                    line = json.dumps(record, separators=(',', ':'), ensure_ascii=False) + '\n'
+            lines.append(line)
+    if changed and not dry_run:
+        stat = path.stat()
+        temporary = path.with_name(path.name + '.relocate')
+        temporary.write_text(''.join(lines), errors='surrogateescape')
+        os.utime(temporary, (stat.st_atime, stat.st_mtime))
+        os.replace(temporary, path)
+    return changed
+
+
+def merge_folder(source, target, dry_run, report):
+    """Moves `source` into `target`, entry by entry where both exist; leaves conflicts in `source`."""
+    for item in sorted(source.iterdir()):
+        destination = target / item.name
+        if not destination.exists():
+            if not dry_run:
+                os.rename(item, destination)
+        elif item.is_dir() and destination.is_dir():
+            merge_folder(item, destination, dry_run, report)
+        else:
+            report.append(f'  conflict, kept in place: {item} (exists in {target})')
+    if not dry_run and not any(source.iterdir()):
+        source.rmdir()
+
+
+def rename_map(registry, name):
+    """{old: new} names of a registry in the Docker scheme of the workspace `name`."""
+    mapping = {}
+    for old, entry in registry['entrypoints'].items():
+        if entry.get('scope') == 'workspace':
+            mapping[old] = name
+        elif entry.get('scope'):
+            mapping[old] = f"{name}/{entry['scope'].replace('_', '-')}"
+    for fork in registry['forks'].values():
+        old, parent = fork.get('name'), fork.get('entrypoint')
+        if old and ':' in old and parent in registry['entrypoints']:
+            mapping[old] = f'{mapping.get(parent, parent)}:{old.split(":", 1)[1]}'
+    return {old: new for old, new in mapping.items() if old != new}
+
+
+def cmd_relocate(args):
+    old = os.path.abspath(os.path.expanduser(args.old_root))
+    new = os.path.abspath(os.path.expanduser(args.new_root))
+    if old == new:
+        sys.exit('ws claude: the two roots are the same')
+    if not Path(new).is_dir():
+        sys.exit(f'ws claude: no folder {new}; move the workspace first, then relocate')
+    source, target = PROJECTS / encode_path(old), PROJECTS / encode_path(new)
+    running = running_sessions()
+    busy = [info.get('name') or sid[:8] for sid, info in running.items()
+            if any(under(str(info.get('cwd', '')), root) for root in (old, new))
+            or any((folder / f'{sid}.jsonl').exists() for folder in (source, target))]
+    if busy:
+        sys.exit(f'ws claude: sessions of this workspace are running ({", ".join(busy)}); close them first')
+    dry = args.dry_run
+    prefix = dim('(dry run) ') if dry else ''
+
+    # (a) the Claude Code project folder
+    report = []
+    if source.is_dir():
+        if target.exists():
+            merge_folder(source, target, dry, report)
+            print(f'{prefix}project folder {short(source)} merged into {short(target)}')
+        else:
+            if not dry:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(source, target)
+            print(f'{prefix}project folder {short(source)} -> {short(target)}')
+        for line in report:
+            print(line)
+    else:
+        print(f'no project folder {short(source)}; nothing to move')
+    folder = source if dry and source.is_dir() else target
+
+    # (b) the cwd of the transcripts' records
+    records = files = 0
+    for path in sorted(folder.rglob('*.jsonl')) if folder.is_dir() else []:
+        count = rewrite_transcript(path, old, new, dry)
+        if count:
+            records, files = records + count, files + 1
+    print(f'{prefix}transcripts: cwd rewritten in {records} records of {files} files')
+
+    # (c) absolute paths in the registry of the moved workspace
+    registry_file = Path(new) / '.claude' / 'sessions.json'
+    if not registry_file.is_file():
+        print(f'no registry {registry_file}')
+        return
+    registry = json.loads(registry_file.read_text())
+    for group in ('entrypoints', 'forks'):
+        for key, item in registry.get(group, {}).items():
+            label = item.get('name') or key
+            if isinstance(item.get('paths'), list):
+                moved = [move_path(p, old, new) for p in item['paths']]
+                if any(moved):
+                    print(f'{prefix}{label} bounds: ' + ', '.join(
+                        f'{p} -> {m}' for p, m in zip(item['paths'], moved) if m))
+                    item['paths'] = [m or p for p, m in zip(item['paths'], moved)]
+            if isinstance(item.get('handoff'), str) and move_path(item['handoff'], old, new):
+                moved = move_path(item['handoff'], old, new)
+                print(f'{prefix}{label} handoff: {item["handoff"]} -> {moved}')
+                item['handoff'] = moved
+
+    # optional: the Docker-style names
+    if args.rename_sessions:
+        name = read_conf(new).get('name')
+        if not name:
+            sys.exit(f'ws claude: no workspace.name in {new}/.ws/config; cannot rename the sessions')
+        mapping = rename_map(registry, name)
+        for old_name, new_name in mapping.items():
+            try:
+                print(prefix + rename_session(registry, folder, old_name, new_name, running, dry))
+            except SystemExit as error:
+                print(style(f'{prefix}{old_name}: skipped, {error}', '33'))
+        if not mapping:
+            print('sessions: already named in the scheme')
+    if not dry:
+        registry_file.write_text(json.dumps(registry, indent=2, sort_keys=True) + '\n')
+
+
+# ----- context --------------------------------------------------------------------------------
+
+def claude_md_chain(directory):
+    """CLAUDE.md files Claude Code loads for a session started in `directory`, with imports."""
+    found = []
+    user_file = CLAUDE_HOME / 'CLAUDE.md'
+    if user_file.exists():
+        found.append(('user', user_file))
+    chain = []
+    current = Path(directory)
+    while True:
+        for candidate in (current / 'CLAUDE.md', current / '.claude' / 'CLAUDE.md',
+                          current / 'CLAUDE.local.md'):
+            if candidate.exists():
+                chain.append(('project', candidate))
+        if current.parent == current:
+            break
+        current = current.parent
+    found += list(reversed(chain))
+    result = []
+    for origin, path in found:
+        result.append((origin, path, None))
+        for imported in re.findall(r'(?m)^\s*@(\S+)', path.read_text()):
+            target = (path.parent / imported).expanduser() if not imported.startswith('~') \
+                else Path(imported).expanduser()
+            result.append(('import', target, path))
+    return result
+
+
+def rule_paths(path):
+    text = path.read_text()
+    match = re.match(r'---\n(.*?)\n---\n', text, re.S)
+    if not match:
+        return []
+    return re.findall(r'^\s*-\s*["\']?([^"\'\n]+)', match.group(1), re.M)
+
+
+def cmd_context(args):
+    session = find_session(args.session)
+    registry = load_registry()
+    entry_by_id = {e['id']: name for name, e in registry['entrypoints'].items()}
+    sessions = all_sessions(True)
+    entry_by_uuid = {s.scan_header().first_uuid: entry_by_id[s.id] for s in sessions if s.id in entry_by_id}
+    kind, parent = classify(session, registry, entry_by_id, entry_by_uuid)
+    cwd = Path(session.cwd or ROOT)
+    memory_dir = session.project / 'memory'
+
+    loaded = []
+    reads, edits, memory_reads, memory_writes, skills = {}, {}, {}, {}, []
+    replies = 0
+    last_usage = None
+    for record in session.records():
+        kind_ = record.get('type')
+        if kind_ == 'attachment':
+            attachment = record.get('attachment', {})
+            if attachment.get('type') == 'instructions':
+                for item in attachment.get('files', []):
+                    loaded.append((item.get('type'), item.get('path'), len(item.get('content', '')),
+                                   record.get('timestamp')))
+            elif attachment.get('type') == 'nested_memory':
+                content = attachment.get('content', {})
+                text = content.get('content', '') if isinstance(content, dict) else str(content)
+                loaded.append(('Rule' if '/rules/' in attachment.get('path', '') else 'Nested',
+                               attachment.get('path'), len(text), record.get('timestamp')))
+        elif kind_ == 'assistant':
+            replies += 1
+            message = record.get('message', {})
+            if message.get('usage'):
+                last_usage = message['usage']
+            for block in message.get('content', []) if isinstance(message.get('content'), list) else []:
+                if block.get('type') != 'tool_use':
+                    continue
+                tool, data = block.get('name'), block.get('input', {})
+                target = data.get('file_path')
+                if tool == 'Skill':
+                    skills.append(data.get('skill'))
+                if not target:
+                    continue
+                inside_memory = str(target).startswith(str(memory_dir))
+                bucket = {('Read', True): memory_reads, ('Read', False): reads}.get(
+                    (tool, inside_memory))
+                if bucket is None and tool in ('Write', 'Edit', 'NotebookEdit'):
+                    bucket = memory_writes if inside_memory else edits
+                if bucket is not None:
+                    bucket[target] = bucket.get(target, 0) + 1
+
+    print(bold(f'Session {session.name or "(no name)"}') + dim(f'  {session.id}'))
+    kind_text = {'entrypoint': f'entrypoint {entry_by_id.get(session.id, "")}',
+                 'fork': f'fork of {parent}'}.get(kind, kind)
+    print(f'  kind        {kind_text}')
+    print(f'  started in  {short(cwd)}' + (f'  {dim(session.started)}' if session.started else ''))
+    print(f'  last write  {ago(session.mtime)}   state {color_state(state_of(session, running_sessions()))}')
+    print(f'  transcript  {short(session.path)}  {session.size / 1e6:.1f} MB, {replies} replies')
+    if last_usage:
+        context = sum(last_usage.get(k, 0) for k in
+                      ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
+        print(f'  context     {context / 1000:.1f}k tokens at the last reply')
+
+    print()
+    print(bold('Instructions loaded in the session') + dim('  (from the transcript)'))
+    if loaded:
+        width = max(len(t or '') for t, *_ in loaded)
+        for type_, path, chars, when in loaded:
+            print(f'  {(type_ or "?").ljust(width)}  {short(path)}  {dim(tokens(chars))}')
+    else:
+        print(dim('  none recorded (sessions run with -p do not record them)'))
+
+    print()
+    print(bold('Instructions a session started now would get'))
+    for origin, path, via in claude_md_chain(cwd):
+        exists = path.exists()
+        size = tokens(len(path.read_text())) if exists else style('missing', '31')
+        note = f' (imported by {short(via)})' if via else ''
+        print(f'  {origin:8}  {short(path)}  {dim(size)}{dim(note)}')
+    for origin, rules_dir in (('user', CLAUDE_HOME / 'rules'), ('rule', cwd / '.claude' / 'rules')):
+        for rule in sorted(rules_dir.glob('**/*.md')) if rules_dir.is_dir() else []:
+            paths = rule_paths(rule)
+            when = 'when reading ' + ', '.join(paths) if paths else 'always'
+            print(f'  {origin:8}  {short(rule)}  {dim(tokens(len(rule.read_text())))}  {dim(when)}')
+    index = memory_dir / 'MEMORY.md'
+    if index.exists():
+        print(f'  {"memory":8}  {short(index)}  {dim(tokens(len(index.read_text())))}  {dim("always (index)")}')
+        for line in index.read_text().splitlines():
+            match = re.match(r'-\s*\[(.+?)\]\((.+?)\)\s*[—-]?\s*(.*)', line)
+            if match:
+                title, file_name, hook = match.groups()
+                target = memory_dir / file_name
+                state = '' if target.exists() else style(' missing', '31')
+                print(f'  {"":8}    {title}{state}  {dim(file_name)}')
+
+    def show(title, files, limit=None):
+        if not files:
+            return
+        print()
+        print(bold(title))
+        items = sorted(files.items(), key=lambda item: -item[1])
+        for path, count in items[:limit]:
+            print(f'  {short(path)}' + (dim(f'  x{count}') if count > 1 else ''))
+        if limit and len(items) > limit:
+            print(dim(f'  ... {len(items) - limit} more (use --all)'))
+
+    limit = None if args.all else 15
+    show('Memory files read', memory_reads)
+    show('Memory files written', memory_writes)
+    show('Files read', reads, limit)
+    show('Files edited', edits, limit)
+    if skills:
+        print()
+        print(bold('Skills used') + f'  {", ".join(sorted(set(filter(None, skills))))}')
+
+
+# ----- main -----------------------------------------------------------------------------------
+
+def main():
+    parser = argparse.ArgumentParser(prog='ws claude', description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest='command', metavar='<command>')
+
+    sub = commands.add_parser('list', aliases=['ls'], help='list sessions: entrypoints, forks, state')
+    sub.add_argument('--stale', action='store_true', help='only stale and legacy sessions')
+    sub.set_defaults(func=cmd_list)
+
+    entry = commands.add_parser('entrypoint', aliases=['ep'], help='add, tag or remove entrypoints')
+    entry_commands = entry.add_subparsers(dest='entry_command', metavar='<action>', required=True)
+    sub = entry_commands.add_parser('add', help='create the entrypoint of a package ("workspace" for the workspace)')
+    sub.add_argument('package', help='package folder under src/, or "workspace"')
+    sub.add_argument('--name', help='entrypoint name (default: <workspace> or <workspace>/<package-with-dashes>, '
+                     '<workspace> being workspace.name of .ws/config)')
+    sub.add_argument('--session', help='register an existing session instead of creating one')
+    sub.set_defaults(func=cmd_entrypoint_add)
+    sub = entry_commands.add_parser('tag', help='set a tag that prefixes the names of its forks instead of its name')
+    sub.add_argument('name')
+    sub.add_argument('tag', help='e.g. tvw for threed_viewer_widget')
+    sub.set_defaults(func=cmd_entrypoint_tag)
+    sub = entry_commands.add_parser('remove', help='stop treating a session as an entrypoint')
+    sub.add_argument('name')
+    sub.set_defaults(func=cmd_entrypoint_remove)
+
+    sub = commands.add_parser('refresh', help='recreate entrypoints from the current files; record or list requests',
+                              description='Without arguments, lists the pending refresh requests.')
+    sub.add_argument('names', nargs='*', metavar='entrypoint', help='entrypoints to recreate, in parallel')
+    sub.add_argument('--request', metavar='REASON',
+                     help="record that an entrypoint (default: this session's) needs a refresh, and why")
+    sub.add_argument('--hook', action='store_true', help='SessionStart hook: tell a fork its entrypoint is stale')
+    sub.set_defaults(func=cmd_refresh)
+
+    sub = commands.add_parser('fork', help='start a session from an entrypoint, named <entrypoint>:<topic>',
+                              epilog='Arguments ws does not know are passed to claude (e.g. --model opus).')
+    sub.add_argument('entrypoint', help='e.g. robots-sim or robots-sim/renderer')
+    sub.add_argument('topic', help='short topic; the session is named <entrypoint>:<topic>, e.g. '
+                     'robots-sim/renderer:shadows (a topic that already has a colon is used as the '
+                     'whole name; an entrypoint with a tag names its forks <tag>:<topic>)')
+    sub.add_argument('--name', help='name the session (and its terminal) exactly this instead of <entrypoint>:<topic>')
+    sub.add_argument('--goal', help='one line: what the session is for (shown to the sessions running alongside)')
+    sub.add_argument('--paths', nargs='+', metavar='GLOB',
+                     help="the session's bounds, globs relative to the workspace root (default: the entrypoint's)")
+    sub.add_argument('--handoff', metavar='FILE',
+                     help='start from a handoff: its title is the goal and the first message tells it to follow it')
+    sub.set_defaults(func=cmd_fork)
+
+    sub = commands.add_parser('scope', help="show or set a session's goal and bounds (default: this session)")
+    sub.add_argument('session', nargs='?', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
+    sub.add_argument('--goal', help='one line: what the session is for')
+    paths = sub.add_mutually_exclusive_group()
+    paths.add_argument('--set-paths', nargs='+', metavar='GLOB',
+                       help='replace the bounds with these globs (relative to the workspace root)')
+    paths.add_argument('--reset-paths', action='store_true', help="go back to the entrypoint's bounds")
+    sub.add_argument('--paths', nargs='+', metavar='GLOB',
+                     help='add these globs (relative to the workspace root) to the bounds')
+    sub.add_argument('--drop-paths', nargs='+', metavar='GLOB', help='remove these globs from the bounds')
+    sub.add_argument('--done', action='store_true',
+                     help='the goal is reached: mark the session done and archive the handoff it started from '
+                     '(a new --goal clears it)')
+    sub.set_defaults(func=cmd_scope)
+
+    sub = commands.add_parser('peers', help='running sessions whose bounds overlap a session (default: this one)')
+    sub.add_argument('session', nargs='?', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
+    sub.add_argument('--hook', action='store_true', help='read a SessionStart/UserPromptSubmit hook event on stdin')
+    sub.set_defaults(func=cmd_peers)
+
+    sub = commands.add_parser('resume', help='resume a session by name, id or id prefix')
+    sub.add_argument('session')
+    sub.set_defaults(func=cmd_resume)
+
+    sub = commands.add_parser('context', help="show a session's instructions, memory and files, with sources")
+    sub.add_argument('session', help='name, id or id prefix')
+    sub.add_argument('--all', action='store_true', help='list every file, not only the top 15')
+    sub.set_defaults(func=cmd_context)
+
+    sub = commands.add_parser('rm', help='delete a session')
+    sub.add_argument('session')
+    sub.add_argument('-y', '--yes', action='store_true')
+    sub.set_defaults(func=cmd_remove)
+
+    sub = commands.add_parser('rename', help='rename an entrypoint or a fork (registry and transcript)')
+    sub.add_argument('old', help='name, id or id prefix')
+    sub.add_argument('new')
+    sub.set_defaults(func=cmd_rename)
+
+    sub = commands.add_parser(
+        'relocate', help="follow a moved workspace folder: Claude's project folder, transcripts, registry",
+        description='Run after moving a workspace folder, with none of its sessions running. Renames the Claude Code '
+        "project folder of the old root to the new root's (merging when it exists), rewrites the cwd of every "
+        "transcript record, and the absolute paths of the moved workspace's sessions.json (bounds, handoff).")
+    sub.add_argument('old_root', help='where the workspace was')
+    sub.add_argument('new_root', help='where it is now')
+    sub.add_argument('--dry-run', action='store_true', help='print what would change; change nothing')
+    sub.add_argument('--rename-sessions', action='store_true',
+                     help='also rename the sessions to <name>[/<package>][:<topic>], workspace.name from the new .ws/config')
+    sub.set_defaults(func=cmd_relocate)
+
+    sub = commands.add_parser('prune', help='delete stale forks and legacy sessions, or the done forks')
+    sub.add_argument('--days', type=int, default=14, help='stale after this many days (default 14)')
+    sub.add_argument('--done', action='store_true',
+                     help='delete instead the forks marked done (scope --done) that are no longer running')
+    sub.add_argument('-y', '--yes', action='store_true')
+    sub.set_defaults(func=cmd_prune)
+
+    if sys.argv[1:] == ['--ws-setup']:
+        if not shutil.which('claude'):
+            sys.exit('claude: the Claude Code CLI (claude) is not on PATH')
+        print('claude: Claude Code CLI found')
+        return
+
+    if NO_WORKSPACE and sys.argv[1:] and sys.argv[1] not in ('-h', '--help', 'relocate'):
+        sys.exit('ws claude: no active workspace (ws activate <name>, or ws -C <name> claude ...)')
+    args, extra = parser.parse_known_args()
+    if extra and args.command not in ('fork', 'resume'):
+        parser.error(f'unrecognized arguments: {" ".join(extra)}')
+    args.claude_args = [arg for arg in extra if arg != '--']
+    if not args.command:
+        parser.print_help()
+        return
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()

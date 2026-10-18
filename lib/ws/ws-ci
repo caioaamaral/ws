@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# ws: run the checks of the workspace and of the ws package
+#
+# Usage: ws ci [--all | --list | --live | --tooling | --since <file> | <job>...]
+# The workspace is the active one (or ws -C <name> ci); --tooling checks the ws package alone. See ci/README.md.
+
+set -euo pipefail
+
+exec "${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")}/ci/run" "$@"

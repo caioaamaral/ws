@@ -1,0 +1,14 @@
+# OS / editors
+.DS_Store
+*.swp
+*~
+.vscode/*
+!.vscode/extensions.json
+
+# Local-only
+*.local
+.env
+
+# Python
+__pycache__/
+*.pyc

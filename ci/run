@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# The checks of a workspace and of the shared tooling (`ws ci`): runs the jobs affected by what changed in the
+# workspace and in ~/ws, not the packages under src/, which have their own tests (skill autoproj:test).
+#
+#   ws ci                  jobs affected by files changed since the last passing run (default: --changed)
+#   ws ci --all            every job
+#   ws ci <job>...         these jobs (names: ws ci --list)
+#   ws ci --list           the jobs and the paths that trigger them (the file `triggers`)
+#   --live                 also run jobs that call Claude (a few cents, a minute or two)
+#   --since <file>         changed = newer than <file> instead of the stamp
+#   -C <name|path>         the workspace to check (default: ws -C, else the active one, else $CLAUDE_PROJECT_DIR)
+#   --tooling              check the ws package only, without a workspace (jobs marked `# scope: workspace` are skipped)
+#
+# The stamp (~/.local/state/ws/ci/<workspace>, or `tooling`) is written only when every selected job passes, so a
+# failure is retried next time. ~/ws/ci/run takes the same options without the CLI.
+
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+tool=$(cd "$here/.." && pwd)   # the ws package
+WS_HOME=${WS_HOME:-$HOME/ws}
+LIVE_JOBS=(live)
+# shellcheck source=../lib/ws/common.sh
+WS_TOOL=$tool source "$tool/lib/ws/common.sh"
+
+mode=changed live=0 since='' ws='' tooling=0 jobs=()
+while (($#)); do
+  case $1 in
+    --all) mode=all ;;
+    --changed) mode=changed ;;
+    --live) live=1 ;;
+    --since) since=${2:?--since needs a file}; shift ;;
+    -C|--ws) ws=${2:?$1 needs a workspace (a name or a path)}; shift ;;
+    --tooling) tooling=1 ;;
+    --list) mode=list ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "run: unknown option $1" >&2; exit 2 ;;
+    *) jobs+=("$1"); [[ $mode == list ]] || mode=named ;;
+  esac
+  shift
+done
+
+# The workspace under test: -C, else the one ws resolves (ws -C, WS_ACTIVE, CLAUDE_PROJECT_DIR); none with --tooling.
+root='' name=tooling kind=''
+if ((tooling)); then
+  :
+elif [[ -n $ws ]]; then
+  root=$(ws_find "$ws") || { echo "ws ci: no workspace '$ws' (see: ws ls)" >&2; exit 2; }
+elif ! root=$(ws_resolve); then
+  echo "ws ci: no active workspace (ws activate <name>, or ws -C <name> ci ...; --tooling checks the ws package alone)" >&2
+  exit 2
+fi
+if [[ -n $root ]]; then
+  name=$(ws_conf "$root" workspace.name)
+  name=${name:-$(basename "$root")}
+  kind=$(ws_conf "$root" workspace.kind)
+fi
+# Jobs get the workspace under test as WS_ROOT only: nothing that ws or ws-claude would resolve on its own, so a job
+# that forgets to sandbox a command cannot act on the real workspace.
+unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR
+export WS_ROOT=$root WS_HOME=$WS_HOME WS_TOOL=$tool CI_DIR=$here TESTS_DIR=$here WS_KIND=$kind WS_CI_TOOLING=$tooling
+state=${XDG_STATE_HOME:-$HOME/.local/state}/ws/ci
+stamp=$state/$name
+since=${since:-$stamp}
+
+# The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash.
+job_dirs=("$here/jobs")
+[[ -n $root && -d $root/ci/jobs && $root/ci != "$here" ]] && job_dirs+=("$root/ci/jobs")
+declare -A job_path=()
+for dir in "${job_dirs[@]}"; do
+  for script in "$dir"/*.sh; do
+    [[ -e $script ]] || continue
+    job=${script##*/}
+    job_path[${job%.sh}]=$script
+  done
+done
+
+# The triggers: pairs of (glob, jobs) from the file, comments and blank lines skipped.
+TRIGGERS=()
+while read -r glob rest; do
+  [[ -z $glob || $glob == \#* ]] && continue
+  ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
+  TRIGGERS+=("$glob" "${rest%%#*}")
+done <"$here/triggers"
+
+if [[ $mode == list ]]; then
+  echo "workspace: ${root:-none, the tooling only} ($name)"
+  for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do printf '%-32s %s\n' "${TRIGGERS[i]}" "${TRIGGERS[i + 1]}"; done
+  printf '%-32s %s\n' '(--live)' "${LIVE_JOBS[*]}"
+  echo "jobs: $(printf '%s\n' "${!job_path[@]}" | sort | tr '\n' ' ')"
+  exit 0
+fi
+
+changed_files() {
+  # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go;
+  # a report's sandbox and results/ do not), the tool's as ~ws/<path> (relative to the ws package).
+  if [[ ! -e $since ]]; then
+    echo '(no stamp: running every job)' >&2
+    return 1
+  fi
+  [[ -n $root ]] && (cd "$root" && find . \( -path ./src -o -path ./build -o -path ./install -o -path ./log -o -path ./.autoproj \
+      -o -path ./autoproj -o -path ./archived -o -path ./scratchpads -o -name .git -o -name out \
+      -o -name node_modules -o -name __pycache__ -o -path './repports/*/sandbox' -o -path './repports/*/results' \) \
+      -prune -o -type f -newer "$since" -print | sed 's|^\./||'
+   [[ src -nt $since ]] && echo src)
+  (cd "$tool" && {
+     find . -maxdepth 1 -type f -newer "$since"
+     for dir in bin lib scripts ci templates plugins doc; do
+       if [[ -d $dir ]]; then
+         find "$dir" \( -name .git -o -name out -o -name node_modules -o -name __pycache__ \) -prune \
+           -o -type f -newer "$since" -print
+       fi
+     done
+   } | sed 's|^\./||; s|^|~ws/|')
+}
+
+# The change list goes to the jobs as a file: in the environment, a list over 128 KiB (MAX_ARG_STRLEN) would stop
+# every command the runner starts with "Argument list too long".
+mkdir -p "$state" || exit 1
+changed_list=$(mktemp "$state/changed.XXXXXX") || exit 1
+trap 'rm -f "$changed_list"' EXIT
+declare -A selected=()
+select_all() { for job in "${!job_path[@]}"; do selected[$job]=1; done; }
+case $mode in
+  all) select_all ;;
+  named) for job in "${jobs[@]}"; do selected[$job]=1; done ;;
+  changed)
+    if files=$(changed_files); then
+      printf '%s\n' "$files" >"$changed_list" || exit 1
+      while IFS= read -r file; do
+        [[ -z $file ]] && continue
+        for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
+          # shellcheck disable=SC2053
+          [[ $file == ${TRIGGERS[i]} ]] && for job in ${TRIGGERS[i + 1]}; do selected[$job]=1; done
+        done
+      done <<<"$files"
+    else
+      select_all
+    fi ;;
+esac
+for job in "${LIVE_JOBS[@]}"; do
+  if ((live)); then selected[$job]=1; elif [[ $mode != named ]]; then unset "selected[$job]"; fi
+done
+export CHANGED_FILES_FILE=$changed_list
+
+echo "workspace: ${root:-none, the tooling only} ($name)"
+if ((${#selected[@]} == 0)); then
+  echo 'nothing changed since the last passing run'
+  exit 0
+fi
+
+# Guard: no job may change the real workspace's session registry or rules.
+guard() {
+  [[ -n $root ]] || return 0
+  { [[ -f $root/.claude/sessions.json ]] && md5sum "$root/.claude/sessions.json"
+    [[ -d $root/.claude/rules ]] && find "$root/.claude/rules" -type f -exec md5sum {} + | sort; } 2>/dev/null
+}
+guard_before=$(guard)
+
+# Fail closed: a selection that cannot be listed is a failure, never an empty run that "passed".
+mapfile -t order < <(printf '%s\n' "${!selected[@]}" | sort)
+if ((${#order[@]} != ${#selected[@]})); then
+  echo "ws ci: could not list the ${#selected[@]} selected jobs" >&2
+  exit 1
+fi
+
+failed=()
+for job in "${order[@]}"; do
+  script=${job_path[$job]:-}
+  if [[ -z $script || ! -x $script ]]; then
+    echo "== $job: no such job (ws ci --list)" >&2
+    failed+=("$job")
+    continue
+  fi
+  scope=$(sed -n '2,5s/^# scope: *//p' "$script" | head -1)
+  if ((tooling)) && [[ $scope == workspace ]]; then
+    echo "== $job: skipped (needs a workspace; --tooling)"
+    continue
+  fi
+  job_kind=$(sed -n '2,5s/^# kind: *//p' "$script" | head -1)
+  if [[ -n $job_kind && $job_kind != "${WS_KIND:-}" ]]; then
+    ((tooling)) && { echo "== $job: skipped (for $job_kind workspaces; --tooling)"; continue; }
+    echo "== $job: skipped (for $job_kind workspaces; this one is ${WS_KIND:-of no kind})"
+    continue
+  fi
+  echo "== $job"
+  if "$script"; then echo "   ok"; else echo "   FAILED"; failed+=("$job"); fi
+done
+
+if [[ $(guard) != "$guard_before" ]]; then
+  echo
+  echo "!! GUARD: a job changed $root/.claude/sessions.json or .claude/rules (a job is not sandboxed):" >&2
+  diff <(echo "$guard_before") <(guard) >&2
+  failed+=(guard)
+fi
+
+echo
+if ((${#failed[@]})); then
+  echo "failed: ${failed[*]}"
+  exit 1
+fi
+if [[ $mode != named ]]; then touch "$stamp"; fi
+echo "all passed: ${order[*]}"

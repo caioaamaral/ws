@@ -1,0 +1,194 @@
+# ws
+
+`ws` is a command line tool for a set of workspaces kept side by side under one folder, `~/ws`: it finds them,
+opens a shell in one, runs the checks of its setup, and manages the Claude Code sessions that work in it. The package
+also holds what those workspaces share: helper scripts, a workspace template, and the Claude Code plugins (skills and
+hooks) that every workspace enables.
+
+A workspace is any folder holding a `.ws/config` file. Each workspace builds its own way (autoproj, Unreal Engine with
+`unreal-dev`, or packages that each build alone); `ws` does not replace those tools, it gives every workspace the same
+layout, the same commands and the same Claude Code setup.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Package layout](#package-layout)
+- [Usage](#usage)
+  - [One active workspace per shell](#one-active-workspace-per-shell)
+  - [Commands](#commands)
+  - [Workspaces and groups](#workspaces-and-groups)
+  - [The prompt](#the-prompt)
+- [Development](#development)
+- [Docs](#docs)
+
+## Requirements
+
+- **Linux with bash**, `git` (it reads every config through `git config -f`) and Python 3
+  (`ws claude`, the linters, the hooks).
+- **Claude Code** for `ws claude` and the plugins; the rest of the tool works without it. On Linux, Claude Code
+  pastes images from the clipboard through `xclip` (X11) or `wl-paste` (Wayland, package `wl-clipboard`); without
+  one, a pasted screenshot reads "No image found in clipboard" (`sudo apt install xclip`).
+- **Optional:** the Mermaid CLI (`mmdc`) for `lint-mermaid` and `render-mermaid` ([scripts](scripts/README.md)),
+  VS Code for `ws ide`.
+
+> [!IMPORTANT]
+> The workspaces live in `$WS_HOME`, `~/ws` by default, and the package is linked from there: `~/ws/bin`, `~/ws/lib`,
+> `~/ws/scripts`, `~/ws/ci`, `~/ws/templates`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
+> and documents name those `~/ws/...` paths, so the links must exist (see [Quick start](#quick-start)).
+
+## Quick start
+
+Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
+
+```sh
+for d in bin lib scripts ci templates doc; do ln -s "$PWD/$d" ~/ws/$d; done
+mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
+~/ws/bin/ws setup        # links ws, its completion and the lint-* commands into ~/.local/bin
+ws ls                    # the workspaces it finds
+```
+
+`ws setup` says what it linked, and a second run changes nothing:
+
+- **`~/.local/bin/ws`:** `ws` on `PATH` (Ubuntu's `~/.profile` adds `~/.local/bin`).
+- **`~/.local/share/bash-completion/completions/ws` and `wcd`:** the completion, loaded the first time `ws <TAB>` is
+  pressed.
+- **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
+  the skills use.
+
+`ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
+it.
+
+## Package layout
+
+```text
+ws/
+├── README.md               # what it is, how to use it, layout
+├── CHANGELOG.rst           # notable changes per version
+├── bin/ws                  # the command: options, then one executable per command
+├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-new...), common.sh, the bash completion
+├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
+├── ci/                     # ws ci: the runner, the triggers, the jobs
+├── templates/workspace/    # the skeleton ws new copies
+├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
+├── doc/                    # how it works, the Claude Code setup, the document formats, the ADRs
+├── .editorconfig           # editor formatting rules: UTF-8, LF, indentation
+└── .github/                # PR template + issue forms (bug, enhancement)
+```
+
+## Usage
+
+### One active workspace per shell
+
+`ws activate <name>` opens a new interactive bash in the workspace: it sources `~/.bashrc`, then the workspace's
+`env.sh`, exports `WS_ACTIVE`, `WS_ROOT` and `WS_NAME`, and stays in the current folder (`--root` goes to the
+workspace root). Leaving it (`exit`, Ctrl-D, `deactivate`) is the deactivation, because the parent shell never saw
+the workspace's environment. `ws activate <other>` from inside replaces the shell: shells do not nest.
+
+Workspace commands act on the active workspace and fail outside one, with a line saying how to pick one.
+`ws -C <name|path> <command>` acts on another without activating it, like `git -C`; scripts, hooks and the checks use
+it. In a Claude Code session and its hooks, the workspace is `$CLAUDE_PROJECT_DIR` when it holds a `.ws/config`.
+Nothing is guessed from the current folder, so a command never acts on a workspace by accident.
+
+### Commands
+
+`ws <command>` runs the executable `lib/ws/ws-<command>`, the way git runs its subcommands. `ws help` lists the
+commands that can run where you are, and the completion offers the same.
+
+Anywhere:
+
+| Command | Does |
+| --- | --- |
+| `ws ls` | Every workspace it finds: name, kind, group, path, which one is active. |
+| `ws activate [--root] <name\|path>` | A shell in the workspace, as above; a path names the deepest workspace holding it, so `ws activate .` works from any folder inside one. |
+| `ws exec <name> <command> [args...]` | One command in the workspace's environment, from any shell; the folder stays and the exit status is the command's. |
+| `ws new <group>/<name> --kind <kind>` | A workspace from [the template](templates/workspace/README.md); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
+| `ws ide [<name>]` | Opens the workspace in VS Code, through its `<name>.code-workspace` when it has one. |
+| `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
+| `ws setup [wcd]` | The links of [Quick start](#quick-start); `wcd` prints the function. |
+
+In a workspace (active, or named with `-C`):
+
+| Command | Does |
+| --- | --- |
+| `wcd [<name>] [<folder>]` | A shell function: `cd` to a workspace's root or a folder in it. |
+| `ws deactivate` | Leaves the activated shell. |
+| `ws config [--local] ...` | The workspace's `.ws/config`, through `git config -f`; `workspace.root` and `workspace.active` are computed. |
+| `ws manifest ...` | The packages linked in `packages/`, the workspace's working set (`list`, `available`, `add`, `remove`, `sync`). |
+| `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes ([Claude Code in the workspaces](doc/claude-code.md)). |
+| `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
+| `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package (`--all`, `--list`, `--live`). |
+
+Commands that were removed print what replaces them, for example `ws root` (now `ws config workspace.root`) and
+`ws test` (now `ws ci`).
+
+### Workspaces and groups
+
+A workspace is a folder holding `.ws/config`, in git's config format:
+
+```ini
+[workspace]
+	name = robots-sim     ; session names: robots-sim, robots-sim/<package>, robots-sim:<topic>
+	kind = unreal-dev     ; autoproj | unreal-dev | packages
+	group = robots        ; the folder ~/ws/<group>/ that holds it
+```
+
+```sh
+ws config workspace.root                          # the root (computed)
+ws -C robots-sim config --list                    # another workspace's settings
+ws config --global --add ws.search '~/other/*/'   # where else to find workspaces
+```
+
+**Groups:** the workspaces of one project sit together in `~/ws/<group>/`; a group of one workspace can sit directly
+in `~/ws/`. By default `ws` searches `~/ws/*/` and `~/ws/*/*/`; `ws.search` in the global config replaces
+that list.
+
+**Kinds:** `autoproj` and `unreal-dev` workspaces have a buildconf and an `env.sh`; in a `packages` workspace each
+package in `src/<package>/` builds on its own, with no shared environment. Each workspace has its own `README.md`,
+`CLAUDE.md`, `.ws/`, `.claude/`, and its `plans/`, `issues/`, `prs/`, `repports/`, `scratchpads/` and `archived/`
+([the document formats](doc/workspace-content.md)).
+
+**Manifest:** `.ws/manifest` lists the packages linked in `packages/`, one section each:
+
+```ini
+[package "renderer"]
+	path = src/renderer
+```
+
+### The prompt
+
+`ws` puts no code in the prompt: its contract with the dotfiles is environment variables only. An activated shell
+(`ws activate`, `ws exec`) exports:
+
+| Variable | Value |
+| --- | --- |
+| `WS_ACTIVE` | The workspace root; what workspace commands read. |
+| `WS_ROOT` | The same root, for scripts and `env.sh`. |
+| `WS_NAME` | `workspace.name`, what a prompt shows. |
+
+A prompt formats them, for example `robots-sim:plans$`. `ws` leaves `PS1` alone, except once when the shell starts: a
+`PS1` that uses neither `WS_NAME` nor `__ws_ps1` gets `(name) ` in front.
+
+## Development
+
+The tool has no build. Its tests are the checks of `ws ci`; with the links of [Quick start](#quick-start) in place:
+
+```sh
+ci/run --tooling --all                         # every check of this package, without a workspace
+ws -C <workspace> ci --all                     # the same plus the checks of one workspace
+claude plugin validate --strict plugins/ws     # a plugin, after editing a skill or a hook
+plugins/ws/hooks/test-git-gh.sh                # after editing the git hook
+lint-markdown README.md doc                    # the documents
+```
+
+Run from a clone, the checks test that clone (`WS_TOOL`, the folder they run from) against the workspaces in
+`$WS_HOME` ([How it works](doc/architecture.md#two-folders-the-tool-and-the-workspaces)).
+
+## Docs
+
+- [Changelog](CHANGELOG.rst)
+- [Architecture](doc/architecture.md): how the command, the checks and the plugins fit together.
+- [Claude Code in the workspaces](doc/claude-code.md): sessions, entrypoints and forks, peers, plugins, hooks.
+- [Workspace content](doc/workspace-content.md): how issues, plans, ADRs and PR drafts are written.
+- [Decision records](doc/adr/README.md)
+- [Scripts](scripts/README.md) and [ci](ci/README.md)

@@ -1,0 +1,40 @@
+{
+  "description": "git/gh steering before Bash calls (git-gh.py); peers and refresh requests of the session (ws claude)",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/git-gh.py"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook || true"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude refresh --hook || true"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook || true"
+          }
+        ]
+      }
+    ]
+  }
+}

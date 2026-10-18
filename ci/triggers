@@ -1,0 +1,36 @@
+# Paths that trigger jobs: the `on: paths:` of the pipeline. One line each:
+#
+#   <glob> <job> [<job>...]
+#
+# A glob is a bash pattern (`*` also matches `/`). Without a prefix it is relative to the workspace under test
+# ($WS_ROOT); with `~ws/` it is relative to the ws package (WS_TOOL). A changed file runs every job of every line it
+# matches. `ws ci --list` prints this table; `ws ci --tooling` uses only the `~ws/` lines.
+
+# The workspace under test
+*.md                        markdown
+CLAUDE.md                   claude-md
+.ws/*                       cli housekeeping
+.claude/hooks/*             hooks settings
+.claude/settings.json       settings hooks
+.claude/plugins/*           plugins claude-md
+.claude/rules/*             rules
+src                         rules
+.claude/sessions.json       cli peers
+repports/*.sh               reports
+repports/*.py               reports
+ci/*                        self
+
+# The tooling shared by every workspace (the ws package)
+~ws/*.md                    markdown
+~ws/bin/*                   cli completion scripts
+~ws/lib/ws/*                cli completion peers
+~ws/lib/ws/common.sh        new housekeeping relocate
+~ws/lib/ws/ws-housekeeping  housekeeping
+~ws/lib/ws/ws-claude        relocate
+~ws/lib/ws/ws-new         new
+~ws/templates/*             new
+~ws/scripts/linters/*       markdown
+~ws/plugins/*               plugins claude-md
+~ws/plugins/ws/hooks/*      hooks settings
+~ws/ci/*                    self
+~ws/scripts/*               scripts

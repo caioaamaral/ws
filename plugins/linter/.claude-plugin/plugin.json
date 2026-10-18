@@ -1,0 +1,13 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "linter",
+  "version": "0.2.0",
+  "description": "Checks for workspace documents: markdown links and structure, mermaid diagrams (linter:<skill>)",
+  "author": {
+    "name": "caioaamaral",
+    "email": "caioaamaral@gmail.com"
+  },
+  "skills": [
+    "./skills/"
+  ]
+}

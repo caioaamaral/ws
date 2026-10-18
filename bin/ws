@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# ws: command line tool for the workspaces under ~/ws.
+#
+# Usage: ws [-C <workspace>] <command> [args...]
+#        ws help
+#
+# A shell has at most one active workspace (`ws activate <name>` opens a shell in it), and workspace commands act on
+# it: the workspace named by -C (a name or a path, like git -C), else $WS_ACTIVE (an activated shell, ws exec), else
+# $CLAUDE_PROJECT_DIR when it holds .ws/config (Claude Code sessions and their hooks). Nothing else: no guess from the
+# current folder. A workspace is a folder holding .ws/config.
+# Each command is the executable lib/ws/ws-<command>; its second line ("# ws: <summary>") is what `ws help` shows.
+# `ws setup <command>` runs a command's one-time setup (`ws-<command> --ws-setup`) and records it; a command whose
+# file holds the line "# ws-needs-setup" runs only once set up.
+
+set -euo pipefail
+
+# WS_TOOL: where the tool's files are (this package, found through the links); WS_HOME: where the workspaces are.
+WS_TOOL=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+WS_HOME=${WS_HOME:-$HOME/ws}
+export WS_TOOL WS_HOME
+
+LIB="$WS_TOOL/lib/ws"
+# shellcheck source=../lib/ws/common.sh
+. "$LIB/common.sh"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}"
+INSTALLED="$STATE/ws/installed"
+PROG=$(basename "$0")
+
+ANYWHERE=(ls activate exec new setup ide config help)
+IN_WORKSPACE=(deactivate claude manifest config housekeeping ci ide)
+
+# Commands that are gone: one line naming the replacement, exit 2.
+removed() {
+  local message
+  case $1 in
+    init) message="removed: nothing goes in ~/.bashrc any more; 'ws setup' installs ws and its completion" ;;
+    cd) message="removed: use wcd [<name>] [<folder>] (defined in activated shells; 'ws setup wcd' prints it)" ;;
+    update) message="removed: update sources with aup or unreal-dev vcs update; check the layout with 'ws housekeeping'" ;;
+    test) message="renamed: use 'ws ci'" ;;
+    lint) message="removed: use lint-markdown or lint-mermaid ('ws setup' links them)" ;;
+    mermaid) message="removed: use lint-mermaid or render-mermaid ('ws setup' links them)" ;;
+    packages) message="renamed: use 'ws manifest'" ;;
+    enter) message="removed: use 'ws activate <name>'" ;;
+    root) message="removed: use 'ws config workspace.root' (another workspace: ws -C <name> config workspace.root)" ;;
+    *) return 1 ;;
+  esac
+  echo "$PROG $1: $message" >&2
+  exit 2
+}
+
+summary() {
+  case $1 in
+    setup) echo "install ws, its completion and the lint links; a command's one-time setup; 'setup wcd' prints wcd" ;;
+    help) echo "this help" ;;
+    *) [[ -f $LIB/ws-$1 ]] && sed -n '2s/^# ws: //p' "$LIB/ws-$1" ;;
+  esac
+}
+
+exists() {  # a builtin of this file, or an executable lib/ws/ws-<name>
+  [[ $1 == setup || $1 == help || -x $LIB/ws-$1 ]]
+}
+
+is_setup() {
+  [[ -f $INSTALLED ]] && grep -qx "$1" "$INSTALLED"
+}
+
+needs_setup() {
+  grep -qx '# ws-needs-setup' "$1"
+}
+
+has_setup() {
+  [[ -x $LIB/ws-$1 ]] && grep -q -- '--ws-setup' "$LIB/ws-$1"
+}
+
+print_commands() {  # print_commands <name>...: the ones that exist, with their summary
+  local command
+  for command in "$@"; do
+    exists "$command" || continue
+    printf '  %-13s %s\n' "$command" "$(summary "$command")"
+  done
+}
+
+usage() {
+  local root
+  if root=$(ws_resolve); then
+    echo "$(ws_conf "$root" workspace.name) ($(ws_conf "$root" workspace.kind)) at ${root/#$HOME/\~}"
+    echo
+    echo "usage: $PROG [-C <workspace>] <command> [args...]"
+    echo
+    echo "commands:"
+    print_commands ls activate exec new setup
+    print_commands deactivate claude manifest config housekeeping ci ide help
+  else
+    echo "usage: $PROG [-C <workspace>] <command> [args...]"
+    echo
+    echo "commands:"
+    print_commands ls activate exec new setup
+    printf '  %-13s %s\n' "config" "--global: the settings of ws itself (~/.config/ws/config)"
+    printf '  %-13s %s\n' "ide <name>" "$(summary ide)"
+    print_commands help
+    echo
+    echo "in a workspace (ws activate <name>, or -C <name>): $(printf '%s\n' "${IN_WORKSPACE[@]}" |
+      while read -r c; do exists "$c" && echo "$c"; done | paste -sd, | sed 's/,/, /g')"
+  fi
+  echo
+  echo "Run '$PROG <command> --help' for a command's options."
+}
+
+link() {  # link <target> <link>: make or fix a symlink, saying what it did
+  local target=$1 path=$2
+  if [[ -L $path && $(readlink "$path") == "$target" ]]; then
+    echo "  ok      ${path/#$HOME/\~}"
+  elif [[ -e $path && ! -L $path ]]; then
+    echo "  skip    ${path/#$HOME/\~} (a file, not a link: remove it to let ws setup make the link)" >&2
+  else
+    mkdir -p "$(dirname "$path")"
+    ln -sfn "$target" "$path"
+    echo "  link    ${path/#$HOME/\~} -> ${target/#$HOME/\~}"
+  fi
+}
+
+install_links() {
+  local bin=${XDG_BIN_HOME:-$HOME/.local/bin}
+  local completions=${BASH_COMPLETION_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion}/completions
+  local command
+  echo "$PROG setup: links"
+  link "$WS_TOOL/bin/ws" "$bin/ws"
+  for command in ws wcd; do link "$WS_TOOL/lib/ws/completion.bash" "$completions/$command"; done
+  link "$WS_TOOL/scripts/linters/markdown.py" "$bin/lint-markdown"
+  link "$WS_TOOL/scripts/linters/mermaid.sh" "$bin/lint-mermaid"
+  link "$WS_TOOL/scripts/render/mermaid.sh" "$bin/render-mermaid"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) echo "  note    ${bin/#$HOME/\~} is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)" ;;
+  esac
+}
+
+setup_command() {
+  local command=$1
+  exists "$command" && [[ -x $LIB/ws-$command ]] || { echo "$PROG setup: no command '$command'" >&2; exit 2; }
+  if has_setup "$command"; then
+    "$LIB/ws-$command" --ws-setup
+  fi
+  mkdir -p "$(dirname "$INSTALLED")"
+  [[ -f $INSTALLED ]] && grep -qx "$command" "$INSTALLED" || echo "$command" >>"$INSTALLED"
+  echo "$PROG setup: '$command' set up"
+}
+
+setup() {
+  if [[ $# -eq 0 ]]; then
+    install_links
+    local command pending=()
+    for command in "$LIB"/ws-*; do
+      command=${command##*/ws-}
+      has_setup "$command" && ! is_setup "$command" && pending+=("$command")
+    done
+    if ((${#pending[@]})); then
+      echo "one-time setups not done yet: ${pending[*]} (run: $PROG setup <command>)"
+    fi
+    return
+  fi
+  case $1 in
+    -h|--help)
+      echo "usage: $PROG setup              install the ws link, its completion and the lint-* links (idempotent)"
+      echo "       $PROG setup <command>... a command's one-time setup"
+      echo "       $PROG setup wcd          print the wcd shell function, for your dotfiles"
+      return ;;
+    wcd) ws_wcd_function ws; return ;;
+  esac
+  local command
+  for command in "$@"; do setup_command "$command"; done
+}
+
+# Options before the command: -C <workspace>.
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -C)
+      [[ $# -ge 2 && -n $2 ]] || { echo "$PROG: -C needs a workspace (a name or a path)" >&2; exit 2; }
+      WS_TARGET=$(ws_find "$2") || { echo "$PROG: no workspace '$2' (see: $PROG ls)" >&2; exit 2; }
+      export WS_TARGET
+      shift 2 ;;
+    -C*) set -- -C "${1#-C}" "${@:2}" ;;
+    *) break ;;
+  esac
+done
+
+command=${1:-help}
+[[ $# -gt 0 ]] && shift
+export WS_COMMAND=$command
+
+case $command in
+  help|-h|--help) usage ;;
+  setup) setup "$@" ;;
+  init|root|cd|update|test|lint|mermaid|packages|enter) removed "$command" ;;
+  *)
+    if ! [[ $command =~ ^[a-z][a-z0-9-]*$ ]] || ! exists "$command"; then
+      echo "$PROG: no command '$command' (see: $PROG help)" >&2
+      exit 2
+    fi
+    path=$LIB/ws-$command
+    if needs_setup "$path" && ! is_setup "$command"; then
+      echo "$PROG: '$command' is not set up; run: $PROG setup $command" >&2
+      exit 2
+    fi
+    exec "$path" "$@"
+    ;;
+esac
