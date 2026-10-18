@@ -3,7 +3,7 @@
 # into a temporary data folder as ws bootstrap installs it) into a temporary instance (no plugins), with the kind's
 # files only (.ws/config and .ws/manifest, no .ws.conf), every placeholder filled, no file overwritten on a second
 # run, a git repository whose .gitignore tracks the workspace-only files, [source] for --source, and the workspace
-# listed in the instance, the allow rules written (ws_allow_rules). Kind packages: no env.sh, no COLCON_IGNORE, the template's folders still made. Also: names
+# listed in the instance, the settings written (ws_settings). Kind packages: no env.sh, no COLCON_IGNORE, the template's folders still made. Also: names
 # and groups checked, a name the instance knows refused, --kind instance from the template instance/.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
