@@ -12,3 +12,4 @@ Never delete a record: a later record supersedes it and links back to it.
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-git-permissions-hook.md) | A PreToolUse hook decides read-only git and gh commands, not wildcard allow rules | Accepted |
+| [0002](0002-tool-data-in-ws-folder.md) | Inside a workspace, a tool keeps its data in `.ws/<tool>/`, and `ws setup` tells the tool the folder name | Accepted |

@@ -26,8 +26,8 @@ command and the Claude Code setup described in the [tooling README](../../README
 ws new {{group}}/{{name}} --kind {{kind}} --buildconf {{buildconf}} --branch {{branch}}
 ```
 
-creates this folder from the template (`~/ws/templates/workspace/`) and prints the bootstrap commands, to run by
-hand:
+creates this folder from the template `workspace/` (the one `ws setup` installed) and prints the bootstrap commands,
+to run by hand:
 
 {{/autoproj,unreal-dev}}
 {{#packages}}
@@ -35,9 +35,9 @@ hand:
 ws new {{group}}/{{name}} --kind packages
 ```
 
-creates this folder from the template (`~/ws/templates/workspace/`). There is nothing to bootstrap: no buildconf,
-no `env.sh`. Each package in `src/<package>/` is a git repository that builds on its own, as its README says;
-clone one there, or scaffold it with the workspace's own scripts.
+creates this folder from the template `workspace/` (the one `ws setup` installed). There is nothing to bootstrap:
+no buildconf, no `env.sh`. Each package in `src/<package>/` is a git repository that builds on its own, as its
+README says; clone one there, or scaffold it with the workspace's own scripts.
 {{/packages}}
 {{#autoproj}}
 ```sh

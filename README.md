@@ -18,6 +18,8 @@ layout, the same commands and the same Claude Code setup.
   - [One active workspace per shell](#one-active-workspace-per-shell)
   - [Commands](#commands)
   - [Workspaces and groups](#workspaces-and-groups)
+  - [Roles and templates](#roles-and-templates)
+  - [Writing and moving documents](#writing-and-moving-documents)
   - [The prompt](#the-prompt)
 - [Development](#development)
 - [Docs](#docs)
@@ -30,11 +32,13 @@ layout, the same commands and the same Claude Code setup.
   pastes images from the clipboard through `xclip` (X11) or `wl-paste` (Wayland, package `wl-clipboard`); without
   one, a pasted screenshot reads "No image found in clipboard" (`sudo apt install xclip`).
 - **Optional:** the Mermaid CLI (`mmdc`) for `lint-mermaid` and `render-mermaid` ([scripts](scripts/README.md)),
-  VS Code for `ws ide`.
+  VS Code for `ws ide`, `mdquill` (with `kinds --json`) for `ws document write`,
+  [mdtrack](https://github.com/caioaamaral/mdtrack) and [mdtrailer](https://github.com/caioaamaral/mdtrailer) for
+  trackable files (`ws document`, `lint-markdown`).
 
 > [!IMPORTANT]
 > The workspaces live in `$WS_HOME`, `~/ws` by default, and the package is linked from there: `~/ws/bin`, `~/ws/lib`,
-> `~/ws/scripts`, `~/ws/ci`, `~/ws/templates`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
+> `~/ws/scripts`, `~/ws/ci`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
 > and documents name those `~/ws/...` paths, so the links must exist (see [Quick start](#quick-start)).
 
 ## Quick start
@@ -42,9 +46,10 @@ layout, the same commands and the same Claude Code setup.
 Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 
 ```sh
-for d in bin lib scripts ci templates doc; do ln -s "$PWD/$d" ~/ws/$d; done
+for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
-~/ws/bin/ws setup        # links ws, its completion and the lint-* commands into ~/.local/bin
+~/ws/bin/ws setup        # links ws, its completion and the lint-* commands; installs the built-in templates;
+                         # sets up trackable files and mdquill
 ws ls                    # the workspaces it finds
 ```
 
@@ -55,6 +60,14 @@ ws ls                    # the workspaces it finds
   pressed.
 - **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
   the skills use.
+- **`~/.local/share/ws/templates/`:** a copy of the package's `templates/`, the built-in templates `ws` reads (see
+  [Roles and templates](#roles-and-templates)); a new `ws setup` replaces it after an update.
+- **git's drivers for trackable files:** in each repository that holds a `*.trailer.md`, packages excluded (see
+  [Writing and moving documents](#writing-and-moving-documents)); run `ws setup` again after cloning such a
+  repository.
+- **`.ws/mdquill` in mdquill's `[lookup] dirs`:** so `mdquill` finds the kinds of a workspace and of the instance
+  in their `.ws/mdquill/` alone; and in `~/ws/.ws/mdquill/config`, the guards that send `mdquill write` of a plan or
+  a report to `ws document write`.
 
 `ws setup wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell always has
 it.
@@ -69,7 +82,7 @@ ws/
 ├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-new...), common.sh, the bash completion
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
-├── templates/workspace/    # the skeleton ws new copies
+├── templates/workspace/    # the built-in skeleton ws new copies, installed by ws setup
 ├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
 ├── doc/                    # how it works, the Claude Code setup, the document formats, the ADRs
 ├── .editorconfig           # editor formatting rules: UTF-8, LF, indentation
@@ -102,9 +115,11 @@ Anywhere:
 | `ws ls` | Every workspace it finds: name, kind, group, path, which one is active. |
 | `ws activate [--root] <name\|path>` | A shell in the workspace, as above; a path names the deepest workspace holding it, so `ws activate .` works from any folder inside one. |
 | `ws exec <name> <command> [args...]` | One command in the workspace's environment, from any shell; the folder stays and the exit status is the command's. |
-| `ws new <group>/<name> --kind <kind>` | A workspace from [the template](templates/workspace/README.md); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
+| `ws new <group>/<name> --kind <kind>` | A workspace from the template `workspace/` ([the built-in](templates/workspace/README.md), unless the instance has its own); installs the plugins and prints the bootstrap commands (`--buildconf`, `--branch`, `--path`, `--dry-run`). |
 | `ws ide [<name>]` | Opens the workspace in VS Code, through its `<name>.code-workspace` when it has one. |
 | `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
+| `ws document write <role> <name>` | A new document in the active workspace, placed as its role says (`--kind`, `--package`, `--title`, `-n`) ([Writing and moving documents](#writing-and-moving-documents)). |
+| `ws document mv [-n] <old> <new>` | Moves a document, file or folder, and rewrites every link to it in every workspace and the instance. |
 | `ws setup [wcd]` | The links of [Quick start](#quick-start); `wcd` prints the function. |
 
 In a workspace (active, or named with `-C`):
@@ -154,6 +169,89 @@ package in `src/<package>/` builds on its own, with no shared environment. Each 
 [package "renderer"]
 	path = src/renderer
 ```
+
+### Roles and templates
+
+A **role** says how one kind of document is placed in the workspaces: where it goes, which kind of document it is,
+whether it is one file or a folder made from a template. Roles are the instance's data, in `~/ws/.ws/config` (the
+**instance** is `~/ws` itself, the folder that holds the workspaces), so another instance can place its documents
+otherwise:
+
+```ini
+[lookup]
+    scope = document        ; whose roles apply: the workspace the document goes in (or session: where it started)
+    order = inner-first     ; the workspace's role or template before the instance's (or instance-first)
+[role "plan"]
+    path = plans/<package>/<name>/
+    kind = plan             ; the kind written in the document's frontmatter
+    shape = folder          ; folder (from the template plan/) or file
+    track = true            ; a trackable file, <name>.trailer.md
+    final = false           ; true: a workspace may add keys to the role, not replace it
+```
+
+A workspace may add roles, or replace a role's keys, in its own `.ws/config`. A workspace with
+`workspace.isolated = true` reads nothing of the instance.
+
+A role's **template** is the folder a document of that role starts from. `ws` looks for `templates/<role>/` in three
+places, in the order `lookup.order` gives (a `final` role skips the workspace's):
+
+- **The workspace's:** `<workspace>/templates/<role>/`, for a workspace that places a document its own way.
+- **The instance's:** `~/ws/templates/<role>/`, a real folder of the instance, never touched by an install.
+- **The built-ins:** `~/.local/share/ws/templates/<role>/`, the package's `templates/` that `ws setup` installs;
+  today only `workspace/`, the skeleton `ws new` copies. `ws` never reads a template from the package's source.
+
+### Writing and moving documents
+
+`ws document write` starts a document where its role puts it, so no one places plans or reports by hand:
+
+```sh
+ws document write report grip --package arm --kind check   # experiments/arm/grip/, from the template report/
+ws document write issue slow-grip --package arm            # issues/arm/0003-slow-grip.md, the next number
+```
+
+- **The place:** the role's `path`, with `<package>`, `<name>`, `<branch>` and `<number>` (the next free one)
+  filled in. A document that exists is never written over.
+- **The files:** a file role is one file; a folder role copies its template, `{{name}}` filled in.
+- **The content:** each file whose frontmatter names a kind is written by `mdquill write`, which prints the
+  guidelines to write it in; `ws` shows them once, at the end. `--kind` replaces the role's own kind with one that
+  extends it, such as a `check` report.
+- **Checked first:** every kind is looked up before anything is made, so a missing kind leaves nothing half done.
+- **Trackable:** a `<name>.trailer.md` of the template, or a file role with `track = true`, gets `mdtrack init`.
+- **mdquill's kinds:** `ws setup` adds `.ws/mdquill` to mdquill's `[lookup] dirs`, so mdquill finds the kinds of
+  `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. With
+  `lookup.order = instance-first`, or an isolated workspace, `ws` passes the scopes in that order instead.
+- **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws setup` writes
+  `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
+  plan, a report), so `mdquill write report` alone refuses and names `ws document write`: started that way, the
+  document would miss its folder, its template's other files and `mdtrack init`. mdquill applies the guard to the
+  kinds that extend one too (a `check` report). The other kinds (an ADR, a package's README) stay open.
+
+Documents link to each other across the workspaces, so moving one by hand breaks every link to it. `ws document mv`
+moves it and fixes them:
+
+```sh
+ws document mv -n plans/arm/plan.md plans/arm/plan/plan.trailer.md   # what would change
+ws document mv repports/arm/grip experiments/arm/                    # a folder, into experiments/arm/grip
+```
+
+- **Every link follows:** links to the document, or to a file inside a moved folder, are rewritten in the markdown of
+  every workspace and of the instance, relative or `~/` alike. Paths are compared at their real place, since the
+  instance shows workspace documents through links. Links in code stay as written.
+- **The moved files keep their links:** a file that changes depth gets its own relative links rewritten.
+- **git keeps the history:** a file git tracks moves with `git mv`.
+- **To `<name>.trailer.md`:** a plain `.md` moved to a trackable name becomes a trackable file, through
+  [mdtrack](https://github.com/caioaamaral/mdtrack)'s `init`; without `mdtrack` installed the move is refused.
+- **Not searched:** the packages (`<workspace>/src/`), which never link to workspace documents, and the scratchpads.
+
+A trackable file carries its history in a trailer after its last line. Two git settings keep that trailer out of the
+way, and `ws setup` writes both in each repository that holds such a file:
+
+- **Diffs without the trailer:** a diff driver whose `textconv` is `mdtrailer cat`, so `git diff` and `git log -p`
+  show the document alone. Hosted pull requests ignore it and show the trailer's lines.
+- **Merges that keep both histories:** `mdtrack git-setup`'s merge driver, which replays the other branch's rounds
+  instead of a conflict in the history.
+
+`lint-markdown` reads a trackable file the same way, through `mdtrailer cat`, so the trailer is never linted.
 
 ### The prompt
 

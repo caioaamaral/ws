@@ -11,15 +11,32 @@
 #   ws_require [<cmd>]         sets WS_TARGET (not exported) from ws_resolve, or fails with the "no active workspace" line
 #   ws_base_env_save/_restore  the environment from before any workspace, for `ws activate` (below)
 #   ws_wcd_function <ws>       prints the wcd shell function
+#   ws_instance_conf <key>     a key of the instance's config, $WS_HOME/.ws/config; empty when unset
+#   ws_lookup scope|order      the instance's lookup policy (lookup.scope, lookup.order), with its defaults
+#   ws_containing <dir>        prints the workspace holding <dir> (walking up), not the instance; fails when none
+#   ws_scope_root <dir>        the workspace whose roles and templates apply to a document going in <dir>, by
+#                              lookup.scope: the one holding <dir>, or the session's (ws_resolve); fails when none
+#   ws_roles [<ws>]            the role names, of the instance and of workspace <ws>, one per line
+#   ws_role_get <role> <key> [<ws>]  a key of a role: the workspace's or the instance's, by lookup.order and final
+#   ws_template_dirs <role> [<ws>]   the template folders of a role, the one that wins first: <ws>/templates/<role>,
+#                              $WS_HOME/templates/<role> (by lookup.order and final), then the built-in
+#   ws_template <role> [<ws>]  the first of those folders that exists; fails when none
 #
 # A folder is a workspace iff it holds .ws/config (git-config format: workspace.name, workspace.kind,
 # workspace.group). WS_TOOL is where the tool's files are (bin/, lib/, scripts/, ci/, templates/, plugins/); WS_HOME
 # (default ~/ws) is where the workspaces are, searched by default (<WS_HOME>/*/ and <WS_HOME>/*/*/). The global config
 # is ${XDG_CONFIG_HOME:-~/.config}/ws/config.
+#
+# The instance is WS_HOME itself; its .ws/config holds the roles ([role "<name>"]: path, kind, shape, track, final) and
+# the lookup policy ([lookup] scope = document|session, order = inner-first|instance-first). A workspace may add roles
+# or replace a role's keys in its own .ws/config, except for a role the instance marks final, which it only extends
+# (keys the instance leaves unset). A workspace with workspace.isolated = true reads nothing of the instance. The
+# built-in templates are those `ws setup` installs into WS_DATA/templates; ws never reads them from WS_TOOL.
 
 WS_TOOL=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")")}
 WS_HOME=${WS_HOME:-$HOME/ws}
 WS_GLOBAL_CONFIG=${WS_GLOBAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ws/config}
+WS_DATA=${WS_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/ws}
 
 ws_is_workspace() {
   [[ -f $1/.ws/config ]]
@@ -97,6 +114,80 @@ ws_require() {
   unset WS_TARGET
   echo "ws $cmd: no active workspace (ws activate <name>, or ws -C <name> $cmd ...)" >&2
   return 2
+}
+
+ws_instance_conf() {
+  ws_conf "$WS_HOME" "$1"
+}
+
+_ws_isolated() {  # _ws_isolated <ws>: true when <ws> is set and reads nothing of the instance
+  [[ -n ${1:-} && $(ws_conf "$1" workspace.isolated) == true ]]
+}
+
+ws_lookup() {  # ws_lookup scope|order [<ws>]
+  local value=
+  _ws_isolated "${2:-}" || value=$(ws_instance_conf "lookup.$1")
+  case $1 in
+    scope) echo "${value:-document}" ;;
+    order) echo "${value:-inner-first}" ;;
+  esac
+}
+
+ws_containing() {
+  local dir home
+  dir=$(realpath -m "$1") home=$(realpath -m "$WS_HOME")
+  while [[ $dir != / && $dir != "$home" ]]; do
+    if ws_is_workspace "$dir"; then echo "$dir"; return 0; fi
+    dir=$(dirname "$dir")
+  done
+  return 1
+}
+
+ws_scope_root() {
+  if [[ $(ws_lookup scope) == session ]]; then ws_resolve; else ws_containing "$1"; fi
+}
+
+ws_roles() {  # ws_roles [<ws>]
+  local ws=${1:-} file
+  local files=()
+  _ws_isolated "$ws" || files+=("$WS_HOME/.ws/config")
+  [[ -n $ws && $(realpath -m "$ws") != $(realpath -m "$WS_HOME") ]] && files+=("$ws/.ws/config")
+  for file in "${files[@]}"; do
+    [[ -f $file ]] || continue
+    git config -f "$file" --name-only --get-regexp '^role\..*\.' 2>/dev/null | sed 's/^role\.//; s/\.[^.]*$//'
+  done | awk '!seen[$0]++'
+}
+
+_ws_instance_first() {  # _ws_instance_first <role> <ws>: true when the instance's layer comes before the workspace's
+  [[ $(ws_instance_conf "role.$1.final") == true || $(ws_lookup order "$2") == instance-first ]]
+}
+
+ws_role_get() {  # ws_role_get <role> <key> [<ws>]
+  local role=$1 key=$2 ws=${3:-} inner='' outer=''
+  if [[ -n $ws && $(realpath -m "$ws") != $(realpath -m "$WS_HOME") ]]; then inner=$(ws_conf "$ws" "role.$role.$key"); fi
+  _ws_isolated "$ws" || outer=$(ws_instance_conf "role.$role.$key")
+  if [[ -n $outer ]] && _ws_instance_first "$role" "$ws"; then echo "$outer"; else echo "${inner:-$outer}"; fi
+}
+
+ws_template_dirs() {  # ws_template_dirs <role> [<ws>]
+  local role=$1 ws=${2:-} inner='' outer=''
+  [[ -n $ws && $(realpath -m "$ws") != $(realpath -m "$WS_HOME") ]] && inner=$ws/templates/$role
+  _ws_isolated "$ws" || outer=$WS_HOME/templates/$role
+  if [[ -n $outer ]] && _ws_instance_first "$role" "$ws"; then
+    [[ $(ws_instance_conf "role.$role.final") == true ]] && inner=
+    printf '%s\n' "$outer" ${inner:+"$inner"}
+  else
+    printf '%s\n' ${inner:+"$inner"} ${outer:+"$outer"}
+  fi
+  echo "$WS_DATA/templates/$role"
+}
+
+ws_template() {  # ws_template <role> [<ws>]
+  local dir
+  while IFS= read -r dir; do
+    [[ -d $dir ]] && { echo "$dir"; return 0; }
+  done < <(ws_template_dirs "$@")
+  return 1
 }
 
 # The environment from before any workspace: the first `ws activate` saves it (WS_BASE_ENV, a file of NUL-separated
