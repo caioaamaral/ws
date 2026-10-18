@@ -27,6 +27,7 @@ root = mc.ROOT
 if str(root) != os.path.normpath(os.environ['WS_TARGET']):
     sys.exit(f'   FAIL: ws-claude resolved {root}, not the sandbox: stopping before it writes anything')
 failures = []
+mc.search_globs = lambda: []  # no real workspace: the checks below set their own
 
 
 def check(ok, what):
@@ -87,6 +88,31 @@ names = [p['name'] for p in mc.peers_of('f-bare', registry)]
 check(names == ['pkg:goal', 'ws:full', 'ws:other'], f'a ws fork sees every fork, no entrypoint, no stranger (got {names})')
 text, _ = mc.describe_peers('f-bare', registry)
 check('goal: docs work' in text and 'bounds: docs/**' in text, 'peer lines carry goal and bounds')
+
+# --- a workspace nested in this one (the instance holds them all): its files are outside this one's bounds
+inner = root / 'inner'
+check(not mc.overlap([f'{root}/**'], [f'{inner}/**'], [inner]), 'nested: ** leaves the nested workspace out')
+check(mc.overlap([f'{root}/**'], [f'{root}/CLAUDE.md'], [inner]), "nested: ** still covers the outer's own files")
+check(mc.overlap([f'{inner}/x/**'], [f'{inner}/x/a.md'], [inner]), 'nested: a bound named inside it still overlaps')
+(inner / '.ws').mkdir(parents=True)
+(inner / '.ws' / 'config').write_text('[workspace]\n\tname = inner\n\tgroup = g\n')
+search_globs, mc.search_globs = mc.search_globs, lambda: [f'{root}/', f'{root}/*/']
+running['n-bare'] = {'cwd': str(inner), 'status': 'busy'}
+names = [p['name'] for p in mc.peers_of('f-bare', registry)]
+check('n-bare' not in names, f'nested: a session of a nested workspace outside the group is no peer (got {names})')
+(root / '.ws' / 'config').write_text('[workspace]\n\tname = ws\n\tgroup = g\n')
+(inner / '.claude').mkdir()
+(inner / '.claude' / 'sessions.json').write_text(json.dumps({'entrypoints': {}, 'forks': {
+    'n-bare': {'name': 'inner:bare'},
+    'n-out': {'name': 'inner:out', 'goal': 'outer file', 'paths': [f'{root}/CLAUDE.md']}}}))
+running['n-out'] = {'cwd': str(inner), 'status': 'busy'}
+names = [p['name'] for p in mc.peers_of('f-bare', registry)]
+check('inner:bare' not in names, f'nested: the ** of each side does not overlap (got {names})')
+check('inner:out' in names, f"nested: a nested session bound to the outer's file is a peer (got {names})")
+for sid in ('n-bare', 'n-out'):
+    running.pop(sid)
+mc.search_globs = search_globs
+(root / '.ws' / 'config').write_text('[workspace]\n\tname = ws\n')
 
 
 def hook(session, event):

@@ -55,6 +55,21 @@ hkp >/dev/null
 [[ -L $p/packages/tool ]] || fail 'kind packages: housekeeping syncs packages/'
 [[ -n $(find "$p" -name COLCON_IGNORE) ]] && fail 'kind packages: housekeeping wrote a COLCON_IGNORE'
 out=$(hkp --check) || fail "kind packages: --check of a clean workspace exits 0 ($out)"
+
+# isolated: the instance's CLAUDE.md and rules go in claudeMdExcludes, the user's own entries stay; turned off, they go
+local_settings=$p/.claude/settings.local.json
+git config -f "$p/.ws/config" workspace.isolated true
+mkdir -p "$p/.claude" && printf '{"claudeMdExcludes": ["/elsewhere/CLAUDE.md"], "x": 1}\n' >"$local_settings"
+out=$(hkp --check); grep -q 'isolated, but the instance still loads' <<<"$out" || fail 'isolated: --check finds the instance loading'
+hkp >/dev/null
+excludes=$(python3 -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1]))["claudeMdExcludes"]))' "$local_settings")
+[[ $excludes == "/elsewhere/CLAUDE.md $sandbox/ws/CLAUDE.md $sandbox/ws/.claude/rules/**" ]] ||
+  fail "isolated: claudeMdExcludes written by real path, the user's kept (got $excludes)"
+out=$(hkp --check) || fail "isolated: --check after a run exits 0 ($out)"
+git config -f "$p/.ws/config" --unset workspace.isolated
+hkp >/dev/null
+[[ $(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["claudeMdExcludes"], d["x"])' "$local_settings") == "['/elsewhere/CLAUDE.md'] 1" ]] ||
+  fail 'not isolated: only the instance entries removed'
 # A posted PR draft is found by its file name when its frontmatter has no branch (a fake gh answers for feat-a).
 git -C "$p/src/tool" init -q && git -C "$p/src/tool" remote add origin https://github.com/someone/tool.git
 mkdir -p "$p/prs/tool" "$sandbox/bin"
@@ -64,5 +79,5 @@ chmod +x "$sandbox/bin/gh"
 out=$(env -i HOME="$sandbox" PATH="$sandbox/bin:/usr/bin:/bin" "$ws" -C "$p" housekeeping --check 2>&1)
 grep -q 'prs/tool/feat-a.md: its PR is posted (https://github.com/someone/tool/pull/7): archive the draft' <<<"$out" ||
   fail "a posted draft without branch: in its frontmatter is found by its file name, and archived ($out)"
-((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE), the reported problems, a clean workspace and kind packages checked'
+((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE, claudeMdExcludes), the reported problems, a clean workspace, kind packages, isolated and a posted draft checked'
 exit $status
