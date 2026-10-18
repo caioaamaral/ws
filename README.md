@@ -148,8 +148,8 @@ A workspace is a folder holding `.ws/config`, in git's config format:
 ```ini
 [workspace]
 	name = robots-sim     ; session names: robots-sim, robots-sim/<package>, robots-sim:<topic>
-	kind = unreal-dev     ; autoproj | unreal-dev | packages
-	group = robots        ; the folder ~/ws/<group>/ that holds it
+	kind = unreal-dev     ; autoproj | unreal-dev | packages | instance
+	group = robots        ; the folder ~/ws/<group>/ that holds it (none for a workspace alone)
 ```
 
 ```sh
@@ -158,12 +158,19 @@ ws -C robots-sim config --list                    # another workspace's settings
 ws config --global --add ws.search '~/other/*/'   # where else to find workspaces
 ```
 
-**Groups:** the workspaces of one project sit together in `~/ws/<group>/`; a group of one workspace can sit directly
-in `~/ws/`. By default `ws` searches `~/ws/*/` and `~/ws/*/*/`; `ws.search` in the global config replaces
-that list.
+**Groups:** the workspaces of one project sit together in `~/ws/<group>/`; a workspace alone has no group and sits
+directly in `~/ws/`. By default `ws` searches `~/ws/` itself, `~/ws/*/` and `~/ws/*/*/`; `ws.search` in the global
+config replaces that list.
+
+**The instance:** `~/ws` itself is a workspace of kind `instance` (its `.ws/config` names it, for example `hub-1`):
+it holds the others, so its sessions, its checks (`ws ci`) and its housekeeping leave the workspaces nested in it
+out. A workspace with `workspace.isolated = true` ignores the instance: `ws` reads nothing of it for that workspace,
+and `ws housekeeping` lists the instance's `CLAUDE.md` and rules in the workspace's
+`.claude/settings.local.json` (`claudeMdExcludes`), so its sessions load none of them.
 
 **Kinds:** `autoproj` and `unreal-dev` workspaces have a buildconf and an `env.sh`; in a `packages` workspace each
-package in `src/<package>/` builds on its own, with no shared environment. Each workspace has its own `README.md`,
+package in `src/<package>/` builds on its own, with no shared environment; `instance` is the folder that holds them
+all. Each workspace has its own `README.md`,
 `CLAUDE.md`, `.ws/`, `.claude/`, and its `plans/`, `issues/`, `prs/`, `repports/`, `scratchpads/` and `archived/`
 ([the document formats](doc/workspace-content.md)).
 
