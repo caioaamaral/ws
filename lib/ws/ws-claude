@@ -10,7 +10,9 @@ workspace entrypoint is <workspace>, a package's is <workspace>/<package>, and t
 """
 
 import argparse
+import contextlib
 import datetime as dt
+import fcntl
 import glob
 import hashlib
 import json
@@ -112,36 +114,82 @@ def ago(timestamp):
 
 # ----- registry -------------------------------------------------------------------------------
 
-def load_registry():
-    if REGISTRY.exists():
-        return json.loads(REGISTRY.read_text())
-    return {'entrypoints': {}, 'forks': {}}
+def load_registry(path=None):
+    path = path or REGISTRY
+    text = path.read_text() if path.exists() else ''
+    # Empty only for the moment between registry_lock creating it and its first save.
+    return json.loads(text) if text.strip() else {'entrypoints': {}, 'forks': {}}
 
 
-def save_registry(registry):
-    REGISTRY.write_text(json.dumps(registry, indent=2, sort_keys=True) + '\n')
+def save_registry(registry, path=None):
+    """Writes the registry, then the events queued for the change it saves (queue_event). In place, never by a
+    rename: registry_lock holds its lock on this file."""
+    (path or REGISTRY).write_text(json.dumps(registry, indent=2, sort_keys=True) + '\n')
+    flush_events()
+
+
+REGISTRY_LOCKS = {}
+
+
+@contextlib.contextmanager
+def registry_lock(path=None):
+    """Serializes the load-change-save of a registry across processes (every running session's prompt hook syncs
+    the names at once), and is reentrant within one. The lock is on the registry file itself, opened for reading,
+    so it adds no file to the workspace and works where the file cannot be written."""
+    path = Path(path or REGISTRY)
+    held = REGISTRY_LOCKS.get(path)
+    if held:
+        held[1] += 1
+    else:
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        stream = path.open('r')
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        held = REGISTRY_LOCKS[path] = [stream, 1]
+    try:
+        yield
+    finally:
+        held[1] -= 1
+        if not held[1]:
+            del REGISTRY_LOCKS[path]
+            held[0].close()
 
 
 # --- Events for claude-metrics: one JSON line per `ws claude` event in <ws>/metrics/raw/ws/<UTC day>.jsonl, the
 # workspace the command acts on. One append, of one line; a failure to write never fails the command.
 
-METRICS_EVENTS_DIR = ROOT / 'metrics' / 'raw' / 'ws'
-
-
-def metrics_event(event, **fields):
-    """Appends one event; fields that do not apply (None, empty) are left out."""
+def metrics_event(event, root=None, **fields):
+    """Appends one event to the events of `root` (the workspace acted on, ROOT by default); fields that do not apply
+    (None, empty) are left out."""
     try:
+        root = Path(root or ROOT)
         now = dt.datetime.now(dt.timezone.utc)
-        line = {'time': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'event': event, 'workspace': workspace_name()}
+        line = {'time': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'event': event, 'workspace': workspace_name(root)}
         line.update({key: value for key, value in fields.items() if value not in (None, '', [])})
-        METRICS_EVENTS_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(METRICS_EVENTS_DIR / f'{now:%Y-%m-%d}.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        folder = root / 'metrics' / 'raw' / 'ws'
+        folder.mkdir(parents=True, exist_ok=True)
+        fd = os.open(folder / f'{now:%Y-%m-%d}.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         try:
             os.write(fd, (json.dumps(line, ensure_ascii=False) + '\n').encode())
         finally:
             os.close(fd)
     except Exception:  # noqa: BLE001 - the metrics never stop a command
         pass
+
+
+QUEUED_EVENTS = []
+
+
+def queue_event(event, root=None, **fields):
+    """An event of a registry change, written once save_registry has saved it: never for a change that failed."""
+    QUEUED_EVENTS.append((event, root, fields))
+
+
+def flush_events():
+    while QUEUED_EVENTS:
+        event, root, fields = QUEUED_EVENTS.pop(0)
+        metrics_event(event, root, **fields)
 
 
 def blob_hash(path):
@@ -1184,9 +1232,14 @@ def cmd_entrypoint_add(args):
         session_id = find_session(args.session).id
     else:
         session_id = run_setup(name, setup_prompt(name, package))
-    registry['entrypoints'][name] = {
-        'id': session_id, 'scope': package, 'created': dt.datetime.now().isoformat(timespec='seconds')}
-    save_registry(registry)
+    # Not held over the setup, which takes minutes: loaded again under the lock.
+    with registry_lock():
+        registry = load_registry()
+        if name in registry['entrypoints']:
+            sys.exit(f'ws claude: entrypoint {name} was added meanwhile; session {session_id} is not one')
+        registry['entrypoints'][name] = {
+            'id': session_id, 'scope': package, 'created': dt.datetime.now().isoformat(timespec='seconds')}
+        save_registry(registry)
     print(f'entrypoint {bold(name)} -> {session_id}')
 
 
@@ -1218,13 +1271,14 @@ def refresh_entrypoints(names):
                 results[name] = job.result()
             except SystemExit as error:
                 print(style(str(error), '31'), file=sys.stderr)
-    registry = load_registry()
     for name, new_id in results.items():
-        entry = registry['entrypoints'][name]
-        old = sessions.get(entry['id'])
-        entry.update(id=new_id, created=dt.datetime.now().isoformat(timespec='seconds'))
-        answered = entry.pop('refresh_requests', [])
-        save_registry(registry)
+        with registry_lock():
+            registry = load_registry()
+            entry = registry['entrypoints'][name]
+            old = sessions.get(entry['id'])
+            entry.update(id=new_id, created=dt.datetime.now().isoformat(timespec='seconds'))
+            answered = entry.pop('refresh_requests', [])
+            save_registry(registry)
         metrics_event('refresh', session=new_id, name=name, entrypoint=name, old_session=old.id if old else None)
         if old:
             delete_session(old)
@@ -1260,7 +1314,11 @@ def cmd_refresh(args):
 def refresh_request(names, reason):
     if len(names) > 1:
         sys.exit('ws claude: --request takes at most one entrypoint')
-    registry = load_registry()
+    with registry_lock():
+        refresh_request_locked(names, reason, load_registry())
+
+
+def refresh_request_locked(names, reason, registry):
     session_id = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
     fork = registry['forks'].get(session_id, {})
     name = names[0] if names else fork.get('entrypoint')
@@ -1304,11 +1362,12 @@ def list_requests():
 
 
 def cmd_entrypoint_remove(args):
-    registry = load_registry()
-    entry = registry['entrypoints'].pop(args.name, None)
-    if not entry:
-        sys.exit(f'ws claude: no entrypoint {args.name}')
-    save_registry(registry)
+    with registry_lock():
+        registry = load_registry()
+        entry = registry['entrypoints'].pop(args.name, None)
+        if not entry:
+            sys.exit(f'ws claude: no entrypoint {args.name}')
+        save_registry(registry)
     print(f'{args.name} is no longer an entrypoint (session {entry["id"][:8]} kept)')
 
 
@@ -1386,9 +1445,6 @@ def cmd_fork(args):
     # open an interactive Claude Code in its own place. --start overrides; setups never get here.
     if inside_session() and not args.start:
         return fork_request(args, name, goal, handoff, entry, registry)
-    for sid in unstarted:
-        del registry['forks'][sid]
-        print(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
     if entry.get('refresh_requests'):
         print(style(describe_requests(args.entrypoint, entry['refresh_requests']), '33'))
         if confirm('refresh it before forking?'):
@@ -1411,13 +1467,25 @@ def cmd_fork(args):
         fork['handoff'] = short_rel(handoff)
     if args.prompt:
         fork['prompt'] = args.prompt
-    registry['forks'][session_id] = fork
-    save_registry(registry)
+    with registry_lock():
+        # Loaded again under the lock: another command may have saved since (or the refresh above).
+        registry = load_registry()
+        unstarted = {sid for sid, other in unstarted_forks(registry).items() if other.get('name') == name}
+        if name in {other.get('name') for sid, other in registry['forks'].items() if sid not in unstarted}:
+            sys.exit(f'ws claude: a session named {name} was made meanwhile; resume it with: ws claude resume {name}')
+        for sid in unstarted:
+            del registry['forks'][sid]
+            queue_event('rm', session=sid, name=name, started=False)
+            print(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
+        registry['forks'][session_id] = fork
+        save_registry(registry)
+    # The handoff's version as written, before ws marks it started (which changes it).
+    handoff_version = blob_hash(handoff) if handoff else None
     if handoff:
         mark_handoff_started(handoff)
     # The fork copies its entrypoint's transcript as it is now: those lines are inherited, the rest its own.
     metrics_event('fork', session=session_id, name=name, entrypoint=args.entrypoint, entrypoint_session=entry['id'],
-                  handoff=short_rel(handoff) if handoff else None, handoff_version=blob_hash(handoff) if handoff else None,
+                  handoff=short_rel(handoff) if handoff else None, handoff_version=handoff_version,
                   goal=goal, paths=args.paths, inherited_lines=line_count(PROJECT_DIR / f"{entry['id']}.jsonl"))
     os.chdir(ROOT)
     sys.stdout.flush()
@@ -1756,6 +1824,24 @@ def refused_name(registry, session_id, name):
 def sync_names(registry):
     """A fork renamed with /rename keeps its old name in the registry: take the live one, and move its brief, when
     the name is valid and free. Saves when one changed; returns {session id: why its new name was refused}."""
+    running = running_sessions()
+    # Most prompts have no rename to take: those leave the lock alone.
+    if not any((fork := registry['forks'].get(sid)) and live_name(info) and fork.get('name') != live_name(info)
+               for sid, info in running.items()):
+        return {}
+    try:
+        with registry_lock():
+            # Loaded again under the lock: another session's hook may have taken the same /rename meanwhile.
+            registry.clear()
+            registry.update(load_registry())
+            return sync_names_locked(registry)
+    except OSError:  # a registry that cannot be written: the rename waits, the hook still speaks
+        registry.clear()
+        registry.update(load_registry())
+        return {}
+
+
+def sync_names_locked(registry):
     changed, refused = False, {}
     for session_id, info in running_sessions().items():
         fork, name = registry['forks'].get(session_id), live_name(info)
@@ -1771,7 +1857,7 @@ def sync_names(registry):
             move_brief(old, name)
             move_requests(old, name)
         fork['name'] = name
-        metrics_event('rename', session=session_id, name=name, old_name=old, kind='fork')
+        queue_event('rename', session=session_id, name=name, old_name=old, kind='fork')
         changed = True
     if changed:
         save_registry(registry)
@@ -1781,17 +1867,21 @@ def sync_names(registry):
 def export_name(session_id, registry):
     """Gives the session's shell commands its name, WS_SESSION_NAME, which mdtrack and mdnotes (0.2.0 on) sign with:
     Claude Code runs the file $CLAUDE_ENV_FILE, which a SessionStart hook appends to, ahead of the session's shell
-    commands. Written again only when the name changed (a /rename, or a `ws claude rename` seen at the next prompt)."""
+    commands. Claude Code gives the file to SessionStart hooks only (2.1.303), so a /rename or a `ws claude rename`
+    reaches the shell commands at the session's next start; the line is written again only when the name changed."""
     env_file, fork = os.environ.get('CLAUDE_ENV_FILE'), registry['forks'].get(session_id)
-    if not env_file or not fork:
+    # A fork without a name (a plain session that ran `scope`) exports none: mdtrack then signs as it would unset.
+    if not env_file or not fork or not fork.get('name'):
         return
     line = f"export WS_SESSION_NAME={shlex.quote(fork['name'])}\n"
     try:
         with open(env_file, 'a+') as f:
             f.seek(0)
-            said = [l for l in f if l.startswith('export WS_SESSION_NAME=')]
+            text = f.read()
+            said = [l + '\n' for l in text.splitlines() if l.startswith('export WS_SESSION_NAME=')]
             if not said or said[-1] != line:
-                f.write(line)
+                # Another hook's last line may lack its newline: the export goes on a line of its own.
+                f.write(('\n' if text and not text.endswith('\n') else '') + line)
     except OSError:
         pass
 
@@ -1848,7 +1938,11 @@ def cmd_peers(args):
 
 
 def cmd_scope(args):
-    registry = load_registry()
+    with registry_lock():
+        scope_locked(args, load_registry())
+
+
+def scope_locked(args, registry):
     if args.session:
         session = find_session(args.session)
         session_id = session.id
@@ -1990,7 +2084,7 @@ def brief_stem(name):
 
 
 def brief_path(name, root=None):
-    return ((root / '.ws' / 'agents' / 'briefs') if root else BRIEFS_DIR) / f'{brief_stem(name)}.json'
+    return ((Path(root) / '.ws' / 'agents' / 'briefs') if root else BRIEFS_DIR) / f'{brief_stem(name)}.json'
 
 
 def brief_now():
@@ -2285,12 +2379,13 @@ def move_brief(old, new, root=None):
 
 
 def cmd_entrypoint_tag(args):
-    registry = load_registry()
-    entry = registry['entrypoints'].get(args.name)
-    if not entry:
-        sys.exit(f'ws claude: no entrypoint {args.name}')
-    entry['tag'] = args.tag
-    save_registry(registry)
+    with registry_lock():
+        registry = load_registry()
+        entry = registry['entrypoints'].get(args.name)
+        if not entry:
+            sys.exit(f'ws claude: no entrypoint {args.name}')
+        entry['tag'] = args.tag
+        save_registry(registry)
     print(f'forks of {args.name} are named {args.tag}:<topic>')
 
 
@@ -2316,6 +2411,16 @@ def unstarted_fork(key, registry):
     return (matches[0], unstarted[matches[0]]) if len(matches) == 1 else None
 
 
+def drop_forks(session_ids):
+    """Removes forks from the registry, loaded again under the lock: the caller's copy may be old by now (a confirm
+    waited for the user). Saving it writes the events queued for them."""
+    with registry_lock():
+        registry = load_registry()
+        for sid in session_ids:
+            registry['forks'].pop(sid, None)
+        save_registry(registry)
+
+
 def cmd_remove(args):
     registry = load_registry()
     # A fork quit before its first message has only its registry entry: removing it drops that entry, nothing else.
@@ -2327,9 +2432,8 @@ def cmd_remove(args):
         name = fork.get('name') or 'no name'
         if not args.yes and not confirm(f'drop {sid[:8]} ({name}), a fork never started?'):
             sys.exit('aborted')
-        registry['forks'].pop(sid, None)
-        save_registry(registry)
-        metrics_event('rm', session=sid, name=fork.get('name'), started=False)
+        queue_event('rm', session=sid, name=fork.get('name'), started=False)
+        drop_forks([sid])
         print(f'dropped {sid[:8]} ({name}), never started: registry entry only')
         return
     session = find_session(args.session)
@@ -2340,9 +2444,8 @@ def cmd_remove(args):
     if not args.yes and not confirm(f'delete {session.id[:8]} ({session.name or "no name"})?'):
         sys.exit('aborted')
     delete_session(session)
-    registry['forks'].pop(session.id, None)
-    save_registry(registry)
-    metrics_event('rm', session=session.id, name=session.name)
+    queue_event('rm', session=session.id, name=session.name)
+    drop_forks([session.id])
     print(f'deleted {session.id[:8]}')
 
 
@@ -2368,16 +2471,16 @@ def cmd_prune(args):
         print(f'  {sid[:8]}  {fork.get("name") or "(no name)":36} never started (registry only)')
     if not args.yes and not confirm(f'delete these {len(victims) + len(unstarted)} sessions?'):
         sys.exit('aborted')
-    for sid in unstarted:
-        registry['forks'].pop(sid, None)
+    for sid, fork in unstarted.items():
+        queue_event('rm', session=sid, name=fork.get('name'), started=False)
     for session in victims:
         delete_session(session)
-        registry['forks'].pop(session.id, None)
+        queue_event('rm', session=session.id, name=session.name, pruned='legacy' if session.legacy else 'stale')
     for project in {s.project for s in victims if s.legacy}:
         if not any(project.glob('*.jsonl')):
             shutil.rmtree(project)
             print(f'removed {short(project)}')
-    save_registry(registry)
+    drop_forks(list(unstarted) + [session.id for session in victims])
     print(f'deleted {len(victims) + len(unstarted)} sessions')
 
 
@@ -2397,11 +2500,11 @@ def prune_done(registry, entry_ids, running, yes):
         print(f'  {sid[:8]}  {fork.get("name") or "(no name)":36} done {fork.get("done", "?")}')
     if not yes and not confirm(f'delete these {len(done)} sessions?'):
         sys.exit('aborted')
-    for sid in done:
+    for sid, fork in done.items():
         if sid in sessions:
             delete_session(sessions[sid])
-        registry['forks'].pop(sid, None)
-    save_registry(registry)
+        queue_event('rm', session=sid, name=fork.get('name'), pruned='done')
+    drop_forks(list(done))
     print(f'deleted {len(done)} sessions')
 
 
@@ -2456,7 +2559,7 @@ def resolve_name(registry, folder, key):
     return ('fork' if fork else 'session'), session.id, (fork or {}).get('name') or session.name
 
 
-def rename_session(registry, folder, old, new, running, dry_run=False):
+def rename_session(registry, folder, old, new, running, dry_run=False, root=None):
     """Renames in `registry` (the caller saves it) and in the transcript under `folder`; returns what it did."""
     kind, session_id, current = resolve_name(registry, folder, old)
     if not new or new.strip() != new:
@@ -2476,9 +2579,9 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
                     fork['entrypoint'] = new
         elif kind == 'fork':
             registry['forks'][session_id]['name'] = new
-        moved_brief = move_brief(current, new)
-        move_requests(current, new)
-        metrics_event('rename', session=session_id, name=new, old_name=current, kind=kind)
+        moved_brief = move_brief(current, new, root)
+        move_requests(current, new, root)
+        queue_event('rename', root, session=session_id, name=new, old_name=current, kind=kind)
     else:
         moved_brief = None
     transcript = Path(folder) / f'{session_id}.jsonl'
@@ -2492,9 +2595,10 @@ def rename_session(registry, folder, old, new, running, dry_run=False):
 
 
 def cmd_rename(args):
-    registry = load_registry()
-    print(rename_session(registry, PROJECT_DIR, args.old, args.new, running_sessions()))
-    save_registry(registry)
+    with registry_lock():
+        registry = load_registry()
+        print(rename_session(registry, PROJECT_DIR, args.old, args.new, running_sessions()))
+        save_registry(registry)
 
 
 def under(value, root):
@@ -2634,7 +2738,13 @@ def cmd_relocate(args):
     if not registry_file.is_file():
         print(f'no registry {registry_file}')
         return
-    registry = json.loads(registry_file.read_text())
+    with registry_lock(registry_file):
+        relocate_registry(args, registry_file, old, new, folder, running, dry, prefix)
+    QUEUED_EVENTS.clear()
+
+
+def relocate_registry(args, registry_file, old, new, folder, running, dry, prefix):
+    registry = load_registry(registry_file)
     for group in ('entrypoints', 'forks'):
         for key, item in registry.get(group, {}).items():
             label = item.get('name') or key
@@ -2657,13 +2767,13 @@ def cmd_relocate(args):
         mapping = rename_map(registry, name)
         for old_name, new_name in mapping.items():
             try:
-                print(prefix + rename_session(registry, folder, old_name, new_name, running, dry))
+                print(prefix + rename_session(registry, folder, old_name, new_name, running, dry, root=new))
             except SystemExit as error:
                 print(style(f'{prefix}{old_name}: skipped, {error}', '33'))
         if not mapping:
             print('sessions: already named in the scheme')
     if not dry:
-        registry_file.write_text(json.dumps(registry, indent=2, sort_keys=True) + '\n')
+        save_registry(registry, registry_file)
 
 
 # ----- context --------------------------------------------------------------------------------
