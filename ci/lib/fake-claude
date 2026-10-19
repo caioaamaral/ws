@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stands in for the claude CLI: a setup run (-p) answers like `claude -p --output-format json`; anything else (a fork
-# or a resume, which ws claude execs) prints its arguments.
+# or a resume, which ws claude execs) prints its arguments, after the MCP handshake it was given, if any.
 case " $* " in
   *" -p "*) sleep "${FAKE_CLAUDE_DELAY:-0}"; echo "{\"session_id\": \"$(uuidgen)\", \"result\": \"ready\"}" ;;
-  *) echo "fake claude $*" ;;
+  *) echo "fake claude ${MCP_PROTOCOL_NEGOTIATION:+[MCP_PROTOCOL_NEGOTIATION=$MCP_PROTOCOL_NEGOTIATION] }$*" ;;
 esac

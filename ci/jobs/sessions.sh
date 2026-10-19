@@ -6,7 +6,9 @@
 # ones deleted, a fork whose goal is done told to decide); `fork --prompt`, `--print`, and the handoff written instead
 # of starting Claude from inside a session, whole at once (`ws claude handoff`, `--start`, setups, `fork --handoff`
 # marking it started); `rm` of a fork never started; the events for claude-metrics in <ws>/metrics/raw/ws/ (fork with
-# the lines it inherits, scope, done, rename, resume, rm).
+# the lines it inherits, scope, done, rename, resume, rm); the ws inbox (fork and resume start sessions with it, unless
+# claude.channel is off; `inbox` pushes every pending request once, goes on after a broken pass, ignores what is not
+# an object; a request reaches a running session whose inbox is alive).
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 wc=$WS_TOOL/lib/ws/ws-claude
@@ -396,5 +398,102 @@ mc fork robots-sim pq --prompt 'never started' </dev/null >/dev/null
 mc prune -y >/dev/null 2>&1 || fail 'prune'
 [[ $(ev rm robots-sim:pq | grep -c '"started": false') == 1 ]] || fail "prune: a fork never started is an rm event ($(ev rm robots-sim:pq))"
 
-((status)) || echo '   list --json, requests (write, list, hook, close, back, times, concurrent take, prune, a done fork deciding), fork --prompt, --print, handoffs asked from a session (whole at once), rm of a fork never started, the events for claude-metrics (prune and a replaced fork included), and the session name for mdtrack and mdnotes checked'
+# --- the ws inbox: requests pushed into a running session ------------------------------------------------------------
+out=$(mc fork robots-sim inbox1 --prompt 'go' </dev/null)
+cfg=$(grep -o -- '--mcp-config [^ ]*' <<<"$out" | cut -d' ' -f2)
+sid=$(grep -o -- '--session-id [^ ]*' <<<"$out" | cut -d' ' -f2)
+[[ $out == "fake claude [MCP_PROTOCOL_NEGOTIATION=legacy] --mcp-config $cfg --dangerously-load-development-channels server:ws-inbox --resume "* ]] ||
+  fail "fork: the inbox's options first, the legacy MCP handshake ($out)"
+python3 - "$cfg" "$sid" "$one" "$WS_TOOL" <<'PY' || fail "fork: the inbox's MCP server, given inline ($cfg)"
+import json, os, sys
+server = json.loads(sys.argv[1])['mcpServers']['ws-inbox']
+sys.exit(not (os.path.realpath(server['command']) == os.path.realpath(sys.argv[4] + '/bin/ws')
+              and server['args'] == ['-C', sys.argv[3], 'claude', 'inbox', sys.argv[2]]))
+PY
+mc resume robots-sim:lidar </dev/null | grep -q -- '--dangerously-load-development-channels server:ws-inbox --resume ' ||
+  fail 'resume starts the session with its inbox'
+mc list --json | check_json 'list --json: channel on by default' 'd["workspaces"][0]["channel"] is True'
+git config -f "$one/.ws/config" claude.channel false
+mc fork robots-sim inbox2 </dev/null | grep -q -- '--mcp-config' && fail 'claude.channel false: no inbox'
+mc list --json | check_json 'list --json: channel false' 'd["workspaces"][0]["channel"] is False'
+git config -f "$one/.ws/config" --unset claude.channel
+# the inbox, run by a stand-in for Claude Code (a subshell, so the inbox is its child) over a pipe kept open
+inbox=$one/.ws/agents/requests/robots-sim--inbox1
+rid() { sed -n 's/^request \([^ ]*\) .*/\1/p'; }
+before=$(mc request robots-sim:inbox1 'left before' | rid)
+elsewhere=$(mc request robots-sim:inbox1 'taken elsewhere' | rid)
+mc request --take "$elsewhere" --by 'another inbox' >/dev/null || fail 'request --take for the inbox test'
+again=$(mc request robots-sim:inbox1 'put back' | rid)
+mc request --take "$again" --by "$sid" >/dev/null || fail 'request --take for the inbox test'
+fifo=$sandbox/inbox.in pushed=$sandbox/inbox.out errors=$sandbox/inbox.err
+mkfifo "$fifo"
+( in_one env WS_INBOX_POLL=0.1 python3 "$wc" inbox "$sid" <"$fifo" >"$pushed" 2>"$errors"; : ) &
+holder=$!
+exec 7>"$fifo"
+echo "{\"pid\": $holder, \"sessionId\": \"$sid\", \"cwd\": \"$one\", \"status\": \"idle\"}" >"$home/.claude/sessions/$holder.json"
+say() { printf '%s\n' "$@" >&7; }
+within() {  # within <seconds> <command...>: polls the command until it succeeds, false at the deadline
+  local deadline=$((SECONDS + $1)); shift
+  until "$@"; do ((SECONDS < deadline)) || return 1; sleep 0.1; done
+}
+answered() { grep -q "\"id\": $1," "$pushed"; }
+pushed_text() { grep -q "notifications/claude/channel.*$1" "$pushed"; }
+say '{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}' \
+    '{"jsonrpc": "2.0", "method": "notifications/initialized"}'
+within 10 answered 0 || fail 'inbox: answers initialize'
+within 10 pushed_text 'left before' || fail 'inbox: pushes a request left before it started'
+say '[1, 2]' '3' '"text"' '{"jsonrpc": "2.0", "id": 1, "method": "ping"}' \
+    '{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}' '{"jsonrpc": "2.0", "id": 3, "method": "no/such"}'
+within 10 answered 3 || fail "inbox: a message that is not an object is skipped, the server goes on ($(cat "$errors"))"
+python3 - "$pushed" <<'PY' || fail "inbox: initialize declares a channel; ping, tools/list, an unknown method ($(cat "$pushed"))"
+import json, sys
+by_id = {m['id']: m for m in map(json.loads, open(sys.argv[1])) if 'id' in m}
+sys.exit(not (by_id[0]['result']['capabilities']['experimental'] == {'claude/channel': {}}
+              and by_id[1]['result'] == {} and by_id[2]['result'] == {'tools': []}
+              and by_id[3]['error']['code'] == -32601))
+PY
+# a registry read while it is written fails one pass, not the inbox
+cp "$registry" "$sandbox/registry.saved"
+printf '{"forks": ' >"$registry"
+within 10 grep -q 'a pass failed' "$errors" || fail 'inbox: a broken sessions.json fails a pass, reported on stderr'
+cp "$sandbox/registry.saved" "$registry"
+mc request --back "$again" >/dev/null || fail 'request --back for the inbox test'
+within 10 pushed_text 'put back' || fail 'inbox: a request put back is pushed again, after a broken pass'
+# a request to a running session with a live inbox: accepted, and pushed
+out=$(mc request robots-sim:inbox1 'while it runs' 2>&1) || fail "request to a running session with its inbox ($out)"
+grep -q 'its inbox hands it the request now' <<<"$out" || fail "request to a running session: says the inbox hands it ($out)"
+within 10 pushed_text 'while it runs' || fail 'inbox: pushes a request left while it runs'
+python3 - "$pushed" <<'PY' || fail "inbox: one push per request, with its text and how to close it ($(cat "$pushed"))"
+import json, sys
+pushes = [m['params'] for m in map(json.loads, open(sys.argv[1])) if m.get('method') == 'notifications/claude/channel']
+texts = [p['content'] for p in pushes]
+sys.exit(not (len(pushes) == 3 and all('ws claude request --done' in t for t in texts)
+              and not any('taken elsewhere' in t for t in texts) and pushes[0]['meta']['from'] == 'the user'))
+PY
+for text in 'left before' 'put back' 'while it runs'; do
+  file=$(grep -l "$text" "$inbox"/*.md)
+  [[ $(field "$file" state) == taken && $(field "$file" taken_by) == "$sid" ]] || fail "inbox: '$text' is taken by the session"
+done
+[[ $(field "$inbox/$elsewhere.md" taken_by) == 'another inbox' ]] || fail 'inbox: a request taken by another is left to it'
+# the start hook of the same run: the pending ones are its own, those the inbox took since the process started are not
+hook=$(echo "{\"session_id\": \"$sid\", \"hook_event_name\": \"SessionStart\"}" | mc request --hook)
+grep -q 'while it runs\|left before' <<<"$hook" && fail "request --hook: what the inbox pushed in this run is not shown again ($hook)"
+# the take is strict: a second taker of the same request gets nothing
+python3 - "$wc" "$inbox/$elsewhere.md" <<'PY' || fail 'take_request succeeds only for the call that moved it from pending'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
+sys.exit(m.take_request(sys.argv[2], 'someone'))
+PY
+# the inbox's end: its file is gone, and a session whose command line names the inbox but runs none is refused
+exec 7>&-
+within 10 test ! -e "$one/.ws/agents/requests/.inboxes/$sid" || fail 'inbox: removes its file when it ends'
+wait "$holder"
+python3 -c 'import time; time.sleep(30)' --mcp-config x --dangerously-load-development-channels server:ws-inbox &
+holder=$!
+echo "{\"pid\": $holder, \"sessionId\": \"$sid\", \"cwd\": \"$one\", \"status\": \"idle\"}" >"$home/.claude/sessions/$holder.json"
+mc request robots-sim:inbox1 'no inbox alive' >/dev/null 2>&1 && fail 'request to a running session whose inbox is not alive is refused'
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -f "$home/.claude/sessions/$holder.json"
+
+((status)) || echo '   list --json, requests (write, list, hook, close, back, times, concurrent take, prune, a done fork deciding), fork --prompt, --print, handoffs asked from a session (whole at once), rm of a fork never started, the events for claude-metrics (prune and a replaced fork included), the session name for mdtrack and mdnotes, the registry lock, and the ws inbox checked'
 exit $status
