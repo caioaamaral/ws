@@ -62,3 +62,6 @@ Added
 - The ws inbox: ``ws claude fork`` and ``resume`` start each session with a Claude Code channel, ``ws claude inbox``,
   which pushes the requests left for it into the running session; ``ws claude request`` accepts a running session
   whose inbox is alive. ``claude.channel = false`` turns it off for a workspace.
+- ``ws claude peers`` compares the sessions of every workspace ``ws ls`` finds, not only those of the group, and
+  resolves a bound's fixed prefix through links before comparing, so a bound through a link meets one on the real
+  path.

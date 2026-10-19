@@ -1778,15 +1778,32 @@ def covers(a, b, nested=()):
     return b[:len(a)] == a and not any(len(a) < len(n) <= len(b) and b[:len(n)] == n for n in nested)
 
 
+def resolve_bound(pattern):
+    """An absolute bound with its fixed prefix resolved through links as far as it exists on disk, so ~/ws/doc/**
+    and the folder that link points to compare equal; the rest, and a relative bound, stay as written."""
+    if not pattern.startswith('/'):
+        return pattern
+    parts = pattern.strip('/').split('/')
+    fixed = len(glob_prefix(pattern))
+    head = os.path.realpath('/' + '/'.join(parts[:fixed]))
+    return '/'.join([head.rstrip('/'), *parts[fixed:]]) if parts[fixed:] else head
+
+
 def overlap(paths_a, paths_b, nested_a=(), nested_b=()):
-    """True when a bound of a and one of b share files; nested_a and nested_b are the workspaces nested in each
-    side's root (absolute bounds only), which that side's bounds leave out."""
-    nested_a = [glob_prefix(str(n)) for n in nested_a]
-    nested_b = [glob_prefix(str(n)) for n in nested_b]
-    for a in map(glob_prefix, paths_a):
-        for b in map(glob_prefix, paths_b):
-            if covers(a, b, nested_a) or covers(b, a, nested_b):
-                return True
+    """True when a bound of a and one of b share files, compared as written or with their prefixes resolved through
+    links: a link of the outer workspace into a nested one is the outer one's file, its target the nested one's.
+    nested_a and nested_b are the workspaces nested in each side's root (absolute bounds only), which that side's
+    bounds leave out."""
+    def forms(paths):
+        return [(glob_prefix(str(p)), glob_prefix(resolve_bound(str(p)))) for p in paths]
+    nested_a, nested_b = forms(nested_a), forms(nested_b)
+    paths_b = forms(paths_b)
+    for a_forms in forms(paths_a):
+        for b_forms in paths_b:
+            for form in (0, 1):
+                a, b = a_forms[form], b_forms[form]
+                if covers(a, b, [n[form] for n in nested_a]) or covers(b, a, [n[form] for n in nested_b]):
+                    return True
     return False
 
 
@@ -1870,14 +1887,11 @@ def list_workspaces():
     return found
 
 
-def group_workspaces():
-    """{root: registry} of the other workspaces of this one's group (same workspace.group in their .ws/config)."""
-    group = read_conf(ROOT).get('group')
-    if not group:
-        return {}
+def other_workspaces(workspaces):
+    """{root: registry} of the workspaces other than this one, each registry read once."""
     found = {}
-    for root in list_workspaces():
-        if root.resolve() == ROOT.resolve() or read_conf(root).get('group') != group:
+    for root in workspaces:
+        if root == ROOT.resolve():
             continue
         registry_file = root / '.claude' / 'sessions.json'
         try:
@@ -1906,12 +1920,13 @@ def absolute(paths, root):
 
 
 def peers_of(session_id, registry):
-    """Running sessions whose bounds overlap this one's, in this workspace or another of its group. A session
-    started in a workspace nested in another belongs to the nested one; the outer one's bounds leave it out."""
+    """Running sessions whose bounds overlap this one's, in this workspace or any other `list_workspaces` finds. A
+    session started in a workspace nested in another belongs to the nested one; the outer one's bounds leave it out."""
     _, _, paths, _ = bounds_of(session_id, registry)
     paths = absolute(paths, ROOT)
-    workspaces = {ROOT: registry, **group_workspaces()}
-    every = list({*list_workspaces(), *(Path(r).resolve() for r in workspaces)})
+    found_workspaces = list_workspaces()
+    workspaces = {ROOT: registry, **other_workspaces(found_workspaces)}
+    every = list({*found_workspaces, *(Path(r).resolve() for r in workspaces)})
     by_resolved = {Path(r).resolve(): r for r in workspaces}
     entry_ids = {e['id'] for r in workspaces.values() for e in r.get('entrypoints', {}).values()}
     found = []
