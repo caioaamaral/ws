@@ -55,3 +55,6 @@ Added
 - ``ws claude`` events: each fork, resume, scope, done, refresh, rename and rm is a JSON line in
   ``<workspace>/metrics/raw/ws/<day>.jsonl``, for a metrics pipeline; the ``SessionStart`` hook gives a session's shell
   commands its name, ``WS_SESSION_NAME``, which mdtrack and mdnotes (0.2.0 on) sign with.
+- The ws inbox: ``ws claude fork`` and ``resume`` start each session with a Claude Code channel, ``ws claude inbox``,
+  which pushes the requests left for it into the running session; ``ws claude request`` accepts a running session
+  whose inbox is alive. ``claude.channel = false`` turns it off for a workspace.
