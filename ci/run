@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The checks of a workspace and of the shared tooling (`ws ci`): runs the jobs affected by what changed in the
-# workspace and in ~/ws, not the packages under src/, which have their own tests (skill autoproj:test).
+# workspace and in ~/ws, and in the packages under src/ that the workspace's own triggers name.
 #
 #   ws ci                  jobs affected by files changed since the last passing run (default: --changed)
 #   ws ci --all            every job
 #   ws ci <job>...         these jobs (names: ws ci --list)
-#   ws ci --list           the jobs and the paths that trigger them (the file `triggers`)
+#   ws ci --list           the jobs and the paths that trigger them (`triggers`, then <workspace>/ci/triggers)
 #   --live                 also run jobs that call Claude (a few cents, a minute or two)
 #   --since <file>         changed = newer than <file> instead of the stamp
 #   -C <name|path>         the workspace to check (default: ws -C, else the active one, else $CLAUDE_PROJECT_DIR)
@@ -76,13 +76,18 @@ for dir in "${job_dirs[@]}"; do
   done
 done
 
-# The triggers: pairs of (glob, jobs) from the file, comments and blank lines skipped.
+# The triggers: pairs of (glob, jobs) from the tool's file, then from the workspace's own (<workspace>/ci/triggers,
+# not a ws package's ci/, as for the jobs), comments and blank lines skipped.
+trigger_files=("$here/triggers")
+[[ -n $root && -f $root/ci/triggers && ! -e $root/ci/run ]] && trigger_files+=("$root/ci/triggers")
 TRIGGERS=()
-while read -r glob rest; do
-  [[ -z $glob || $glob == \#* ]] && continue
-  ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
-  TRIGGERS+=("$glob" "${rest%%#*}")
-done <"$here/triggers"
+for file in "${trigger_files[@]}"; do
+  while read -r glob rest; do
+    [[ -z $glob || $glob == \#* ]] && continue
+    ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
+    TRIGGERS+=("$glob" "${rest%%#*}")
+  done <"$file"
+done
 
 if [[ $mode == list ]]; then
   echo "workspace: ${root:-none, the tooling only} ($name)"
@@ -93,9 +98,9 @@ if [[ $mode == list ]]; then
 fi
 
 changed_files() {
-  # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go;
-  # a report's sandbox and results/ do not), the workspaces nested in it left out (the instance holds them all), the
-  # tool's as ~ws/<path> (relative to the ws package).
+  # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go,
+  # and a package's files when a trigger names it; a report's sandbox and results/ do not), the workspaces nested in
+  # it left out (the instance holds them all), the tool's as ~ws/<path> (relative to the ws package).
   if [[ ! -e $since ]]; then
     echo '(no stamp: running every job)' >&2
     return 1
@@ -109,6 +114,25 @@ changed_files() {
       -o -name node_modules -o -name __pycache__ -o -path './repports/*/sandbox' -o -path './repports/*/results' \) \
       -prune -o -type f -newer "$since" -print | sed 's|^\./||'
    [[ src -nt $since ]] && echo src)
+  # A package under src/ is a repository of its own, so the find above skips it: the packages a src/<package>/...
+  # trigger names are searched here, and only those, since an autoproj src/ holds every build tree. Newer than
+  # $since like the rest, not git's view: an edit not committed, a commit and a checkout all count, and a file left
+  # uncommitted does not fire again on every run.
+  local packages=() glob i
+  if [[ -n $root ]]; then
+    for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
+      glob=${TRIGGERS[i]}
+      [[ $glob == src/?* ]] || continue
+      glob=${glob#src/}
+      for dir in "$root"/src/${glob%%/*}; do
+        [[ -d $dir ]] && packages+=("./src/${dir##*/}")
+      done
+    done
+  fi
+  ((${#packages[@]})) && (cd "$root" && printf '%s\n' "${packages[@]}" | sort -u | while IFS= read -r dir; do
+     find -H "$dir" \( -name .git -o -name out -o -name node_modules -o -name __pycache__ "${nested[@]}" \) -prune \
+       -o -type f -newer "$since" -print
+   done | sed 's|^\./||')
   (cd "$tool" && {
      find . -maxdepth 1 -type f -newer "$since"
      for dir in bin lib scripts ci templates plugins doc; do

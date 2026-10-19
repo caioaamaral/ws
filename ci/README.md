@@ -3,7 +3,8 @@
 Checks to run after changing a workspace's setup or the shared tooling: `CLAUDE.md`, `.ws/`, `.claude/` (settings,
 rules, session registry), the plugins and their hooks, the `ws` CLI and its completion, the scripts, the reports. It works
 like a CI workflow run on your machine: a list of jobs, a file saying which paths trigger which jobs, and a runner
-that picks the jobs affected by what changed. Packages under `src/` have their own tests (skill `autoproj:test`).
+that picks the jobs affected by what changed. Packages under `src/` have their own tests (skill `autoproj:test`); a
+workspace runs them as its own jobs when its triggers name the package (see [The trigger file](#the-trigger-file)).
 
 ## Run it
 
@@ -28,7 +29,9 @@ skipped.
 
 "Changed" means newer than the stamp `~/.local/state/ws/ci/<workspace name>` (`tooling` for `--tooling`), written only when every selected job
 passes, so a failure is retried next time. Running named jobs never writes it. Without a stamp, everything runs.
-`src/`, `archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed.
+`archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed, nor
+does `src/`, except a package that a `src/<package>/...` line of the triggers names (see
+[The trigger file](#the-trigger-file)).
 A selection the runner cannot list is a failure, never an empty run that "passed".
 
 ## Read a failure
@@ -74,7 +77,7 @@ what the details say, then rerun that job alone (`ws ci markdown`) until it pass
 | `status` | `~ws/lib/ws/ws-status` | `ws status` on a sandbox instance: no commit, not tracked, no remote, clean once pushed, a commit not pushed; on the instance, a listed workspace, one missing, one not listed and not a repository |
 | `templates` | `~ws/bin/`, `~ws/lib/ws/common.sh`, `~ws/lib/ws/ws-workspace`, `~ws/templates/` | `ws bootstrap` in a sandbox `HOME` installs the built-in templates into `~/.local/share/ws/templates` (then `ok`, stale files replaced, a note while `~/ws/templates` links into the package); the role and template lookup (`lookup.scope`, `lookup.order`, a role's `final`, `workspace.isolated`); `ws workspace new` takes the instance's `workspace/` over the built-in; the real instance's roles are well formed |
 | `document` | `~ws/lib/ws/ws-document`, `~ws/bin/`, `~ws/scripts/linters/` | `ws document` in a sandbox `WS_HOME`, with fake `mdquill`, `mdtrack` and `mdtrailer`: `write` (a report folder from its template as a `check`, an issue numbered in turn, the refusals: a `--kind` that does not extend the role's, a missing kind, an existing document, no `--package`, no `mdquill`), the setup of mdquill's `[lookup] dirs` and of the guards (plan and report guarded, issue and adr open, a second run quiet); `mv` of a folder and of a file to a trackable file (links rewritten, code and packages left alone, `git mv`, `mdtrack init`, the refusals), `lint-markdown` through `mdtrailer cat`, the git setup `ws bootstrap` runs, once, packages excluded |
-| `self` | `ci/` | the pipeline's scripts parse; every job named in `triggers` exists; the runner, in a sandbox, hands a change list of over 128 KiB to its jobs, a report's sandbox and results left out |
+| `self` | `ci/` | the pipeline's scripts parse; every job named in `triggers` exists; the runner, in a sandbox, hands a change list of over 128 KiB to its jobs, a report's sandbox and results left out; a workspace's own trigger lines fire, `src/<package>/*` on a change in the package, and `--tooling` reads neither |
 | `live` | `--live` only | in a workbench: no allow-rule warning at start; `git -C src/<package> status` runs without a prompt |
 
 ## The trigger file
@@ -90,6 +93,20 @@ A glob is a bash pattern (`*` also matches `/`). Without a prefix it is relative
 `~ws/` it is relative to the ws package (`WS_TOOL`). A changed file runs every job of every line it matches. Lines starting with `#` are
 comments.
 
+A workspace adds its own lines in `<workspace>/ci/triggers`, in the same format, paths relative to the workspace;
+`ws ci --list` shows them after the tool's, and `--tooling` reads none of them. They are how a workspace runs a
+package's checks on the package's own changes:
+
+```text
+src/renderer/*              renderer
+```
+
+The runner skips `src/` as a whole, so it searches only the packages such lines name: `src/<name>`, or each package a
+glob in that place matches (`src/*` searches them all). A package's file counts as changed by the same rule as the
+others, newer than the stamp, rather than by its git history: an edit not committed yet, a commit and a checkout all
+count, and a file left uncommitted does not run the job again at every run. Its `.git`, `out`, `node_modules` and
+`__pycache__` never count.
+
 ## Add a job
 
 1. Write `jobs/<name>.sh` and make it executable. It gets `WS_ROOT` (the workspace; also as `WS_TARGET`, so `ws` commands act on it),
@@ -104,8 +121,8 @@ comments.
 3. Add its lines to `triggers`.
 4. Run `ws ci self <name>`.
 
-A workspace adds its own jobs in `<workspace>/ci/jobs/<name>.sh`; they run next to the shared ones and replace a
-shared job of the same name.
+A workspace adds its own jobs in `<workspace>/ci/jobs/<name>.sh`, and their lines in `<workspace>/ci/triggers`; they
+run next to the shared ones and replace a shared job of the same name.
 
 Helpers live in `lib/`: [fake-claude](lib/fake-claude) stands in for the `claude` CLI in sandboxes, and
 [tab.py](lib/tab.py) drives bash completion on a pseudo-terminal.
