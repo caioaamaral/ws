@@ -17,6 +17,8 @@ Added
   found apart from the workspaces (``WS_HOME``, default ``~/ws``), so ``~/ws`` can link to the package.
 - Scripts: markdown and mermaid linters, mermaid renderer, amend helper, network probe, session evaluation harness.
 - ``ws ci``: the checks of a workspace and of this package.
+- ``ws ci`` reads a workspace's own ``ci/triggers``, and a ``src/<package>/...`` line fires on a change inside that
+  package.
 - The templates ``workspace/``, ``instance/`` and ``package/``, used by ``ws workspace new`` and ``ws package new``.
 - Each workspace a git repository: ``ws workspace new`` makes it one and lists it in the instance; ``ws bootstrap``
   prepares the machine and a workspace (cloned first from a URL, its upstream from ``[source]``, every workspace of an

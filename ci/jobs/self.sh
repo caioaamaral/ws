@@ -15,14 +15,18 @@ for script in lib/*.py; do
     status=1; }
 done
 lines=0
-while read -r glob jobs; do
-  [[ -z $glob || $glob == \#* ]] && continue
-  lines=$((lines + 1))
-  [[ -n ${jobs%%#*} ]] || { echo "   triggers: $glob names no job"; status=1; }
-  for job in ${jobs%%#*}; do
-    [[ -f jobs/$job.sh || -f $WS_ROOT/ci/jobs/$job.sh ]] || { echo "   triggers: $glob names $job, which has no jobs/$job.sh"; status=1; }
-  done
-done <triggers
+trigger_files=(triggers)
+[[ -n $WS_ROOT && -f $WS_ROOT/ci/triggers && ! -e $WS_ROOT/ci/run ]] && trigger_files+=("$WS_ROOT/ci/triggers")
+for file in "${trigger_files[@]}"; do
+  while read -r glob jobs; do
+    [[ -z $glob || $glob == \#* ]] && continue
+    lines=$((lines + 1))
+    [[ -n ${jobs%%#*} ]] || { echo "   $file: $glob names no job"; status=1; }
+    for job in ${jobs%%#*}; do
+      [[ -f jobs/$job.sh || -f $WS_ROOT/ci/jobs/$job.sh ]] || { echo "   $file: $glob names $job, which has no jobs/$job.sh"; status=1; }
+    done
+  done <"$file"
+done
 echo "   $(ls jobs/*.sh | wc -l) jobs, $lines trigger lines checked"
 
 # The runner in a sandbox: a change list over 128 KiB (MAX_ARG_STRLEN) reaches its job, and a report's sandbox and
@@ -52,5 +56,51 @@ elif [[ $(grep -c '^docs/\|^repports/' "$sandbox/tool/seen") != 2001 ]] || grep 
   status=1
 else
   echo "   runner: a change list of $size bytes reached its job, a report's sandbox and results/ left out"
+fi
+
+# The workspace's own triggers: a line of <workspace>/ci/triggers fires, a src/<package>/ line fires on a change
+# inside that package (not in its .git or node_modules; a package no line names is not searched), and --tooling reads
+# neither.
+w2=$sandbox/w2
+mkdir -p "$w2/.ws" "$w2/ci/jobs" "$w2/notes" "$w2/src/pkg/lib" "$w2/src/pkg/.git" "$w2/src/pkg/node_modules" \
+  "$w2/src/other"
+git config -f "$w2/.ws/config" workspace.name w2
+printf 'notes/*    note\nsrc/pkg/*  pkg\n' >"$w2/ci/triggers"
+for job in note pkg; do
+  printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$WS_ROOT/../seen-%s"\n' "$job" >"$w2/ci/jobs/$job.sh"
+  chmod +x "$w2/ci/jobs/$job.sh"
+done
+for file in notes/a.md src/pkg/lib/a.txt src/pkg/.git/HEAD src/pkg/node_modules/x.js src/other/b.txt; do
+  : >"$w2/$file"
+done
+find "$w2" -exec touch -d '2 hours ago' {} +
+w2_run() { XDG_STATE_HOME=$sandbox/state "$sandbox/tool/ci/run" "$@" --since "$sandbox/since" 2>&1; }
+
+touch "$w2/notes/a.md"
+out=$(w2_run -C "$w2")
+if [[ $out != *'all passed: note' ]]; then
+  echo "   runner: a change in notes/ did not run only the workspace's job note:"; sed 's/^/     /' <<<"$out"; status=1
+else
+  echo "   runner: a line of the workspace's ci/triggers runs its job"
+fi
+
+touch -d '2 hours ago' "$w2/notes/a.md"
+touch "$w2/src/pkg/lib/a.txt" "$w2/src/pkg/.git/HEAD" "$w2/src/pkg/node_modules/x.js" "$w2/src/other/b.txt"
+out=$(w2_run -C "$w2")
+if [[ $out != *'all passed: pkg' ]]; then
+  echo "   runner: a change in src/pkg did not run only the job pkg:"; sed 's/^/     /' <<<"$out"; status=1
+elif [[ $(grep '^src/' "$sandbox/seen-pkg") != src/pkg/lib/a.txt ]]; then
+  echo "   runner: the change list under src/ is not just src/pkg/lib/a.txt:"; sed 's/^/     /' "$sandbox/seen-pkg"
+  status=1
+else
+  echo "   runner: a change inside src/pkg runs the job of src/pkg/*, its .git, node_modules and src/other left out"
+fi
+
+touch "$w2/notes/a.md"
+out=$(w2_run --tooling -C "$w2")
+if [[ $out != *'nothing changed since the last passing run'* ]]; then
+  echo "   runner: --tooling read the workspace's triggers:"; sed 's/^/     /' <<<"$out"; status=1
+else
+  echo "   runner: --tooling reads neither the workspace's triggers nor its packages"
 fi
 exit $status
