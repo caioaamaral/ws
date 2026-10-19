@@ -128,6 +128,9 @@ check((root / '.ws/agents/briefs/ws--after-rename.json').exists()
       and not (root / '.ws/agents/briefs/ws--renamed.json').exists(), '/rename moves the brief')
 check((root / '.ws/agents/requests/ws--after-rename').is_dir()
       and not (root / '.ws/agents/requests/ws--renamed').exists(), '/rename moves the requests')
+events = [json.loads(l) for f in sorted((root / 'metrics/raw/ws').glob('*.jsonl')) for l in f.read_text().splitlines()]
+check(any(e['event'] == 'rename' and e.get('name') == 'ws:after-rename' and e.get('old_name') == 'ws:renamed'
+          for e in events), '/rename followed by the hook is a rename event, with the old name')
 names['f-renamed'] = 'ws:b'
 said = hook('f-renamed', 'UserPromptSubmit')
 check('was not taken by ws: another session has that name' in said, f'a taken name is refused and said ({said!r})')
