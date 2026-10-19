@@ -228,7 +228,7 @@ mark_done robots-sim:lidar ''
 registry=$one/.claude/sessions.json
 fork_field() { python3 -c 'import json, sys; print(next(f.get(sys.argv[3], "") for f in json.load(open(sys.argv[1]))["forks"].values() if f["name"] == sys.argv[2]))' "$registry" "$1" "$2"; }
 out=$(mc fork robots-sim p1 --prompt $'Port the driver\nthen test it' </dev/null)
-[[ $out == *'fake claude --resume'*' -n robots-sim:p1 Port the driver'*'then test it' ]] || fail "fork --prompt: the prompt is the last argument ($out)"
+[[ $out == *'fake claude '*'--resume'*' -n robots-sim:p1 Port the driver'*'then test it' ]] || fail "fork --prompt: the prompt is the last argument ($out)"
 [[ $(fork_field robots-sim:p1 goal) == 'Port the driver' ]] || fail 'fork --prompt: the goal is its first line'
 [[ $(fork_field robots-sim:p1 prompt) == $'Port the driver\nthen test it' ]] || fail 'fork --prompt: the registry keeps the prompt'
 printf '# Handoff: build the map\n' >"$one/.claude/handoffs/map.md"
@@ -276,7 +276,7 @@ mc handoff --take p7 >/dev/null 2>&1 && fail 'handoff --take of a taken handoff 
 mc handoff --back p7 --reason 'window closed' >/dev/null && [[ $(field "$handoff" state) == pending && $(field "$handoff" reason) == 'window closed' ]] || fail 'handoff --back'
 mc handoff --take .ws/agents/handoffs/p7.md >/dev/null || fail 'handoff --take by path'
 out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" bash -c "${command/#ws /\"$ws\" }" </dev/null)
-grep -q 'fake claude --resume.* -n robots-sim:p7 ' <<<"$out" || fail "the handoff's command starts the fork, even inside a session ($out)"
+grep -q 'fake claude .*--resume.* -n robots-sim:p7 ' <<<"$out" || fail "the handoff's command starts the fork, even inside a session ($out)"
 [[ $(field "$handoff" state) == started && -n $(field "$handoff" started) ]] || fail 'fork --handoff marks the handoff started'
 mc handoff --list | grep -q p7 && fail 'a started handoff is no longer open'
 in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p10 --handoff .claude/handoffs/map.md </dev/null >/dev/null ||

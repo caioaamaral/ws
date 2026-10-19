@@ -709,9 +709,10 @@ def cmd_request(args):
         sys.exit('ws claude: usage: ws claude request <session> "<text>" [--now] (or --list, --done <id>)')
     registry = load_registry()
     target = request_target(args.session, registry)
-    if target['id'] in running_sessions():
-        sys.exit(f"ws claude: {target['name']} is running: send it a message (SendMessage) instead; a request waits "
-                 'for a session that is not running')
+    running = running_sessions().get(target['id'])
+    if running and not has_channel(running):
+        sys.exit(f"ws claude: {target['name']} is running without the ws inbox (started before it, by hand, or with "
+                 'claude.channel off): send it a message (SendMessage) instead, or ask again once it stopped')
     text = sys.stdin.read() if args.text == '-' else args.text
     if not text.strip():
         sys.exit('ws claude: the request has no text')
@@ -722,7 +723,8 @@ def cmd_request(args):
     prune_requests()
     atomic_write(requests_dir() / brief_stem(target['name']) / f'{request_id}.md',
                  write_frontmatter(fields, text.strip() + '\n', REQUEST_FIELDS))
-    when = ('a ws window resumes it now, or it takes the request at its next start' if args.now else
+    when = ('it is running: its inbox hands it the request now' if running else
+            'a ws window resumes it now, or it takes the request at its next start' if args.now else
             'it takes the request when it is next resumed')
     print(f"request {request_id} for {target['name']}: {when}")
 
@@ -786,7 +788,8 @@ REQUESTS_DONE_NOTICE = (
 
 def request_hook():
     """SessionStart: hands a session the requests left for it (the folder of its name), and marks the pending ones
-    taken. Taken ones are shown again: a session resumed before it closed one is reminded of it."""
+    taken; one its inbox took first is the inbox's. Taken ones are shown again: a session resumed before it closed one
+    is reminded of it, but not of one taken since its process started (the inbox pushed it in this run)."""
     if os.environ.get('WS_SETUP'):
         return
     try:
@@ -808,27 +811,213 @@ def request_hook():
         decline = done_reason(fork)
         lines.append(REQUESTS_DONE_NOTICE)
     notices = len(lines)
+    started = process_started_at((running_sessions().get(session_id) or {}).get('pid'))
     for path in sorted(p for p in folder.glob('*.md') if not p.name.startswith('.')):
         request = request_object(path)
         if not request or request['state'] not in ('pending', 'taken'):
             continue
-        if request['state'] == 'pending':
-            def take(fields):
-                if fields.get('state') not in ('pending', 'taken'):
-                    return 'closed meanwhile'
-                if fields.get('state') == 'pending':
-                    fields.update(state='taken', taken=iso(time.time()), taken_by=session_id)
-            try:
-                change_file(path, take)
-            except SystemExit:
-                continue
-        lines.append(f"- Request {request['id']} from `{request.get('from') or 'the user'}` (asked {request['asked']}): "
-                     f"{request['text']}\n  When done: `ws claude request --done {request['id']}`; if not: "
-                     f"`ws claude request --decline {request['id']} --reason \"{decline}\"`.")
+        if request['state'] == 'pending' and not take_request(path, session_id):
+            continue
+        taken = utc_seconds(request.get('taken'))
+        if request['state'] == 'taken' and started and taken is not None and taken >= int(started):
+            continue
+        lines.append(f'- {request_line(request, decline)}')
     if len(lines) == notices:
         return
     print(json.dumps({'hookSpecificOutput': {'hookEventName': event.get('hook_event_name', 'SessionStart'),
                                              'additionalContext': '\n'.join(lines)}}))
+
+
+def take_request(path, session_id):
+    """Marks a pending request taken by the session, under its lock; True only when this call moved it from pending to
+    taken, so of a start hook and an inbox (or two inboxes) looking at once, one hands it over."""
+    def take(fields):
+        if fields.get('state') != 'pending':
+            return f"{fields.get('state')} meanwhile"
+        fields.update(state='taken', taken=iso(time.time()), taken_by=session_id)
+    try:
+        change_file(path, take)
+    except SystemExit:
+        return False
+    return True
+
+
+def put_back(path, session_id):
+    """Puts a request the session took back to pending (a push that did not go out); a no-op once it moved on."""
+    def back(fields):
+        if fields.get('state') != 'taken' or fields.get('taken_by') != session_id:
+            return 'moved on'
+        fields.pop('taken', None)
+        fields.pop('taken_by', None)
+        fields['state'] = 'pending'
+    try:
+        change_file(path, back)
+    except SystemExit:
+        pass
+
+
+def process_started_at(pid):
+    """When a process started, in epoch seconds (boot time plus its start in clock ticks), or None."""
+    try:
+        boot = next(int(line.split()[1]) for line in Path('/proc/stat').read_text().splitlines()
+                    if line.startswith('btime '))
+        return boot + int(process_start(int(pid))) / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, TypeError, StopIteration):
+        return None
+
+
+def request_line(request, decline='<why>'):
+    """A request as a session reads it: who asked, the text, and how to close it."""
+    return (f"Request {request['id']} from `{request.get('from') or 'the user'}` (asked {request['asked']}): "
+            f"{request['text']}\n  When done: `ws claude request --done {request['id']}`; if not: "
+            f"`ws claude request --decline {request['id']} --reason \"{decline}\"`.")
+
+
+# --- the channel: requests pushed into a running session -----------------------------------------------------------
+
+CHANNEL = 'ws-inbox'
+CHANNEL_NOTICE = (
+    'Requests other sessions leave for you while you run arrive as <channel source="ws-inbox"> events, already '
+    'marked taken. For each one, tell the user what it asks and propose how you would do it; start only once the user '
+    'agrees. Close it as its text says: `ws claude request --done <id>` once its work is done, '
+    '`ws claude request --decline <id> --reason "<why>"` if it will not be done.')
+
+
+def channel_on(root=None):
+    """claude.channel of the workspace's .ws/config, on unless false: the sessions ws starts carry the ws inbox."""
+    return read_conf(root or ROOT).get('claude.channel', 'true').strip().lower() not in ('false', 'no', 'off', '0')
+
+
+def channel_args(session_id):
+    """The claude arguments that give a session its inbox, or none when claude.channel is off. The server comes on the
+    command line (--mcp-config with the JSON itself, so no workspace holds a .mcp.json and no file is left); a channel
+    that is not on Claude Code's allowlist needs --dangerously-load-development-channels while channels are a preview,
+    and Claude Code asks the user to confirm it at every start. Both options take several values, so they go before
+    every other argument, or they would swallow the prompt. Claude Code's newer MCP handshake registers no channel:
+    MCP_PROTOCOL_NEGOTIATION=legacy, unless set already, for the session and its servers."""
+    if not channel_on():
+        return []
+    command = Path(__file__).resolve().parents[2] / 'bin' / 'ws'
+    config = {'mcpServers': {CHANNEL: {'command': str(command), 'args': ['-C', str(ROOT), 'claude', 'inbox', session_id]}}}
+    os.environ.setdefault('MCP_PROTOCOL_NEGOTIATION', 'legacy')
+    return ['--mcp-config', json.dumps(config, separators=(',', ':')),
+            '--dangerously-load-development-channels', f'server:{CHANNEL}']
+
+
+def inbox_file(session_id, root=None):
+    """The file a live inbox keeps while it runs, holding its pid: <requests>/.inboxes/<session-id>."""
+    return requests_dir(root) / '.inboxes' / session_id
+
+
+def parent_pid(pid):
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def has_channel(info):
+    """True when a running session has a live ws inbox: the inbox's file names a process alive now and started by
+    the session's Claude Code (a child, or further down). A declined warning, an inbox that failed or ended, or a
+    session started by hand has none."""
+    try:
+        session, inbox = int(info['pid']), int(inbox_file(info['sessionId']).read_text().strip())
+        os.kill(inbox, 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    pid = inbox
+    for _ in range(16):
+        if pid == session:
+            return True
+        pid = parent_pid(pid)
+        if not pid or pid <= 1:
+            return False
+    return False
+
+
+def session_requests_dir(session_id):
+    """The requests folder of a session, by the name it has now (a fork's, else its live name), or None."""
+    registry = load_registry()
+    name = (registry['forks'].get(session_id) or {}).get('name') or live_name(running_sessions().get(session_id) or {})
+    return requests_dir() / brief_stem(name) if name else None
+
+
+def cmd_inbox(args):
+    """The ws inbox: the MCP server ws starts with each session (channel_args), over stdio. Each pending request left
+    for the session, before or after the inbox started, is taken (strictly: of the start hook and the inbox, the one
+    that moves it from pending to taken hands it over) and pushed into it (notifications/claude/channel); a push that
+    does not go out puts it back to pending. A pass that fails (sessions.json read while written) is reported on stderr
+    and the next one goes on. The folder is looked up again at each pass, so a rename follows. While it runs, the
+    inbox keeps its pid in inbox_file, which has_channel checks."""
+    import threading
+    session_id, lock = args.session_id, threading.Lock()
+    marker = inbox_file(session_id)
+
+    def send(message):
+        with lock:
+            sys.stdout.write(json.dumps(message) + '\n')
+            sys.stdout.flush()
+
+    def push_pending():
+        """One pass; False once a push did not go out (the session's end of the pipe is gone)."""
+        folder = session_requests_dir(session_id)
+        for path in sorted(folder.glob('*.md')) if folder and folder.is_dir() else ():
+            if path.name.startswith('.'):
+                continue
+            request = request_object(path)
+            if not request or request['state'] != 'pending' or not take_request(path, session_id):
+                continue
+            try:
+                send({'jsonrpc': '2.0', 'method': 'notifications/claude/channel',
+                      'params': {'content': request_line(request),
+                                 'meta': {'request_id': request['id'], 'from': request.get('from') or 'the user'}}})
+            except (OSError, ValueError):
+                put_back(path, session_id)
+                return False
+        return True
+
+    def watch():
+        while True:
+            try:
+                if not push_pending():
+                    return
+            except Exception as error:  # one bad pass never ends the inbox
+                print(f'ws inbox: a pass failed: {error!r}', file=sys.stderr, flush=True)
+            time.sleep(float(os.environ.get('WS_INBOX_POLL', '1')))
+
+    try:
+        for line in sys.stdin:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            method, mid = message.get('method'), message.get('id')
+            if mid is None:
+                continue
+            if method == 'initialize':
+                send({'jsonrpc': '2.0', 'id': mid, 'result': {
+                    'protocolVersion': (message.get('params') or {}).get('protocolVersion', '2024-11-05'),
+                    'capabilities': {'experimental': {'claude/channel': {}}},
+                    'serverInfo': {'name': CHANNEL, 'version': '1'}, 'instructions': CHANNEL_NOTICE}})
+                try:
+                    atomic_write(marker, f'{os.getpid()}\n')
+                except OSError as error:  # no file: has_channel refuses requests, the start hook still hands them over
+                    print(f'ws inbox: cannot write {marker}: {error}', file=sys.stderr, flush=True)
+                threading.Thread(target=watch, daemon=True).start()
+            elif method == 'ping':
+                send({'jsonrpc': '2.0', 'id': mid, 'result': {}})
+            elif method in ('tools/list', 'prompts/list', 'resources/list'):
+                send({'jsonrpc': '2.0', 'id': mid, 'result': {method.split('/')[0]: []}})
+            else:
+                send({'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': f'no method {method}'}})
+    finally:
+        try:
+            if marker.read_text().strip() == str(os.getpid()):
+                marker.unlink()
+        except OSError:
+            pass
 
 
 def move_requests(old, new, root=None):
@@ -1160,7 +1349,8 @@ def workspace_object(root, running):
         entry['forks'].sort(key=lambda s: s['lastActivity'] or '', reverse=True)
     conf = read_conf(root)
     return {'name': conf.get('name') or root.name, 'path': str(root), 'group': conf.get('group'),
-            'kind': conf.get('kind'), 'entrypoints': list(entrypoints.values()), 'sessions': others,
+            'kind': conf.get('kind'), 'channel': channel_on(root), 'entrypoints': list(entrypoints.values()),
+            'sessions': others,
             'requests': requests, 'handoffs': read_handoffs(root, registry)}
 
 
@@ -1489,7 +1679,8 @@ def cmd_fork(args):
                   goal=goal, paths=args.paths, inherited_lines=line_count(PROJECT_DIR / f"{entry['id']}.jsonl"))
     os.chdir(ROOT)
     sys.stdout.flush()
-    os.execvp('claude', ['claude', '--resume', entry['id'], '--fork-session', '--session-id', session_id, '-n', name]
+    os.execvp('claude', ['claude'] + channel_args(session_id) + ['--resume', entry['id'], '--fork-session',
+                                                                  '--session-id', session_id, '-n', name]
               + args.claude_args + (['\n\n'.join(first_message)] if first_message else []))
 
 
@@ -2393,7 +2584,7 @@ def cmd_resume(args):
     session = find_session(args.session)
     metrics_event('resume', session=session.id, name=session.name)
     os.chdir(session.cwd or ROOT)
-    os.execvp('claude', ['claude', '--resume', session.id] + args.claude_args)
+    os.execvp('claude', ['claude'] + channel_args(session.id) + ['--resume', session.id] + args.claude_args)
 
 
 def confirm(question):
@@ -3069,6 +3260,11 @@ def main():
     sub.add_argument('session', nargs='?', help='name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)')
     sub.add_argument('--hook', action='store_true', help='read a SessionStart/UserPromptSubmit hook event on stdin')
     sub.set_defaults(func=cmd_peers)
+
+    sub = commands.add_parser('inbox', help='for Claude Code: the MCP server that pushes requests into a running '
+                              'session (fork and resume start it)')
+    sub.add_argument('session_id')
+    sub.set_defaults(func=cmd_inbox)
 
     sub = commands.add_parser('resume', help='resume a session by name, id or id prefix')
     sub.add_argument('session')
