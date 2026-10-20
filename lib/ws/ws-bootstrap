@@ -3,16 +3,18 @@
 #
 # Usage: ws bootstrap [<url> [<path>]]
 # Always starts with the machine, quick and idempotent: the links ~/.local/bin/ws and lint-markdown, lint-mermaid,
-# render-mermaid, the bash completion of ws and wcd, the built-in templates (~/.local/share/ws/templates, where ws
-# reads them), and the commands ws needs or uses (git, python3, claude, gh), listed with how to install them.
+# render-mermaid, claude-metrics, the bash completion of ws and wcd, the built-in templates
+# (~/.local/share/ws/templates, where ws reads them), and the commands ws needs or uses (git, python3, claude, gh),
+# listed with how to install them.
 # Then the target workspace: cloned first from <url> into <path> (default: ~/ws/<group>/<name>, or ~/ws/<name>, read
 # from the clone's .ws/config; ~/ws itself for an instance), else -C, the active one or $CLAUDE_PROJECT_DIR; with
 # none, the machine only. For it: clones the upstream it wraps ([source] url, branch, path) when missing; runs ws
 # housekeeping (packages/, COLCON_IGNORE, isolated workspaces); prints the kind's build steps, to run by hand. On an
 # instance, also every workspace it lists ([workspace "<name>"] path, url): cloned when missing, then prepared the
 # same way. Last, git's drivers for trackable files in every repository that holds one (mdtrack, mdtrailer),
-# .ws/mdquill in mdquill's [lookup] dirs, and the allow rules every workspace holds (ws_allow_rules).
-# ws bootstrap never commits, never pushes, and installs nothing outside ~/.local.
+# .ws/mdquill in mdquill's [lookup] dirs, and the settings every workspace holds (ws_settings: the allow rules, the
+# OpenTelemetry variables claude-metrics' receiver reads). It says how to turn that receiver on, a systemd user
+# service it does not install. ws bootstrap never commits, never pushes, and installs nothing outside ~/.local.
 
 set -euo pipefail
 
@@ -21,7 +23,7 @@ lib=$(dirname "$(readlink -f "$0")")
 . "$lib/common.sh"
 PROG="ws bootstrap"
 
-usage() { sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "$PROG: $*" >&2; exit 2; }
 shown() { echo "${1/#$HOME/\~}"; }
 
@@ -59,6 +61,7 @@ install_links() {
   link "$WS_TOOL/scripts/linters/markdown.py" "$bin/lint-markdown"
   link "$WS_TOOL/scripts/linters/mermaid.sh" "$bin/lint-mermaid"
   link "$WS_TOOL/scripts/render/mermaid.sh" "$bin/render-mermaid"
+  link "$WS_TOOL/bin/claude-metrics" "$bin/claude-metrics"
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "  note    $(shown "$bin") is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)" ;;
@@ -105,6 +108,19 @@ requirements() {  # requirements [<kind>...]: the commands missing, with how to 
       echo "  missing $command: ${how[$command]}"
     fi
   done
+}
+
+receiver() {  # the receiver of the OpenTelemetry events: running, or how to turn it on (the user's choice)
+  local unit=claude-metrics-otel.service
+  echo
+  echo "$PROG: claude-metrics' receiver ($unit)"
+  if command -v systemctl >/dev/null && systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+    echo "  ok      running"
+  else
+    echo "  note    not running: the API requests' cost and tokens are not recorded; to turn it on:"
+    echo "            systemctl --user link $(shown "$WS_TOOL")/lib/claude_metrics/$unit"
+    echo "            systemctl --user enable --now $unit"
+  fi
 }
 
 # --- a workspace ---------------------------------------------------------------------------------------------------
@@ -234,8 +250,9 @@ else
   echo "$out" | sed 's/^/  /'
 fi
 echo
-echo "$PROG: allow rules (${WS_ALLOW_RULES[*]})"
-while IFS= read -r root; do ws_allow_rules "$root"; done < <(ws_list)
+echo "$PROG: workspace settings (${WS_ALLOW_RULES[*]}; OpenTelemetry for claude-metrics)"
+while IFS= read -r root; do ws_settings "$root"; done < <(ws_list)
+receiver
 echo
 requirements "${kinds[@]}"
 [[ -n $target ]] || echo "$PROG: the machine only (no workspace: give a URL, -C <workspace>, or run it in an activated shell)"

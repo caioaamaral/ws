@@ -204,19 +204,31 @@ ws_template() {  # ws_template <role> [<ws>]
 # The allow rules every workspace's .claude/settings.json holds, so that sessions run the ws commands their hooks ask
 # for (`ws claude brief`, `scope`...) without a question in any permission mode.
 WS_ALLOW_RULES=('Bash(ws claude:*)')
+# The OpenTelemetry export the receiver `claude-metrics otel` reads (127.0.0.1:4318): every API request's cost and
+# tokens, including those no transcript holds. A value the workspace already sets is kept; a workspace that sets
+# CLAUDE_CODE_ENABLE_TELEMETRY to 0 has opted out, and gets none of the other variables either.
+WS_ENV=(CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_METRICS_EXPORTER=none)
 
-ws_allow_rules() {  # ws_allow_rules <ws>: adds the missing WS_ALLOW_RULES, keeping the rest; prints ok or add
-  python3 - "$1/.claude/settings.json" "${WS_ALLOW_RULES[@]}" <<'EOF'
+ws_settings() {  # ws_settings <ws>: adds the missing WS_ALLOW_RULES and WS_ENV keys (none when telemetry is off),
+  # keeping the rest; prints ok or add
+  python3 - "$1/.claude/settings.json" "${#WS_ALLOW_RULES[@]}" "${WS_ALLOW_RULES[@]}" "${WS_ENV[@]}" <<'EOF'
 import json, os, sys, tempfile
-path, rules = sys.argv[1], sys.argv[2:]
+path, count = sys.argv[1], int(sys.argv[2])
+rules, env = sys.argv[3:3 + count], dict(item.split('=', 1) for item in sys.argv[3 + count:])
 settings = json.load(open(path)) if os.path.exists(path) else {}
 allow = settings.setdefault('permissions', {}).setdefault('allow', [])
 missing = [rule for rule in rules if rule not in allow]
+current = settings.setdefault('env', {})
+if str(current.get('CLAUDE_CODE_ENABLE_TELEMETRY', '1')).strip().lower() in ('0', 'false', 'no', 'off', ''):
+    env = {}  # the user's opt-out: no OpenTelemetry variable is added
+unset = [key for key in env if key not in current]
 shown = path.replace(os.path.expanduser('~'), '~', 1)
-if not missing:
+if not missing and not unset:
     print(f'  ok      {shown}')
     sys.exit()
 allow.extend(missing)
+current.update({key: env[key] for key in unset})
 os.makedirs(os.path.dirname(path), exist_ok=True)
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.settings.')
 with os.fdopen(fd, 'w') as out:
@@ -226,7 +238,7 @@ if os.path.exists(path):
 else:
     os.chmod(tmp, 0o644)
 os.replace(tmp, path)
-print(f'  add     {shown}: {", ".join(missing)}')
+print(f'  add     {shown}: {", ".join(missing + unset)}')
 EOF
 }
 

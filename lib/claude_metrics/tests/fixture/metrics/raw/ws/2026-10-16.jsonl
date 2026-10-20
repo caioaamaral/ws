@@ -1,0 +1,2 @@
+{"time": "2026-10-16T11:59:30.000Z", "event": "fork", "session": "f0000000-0000-0000-0000-000000000001", "name": "demo:task", "workspace": "demo", "entrypoint": "demo", "handoff": ".ws/agents/handoffs/task.md", "handoff_version": "abc123", "goal": "Do the task", "inherited_lines": 3}
+{"time": "2026-10-16T12:10:06.000Z", "event": "done", "session": "f0000000-0000-0000-0000-000000000001", "name": "demo:task", "workspace": "demo"}

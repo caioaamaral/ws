@@ -35,6 +35,10 @@ Added
   prepares the machine and a workspace (cloned first from a URL, its upstream from ``[source]``, every workspace of an
   instance); ``ws status`` shows what is not committed or not pushed. ``ws bootstrap`` replaces ``ws setup``.
 - The Claude Code marketplace ``ws``: plugins ``ws`` (skills and hooks) and ``linter``.
+- ``claude-metrics``: the record of every Claude Code session of the workspaces (the ``ws`` plugin's hook, a status
+  line's cache, an OpenTelemetry receiver, the copies of transcripts and trailer files), the tables built from it,
+  each session's timeline and the datasets ``handoff_outcomes`` and ``context_curves``; ``ws bootstrap`` links it
+  and writes the OpenTelemetry variables into each workspace's settings.
 - Documentation: architecture, Claude Code setup, workspace content formats, ADR-0001.
 - Roles and templates: ``ws setup`` installs the built-in templates into ``~/.local/share/ws/templates/``, and the
   roles and their lookup come from the instance's ``.ws/config``; ADR-0002, a tool's data in ``.ws/<tool>/``.

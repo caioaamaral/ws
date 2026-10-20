@@ -24,7 +24,7 @@ ci/*                        self
 ~ws/*.md                    markdown
 ~ws/bin/*                   cli completion scripts templates document bootstrap
 ~ws/lib/ws/*                cli completion peers briefs sessions
-~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates
+~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates claude-metrics
 ~ws/lib/ws/ws-housekeeping  housekeeping bootstrap
 ~ws/lib/ws/ws-claude        relocate
 ~ws/lib/ws/ws-workspace     workspace templates
@@ -36,6 +36,8 @@ ci/*                        self
 ~ws/templates/*             workspace package bootstrap templates
 ~ws/scripts/linters/*       markdown document
 ~ws/plugins/*               plugins claude-md
-~ws/plugins/ws/hooks/*      hooks settings sessions
+~ws/plugins/ws/hooks/*      hooks settings sessions claude-metrics
+~ws/bin/claude-metrics      claude-metrics
+~ws/lib/claude_metrics/*    claude-metrics
 ~ws/ci/*                    self
 ~ws/scripts/*               scripts

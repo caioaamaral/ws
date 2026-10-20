@@ -1,5 +1,5 @@
 {
-  "description": "git/gh steering before Bash calls (git-gh.py); peers, refresh requests and the requests left for the session (ws claude)",
+  "description": "git/gh steering before Bash calls (git-gh.py); peers, refresh requests and the requests left for the session (ws claude); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
   "hooks": {
     "PreToolUse": [
       {
@@ -26,6 +26,10 @@
           {
             "type": "command",
             "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude request --hook || true"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
           }
         ]
       }
@@ -36,6 +40,90 @@
           {
             "type": "command",
             "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook || true"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
           }
         ]
       }

@@ -3,9 +3,10 @@
 # an instance (local bare repositories, no network), on a new machine (another HOME), it clones the instance into ~/ws,
 # then each workspace it lists into its path, then a workspace's [source] into its folder, and gives the same tree as
 # the original, minus the packages and what each repository ignores; it prints the kind's build steps and the
-# packages to clone; run again, it clones nothing; it adds the allow rules to every workspace found, once, keeping
-# the rules already there. A workspace's URL alone goes to ~/ws/<group>/<name>, read from its .ws/config; a URL with
-# no workspace in it is refused.
+# packages to clone; run again, it clones nothing; it adds the allow rules and the OpenTelemetry variables to every
+# workspace found, once, keeping the rules and the values already there, and none of the variables where
+# CLAUDE_CODE_ENABLE_TELEMETRY is 0; it links claude-metrics. A workspace's URL alone goes to ~/ws/<group>/<name>,
+# read from its .ws/config; a URL with no workspace in it is refused.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 status=0
@@ -26,6 +27,8 @@ mkdir -p "$HOME"
 out=$("$ws" bootstrap 2>&1) || fail "ws bootstrap, the machine only: $out"
 grep -q 'the machine only' <<<"$out" && [[ -L $HOME/.local/bin/ws && -d $HOME/.local/share/ws/templates ]] ||
   fail "the machine only: the ws link and the templates ($out)"
+[[ $(readlink "$HOME/.local/bin/claude-metrics") == "$WS_TOOL/bin/claude-metrics" ]] ||
+  fail "the machine only: the claude-metrics link ($out)"
 git init -q --bare "$remotes/conf.git"
 git clone -q "$remotes/conf.git" "$sandbox/conf" 2>/dev/null && echo manifest >"$sandbox/conf/manifest" &&
   git -C "$sandbox/conf" add -A && git -C "$sandbox/conf" commit -qm conf && git -C "$sandbox/conf" push -q origin main
@@ -63,14 +66,22 @@ grep -q 'clone the packages into src/ (tool-a)' <<<"$out" || fail "packages: the
 out=$("$ws" -C hub-9 bootstrap 2>&1) || fail "ws bootstrap again: $out"
 grep -q '  clone ' <<<"$out" && fail "run again, it clones ($out)"
 
-# --- the allow rules: added to each workspace found, once, keeping the rules already there ------------------------
-printf '{\n  "permissions": {\n    "allow": [\n      "Bash(make:*)"\n    ]\n  }\n}\n' >"$WS_HOME/pk/.claude/settings.json"
+# --- the settings: added to each workspace found, once, keeping the rules and the values already there ------------
+printf '{"permissions": {"allow": ["Bash(make:*)"]}, "env": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://h:1"}}\n' \
+  >"$WS_HOME/pk/.claude/settings.json"
 out=$("$ws" bootstrap 2>&1)
 grep -q "add .*pk/.claude/settings.json" <<<"$out" || fail "ws bootstrap does not add the allow rules ($out)"
 allow=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["permissions"]["allow"])' \
   "$WS_HOME/pk/.claude/settings.json")
 [[ $allow == "['Bash(make:*)', 'Bash(ws claude:*)']" ]] || fail "ws bootstrap drops the rules already there ($allow)"
+env=$(python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(e["OTEL_EXPORTER_OTLP_ENDPOINT"],
+  e["CLAUDE_CODE_ENABLE_TELEMETRY"], e["OTEL_LOGS_EXPORTER"])' "$WS_HOME/pk/.claude/settings.json")
+[[ $env == "http://h:1 1 otlp" ]] || fail "ws bootstrap: the OpenTelemetry variables, keeping the value there ($env)"
 grep -q 'add ' <<<"$("$ws" bootstrap 2>&1)" && fail 'a second ws bootstrap adds the rules again'
+printf '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}\n' >"$WS_HOME/pk/.claude/settings.json"
+"$ws" bootstrap >/dev/null 2>&1
+env=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["env"])' "$WS_HOME/pk/.claude/settings.json")
+[[ $env == "{'CLAUDE_CODE_ENABLE_TELEMETRY': '0'}" ]] || fail "ws bootstrap: telemetry turned off, kept off ($env)"
 
 # --- a workspace's URL alone, and a URL with no workspace ---------------------------------------------------------
 export HOME=$sandbox/three WS_HOME=$sandbox/three/ws

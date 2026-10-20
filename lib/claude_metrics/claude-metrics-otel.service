@@ -1,0 +1,9 @@
+[Unit]
+Description=claude-metrics: the OpenTelemetry receiver of the Claude Code sessions (127.0.0.1:4318)
+
+[Service]
+ExecStart=%h/.local/bin/claude-metrics otel --port 4318
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -9,7 +9,7 @@
 # ~/ws/<name> without a group, or <dir>, filling its placeholders and never overwriting a file; makes it a git
 # repository (nothing committed), its .gitignore tracking what is workspace-only; lists it in the instance's .ws/config
 # ([workspace "<name>"] path, and url with --url); installs the ws marketplace and its plugins at project scope and
-# adds the allow rules every workspace holds (ws_allow_rules). --source names the upstream a workspace wraps (an
+# adds the settings every workspace holds (ws_settings). --source names the upstream a workspace wraps (an
 # autoproj or unreal-dev buildconf), written to [source] for ws bootstrap to clone: into autoproj/ (autoproj), or the
 # folder named after the URL (unreal-dev); --branch defaults to main. A name is lowercase letters, digits and dashes, a
 # letter first, and must be new to the instance. --kind instance makes a new instance (default path: WS_HOME, when it
@@ -139,7 +139,7 @@ fi
 target=${path/#$HOME/\~}
 [[ -n $listed ]] && target=$name
 echo "allow rules (${WS_ALLOW_RULES[*]}):"
-if ((dry)); then echo "   ${path/#$HOME/\~}/.claude/settings.json"; else ws_allow_rules "$path" | sed 's/^  / /'; fi
+if ((dry)); then echo "   ${path/#$HOME/\~}/.claude/settings.json"; else ws_settings "$path" | sed 's/^  / /'; fi
 
 echo
 echo "Then:"

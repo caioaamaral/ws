@@ -68,6 +68,8 @@ ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
   pressed.
 - **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
   the skills use.
+- **`~/.local/bin/claude-metrics`:** the record of the Claude Code sessions and the tables built from it
+  ([claude-metrics](doc/claude-metrics.md)).
 - **`~/.local/share/ws/templates/`:** a copy of the package's `templates/`, the built-in templates `ws` reads (see
   [Roles and templates](#roles-and-templates)); a new `ws bootstrap` replaces it after an update.
 - **git's drivers for trackable files:** in each repository that holds a `*.trailer.md`, packages excluded (see
@@ -79,7 +81,10 @@ ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
 - **`Bash(ws claude:*)` in each workspace's `.claude/settings.json`:** the allow rule that lets sessions run the
   `ws claude` commands its hooks ask for (the brief, the scope) without a question, added to every workspace `ws ls`
   finds when it is missing; `ws workspace new` writes it into a new workspace. It also lets `ws claude rm` and `prune` run
-  unasked.
+  unasked. Next to it, the OpenTelemetry variables that send every API request to `claude-metrics`' receiver; a
+  value already there is kept.
+- **The receiver of `claude-metrics`:** a systemd user service, which `ws bootstrap` does not install: it says
+  whether it runs, and how to turn it on.
 
 - **What is missing:** the commands `ws` needs or uses (`git`, `python3`, `claude`, `gh`, and a kind's own), listed
   with how to install them; `ws bootstrap` installs nothing outside `~/.local`.
@@ -94,7 +99,9 @@ ws/
 ├── README.md               # what it is, how to use it, layout
 ├── CHANGELOG.rst           # notable changes per version
 ├── bin/ws                  # the command: options, then one executable per command
+├── bin/claude-metrics      # the record of the Claude Code sessions (doc/claude-metrics.md)
 ├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-workspace...), common.sh, the bash completion
+├── lib/claude_metrics/     # claude-metrics: the hook, the receiver, the copies, the tables, its tests
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
 ├── templates/              # the built-in templates (workspace/, instance/, package/), installed by ws bootstrap
@@ -347,6 +354,7 @@ Run from a clone, the checks test that clone (`WS_TOOL`, the folder they run fro
 - [Changelog](CHANGELOG.rst)
 - [Architecture](doc/architecture.md): how the command, the checks and the plugins fit together.
 - [Claude Code in the workspaces](doc/claude-code.md): sessions, entrypoints and forks, peers, plugins, hooks.
+- [claude-metrics](doc/claude-metrics.md): the record of the sessions, its tables and datasets.
 - [Workspace content](doc/workspace-content.md): how issues, plans, ADRs and PR drafts are written.
 - [Decision records](doc/adr/README.md)
 - [Scripts](scripts/README.md) and [ci](ci/README.md)
