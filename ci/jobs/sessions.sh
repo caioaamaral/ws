@@ -232,6 +232,7 @@ out=$(mc fork robots-sim p1 --prompt $'Port the driver\nthen test it' </dev/null
 [[ $(fork_field robots-sim:p1 goal) == 'Port the driver' ]] || fail 'fork --prompt: the goal is its first line'
 [[ $(fork_field robots-sim:p1 prompt) == $'Port the driver\nthen test it' ]] || fail 'fork --prompt: the registry keeps the prompt'
 printf '# Handoff: build the map\n' >"$one/.claude/handoffs/map.md"
+map_version=$(git hash-object "$one/.claude/handoffs/map.md")
 out=$(mc fork robots-sim p2 --handoff .claude/handoffs/map.md --prompt 'start with the parser' </dev/null)
 grep -qx 'start with the parser' <<<"$out" && grep -q 'Read `.claude/handoffs/map.md` and follow it.$' <<<"$out" ||
   fail "fork --handoff --prompt: one message, the handoff line then the prompt ($out)"
@@ -247,8 +248,8 @@ ev() { python3 -c 'import json, sys; [print(json.dumps(e)) for e in map(json.loa
 ep_lines=$(wc -l <"$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$one")/$ep.jsonl")
 python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(not (e["session"] and e["entrypoint"] == "robots-sim" and e["entrypoint_session"] == sys.argv[2] and e["inherited_lines"] == int(sys.argv[3]) and e["goal"] == "Port the driver" and e["workspace"] == "robots-sim" and "handoff" not in e))' \
   "$(ev fork robots-sim:p1)" "$ep" "$ep_lines" || fail "a fork's event: its entrypoint and the lines it inherits ($(ev fork robots-sim:p1))"
-[[ $(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["handoff_version"])' "$(ev fork robots-sim:p2)") == $(git hash-object "$one/.claude/handoffs/map.md") ]] ||
-  fail "a fork's event: the handoff's version is its blob hash ($(ev fork robots-sim:p2))"
+[[ $(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["handoff_version"])' "$(ev fork robots-sim:p2)") == "$map_version" ]] ||
+  fail "a fork's event: the handoff's version is its blob hash as written, before it is marked started ($(ev fork robots-sim:p2))"
 before=$(md5sum <"$registry")
 out=$(mc fork robots-sim p6 --prompt 'it is "quoted"' --paths 'src/a/**' --print)
 [[ $(md5sum <"$registry") == "$before" ]] || fail 'fork --print records nothing'
@@ -335,6 +336,10 @@ mc resume robots-sim:lidar </dev/null >/dev/null || fail 'resume'
 [[ -n $(ev resume robots-sim:lidar) ]] || fail 'resume is an event'
 mc scope robots-sim:lidar --done >/dev/null || fail 'scope --done'
 [[ -n $(ev done robots-sim:lidar) ]] || fail 'scope --done is an event'
+mc fork robots-sim pz --prompt 'quit at once' </dev/null >/dev/null && mc fork robots-sim pz --prompt 'again' </dev/null >/dev/null ||
+  fail 'fork again of a fork never started'
+[[ $(ev fork robots-sim:pz | wc -l) == 2 && $(ev rm robots-sim:pz | grep -c '"started": false') == 1 ]] ||
+  fail "a fork never started that fork replaces is an rm event ($(ev rm robots-sim:pz))"
 rm -rf "$one/metrics/raw/ws" && touch "$one/metrics/raw/ws"
 out=$(mc fork robots-sim p10 --prompt 'still starts' </dev/null 2>&1) && grep -q 'fake claude' <<<"$out" ||
   fail "a metrics folder that cannot be written never fails the command ($out)"
@@ -352,6 +357,44 @@ echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/
 [[ $(tail -n 1 "$envf") == "export WS_SESSION_NAME=robots-sim:p2c" ]] ||
   fail "a renamed session signs with its new name ($(cat "$envf"))"
 echo "$start" | mc peers --hook >/dev/null || fail 'the hook without CLAUDE_ENV_FILE'
+printf 'export FOO=bar' >"$envf"
+echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+[[ $(head -n 1 "$envf") == 'export FOO=bar' && $(tail -n 1 "$envf") == 'export WS_SESSION_NAME=robots-sim:p2c' ]] ||
+  fail "another hook's last line without a newline keeps its own line ($(cat "$envf"))"
+nameless=00000000-0000-4000-8000-0000000000aa
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); r["forks"][sys.argv[2]] = {"name": None, "entrypoint": "robots-sim"}; json.dump(r, open(sys.argv[1], "w"))' "$registry" "$nameless"
+rm -f "$envf"
+echo "{\"session_id\": \"$nameless\", \"hook_event_name\": \"SessionStart\"}" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+[[ ! -s $envf ]] || fail "a fork without a name exports no name ($(cat "$envf"))"
 
-((status)) || echo '   list --json, requests (write, list, hook, close, back, times, concurrent take, prune, a done fork deciding), fork --prompt, --print, handoffs asked from a session (whole at once), rm of a fork never started, the events for claude-metrics, and the session name for mdtrack and mdnotes checked'
+# --- the registry's lock: on sessions.json itself, taken by every change, left alone by a hook with nothing to take -
+lock_holder() { python3 -c 'import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(float(sys.argv[2]))' "$registry" "$1"; }
+exec {held}< <(lock_holder 1.5)
+read -r -u "$held" _
+in_one env CLAUDE_CODE_SESSION_ID="$p2b" python3 "$wc" scope --goal 'goal set under the lock' >/dev/null & scoping=$!
+sleep 0.5
+kill -0 "$scoping" 2>/dev/null || fail 'scope waits for the registry lock'
+wait "$scoping" || fail 'scope once the lock is free'
+exec {held}<&-
+[[ $(fork_field robots-sim:p2c goal) == 'goal set under the lock' ]] || fail 'scope saves once it holds the lock'
+exec {held}< <(lock_holder 3)
+read -r -u "$held" _
+out=$(echo "$start" | in_one timeout 1 python3 "$wc" peers --hook) || fail 'a hook with no rename to take leaves the lock alone'
+exec {held}<&-
+ls -A "$one/.claude" | grep -q 'lock' && fail "the lock adds no file to the workspace ($(ls -A "$one/.claude"))"
+printf '{"pid": %s, "sessionId": "%s", "name": "robots-sim:p2d", "nameSource": "user"}' $$ "$p2b" >"$home/.claude/sessions/p2b.json"
+chmod a-w "$one/.claude" "$registry"
+out=$(echo "$start" | in_one python3 "$wc" peers --hook 2>&1) && grep -q 'additionalContext' <<<"$out" ||
+  fail "a hook in a workspace whose .claude cannot be written still speaks, a /rename pending ($out)"
+chmod u+w "$one/.claude" "$registry"
+rm "$home/.claude/sessions/p2b.json"
+[[ $(fork_field robots-sim:p2c goal) == 'goal set under the lock' ]] || fail 'a rename that cannot be saved changes nothing'
+
+# --- prune: every session it removes is an rm event -------------------------------------------------------------------
+rm -f "$one/metrics/raw/ws"
+mc fork robots-sim pq --prompt 'never started' </dev/null >/dev/null
+mc prune -y >/dev/null 2>&1 || fail 'prune'
+[[ $(ev rm robots-sim:pq | grep -c '"started": false') == 1 ]] || fail "prune: a fork never started is an rm event ($(ev rm robots-sim:pq))"
+
+((status)) || echo '   list --json, requests (write, list, hook, close, back, times, concurrent take, prune, a done fork deciding), fork --prompt, --print, handoffs asked from a session (whole at once), rm of a fork never started, the events for claude-metrics (prune and a replaced fork included), and the session name for mdtrack and mdnotes checked'
 exit $status

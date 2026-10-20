@@ -10,6 +10,17 @@ and the project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.
 Unreleased
 ==========
 
+Fixed
+-----
+
+- ``ws claude`` events: ``prune`` and a fork that replaces one never started write their ``rm`` events;
+  ``relocate --rename-sessions`` writes its ``rename`` events in the workspace relocated to; a rename is an event
+  once it is saved, and only once across sessions (every change to the registry is made under a lock on
+  ``sessions.json``); ``handoff_version`` is the handoff as written.
+- ``relocate --rename-sessions`` moves the briefs and requests in the workspace relocated to.
+- The session name's export: on a line of its own when another hook's last line has no newline, and none for a
+  fork without a name.
+
 Added
 -----
 

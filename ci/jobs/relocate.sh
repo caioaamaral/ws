@@ -110,8 +110,18 @@ check(code != 0 and 'running' in out, 'relocate refuses while a session of the w
 check(snapshot(projects, new) == before, 'a refused relocate changes nothing')
 (home / '.claude' / 'sessions' / '1.json').unlink()
 
+briefs, requests = new / '.ws' / 'agents' / 'briefs', new / '.ws' / 'agents' / 'requests' / 'ws--topic'
+briefs.mkdir(parents=True)
+requests.mkdir(parents=True)
+(briefs / 'ws--topic.json').write_text(json.dumps({'session': 'ws:topic', 'questions': []}))
+(requests / 'r1.md').write_text('---\nfor: ws:topic\nstate: pending\n---\nlook at it\n')
 code, out = run('relocate', str(old), str(new), '--rename-sessions')
 check(code == 0, f'relocate exits 0 ({out})')
+moved = briefs / 'demo--topic.json'
+check(moved.exists() and json.loads(moved.read_text())['session'] == 'demo:topic'
+      and not (briefs / 'ws--topic.json').exists(), 'a renamed session\'s brief moves in the workspace relocated to')
+request = new / '.ws' / 'agents' / 'requests' / 'demo--topic' / 'r1.md'
+check(request.exists() and 'for: demo:topic' in request.read_text(), 'and its requests')
 check(sorted(p.name for p in source.rglob('*') if p.is_file()) == ['MEMORY.md'],
       'the old project folder keeps only the conflicting file')
 check('conflict' in out, 'a conflict is reported')
@@ -137,6 +147,10 @@ check(title(target / 'e-foo.jsonl') == 'demo/foo-bar' and title(target / 'f-foo.
       'transcripts get the new titles')
 check(records(target / 'f-foo.jsonl')[-1] == {'type': 'agent-name', 'agentName': 'demo/foo-bar:deck',
                                               'sessionId': 'f-foo'}, 'an agent-name record follows the title')
+events = [json.loads(line) for day in (new / 'metrics' / 'raw' / 'ws').glob('*.jsonl') for line in day.open()]
+check({(e['event'], e['name'], e['workspace']) for e in events} >= {('rename', 'demo:topic', 'demo')},
+      f'the renames are events of the workspace relocated to ({events})')
+check(not (sandbox / 'metrics').exists(), 'no events where relocate was run from')
 code, listing = run('list', root=new)
 check('demo/foo-bar:deck' in listing and 'demo:topic' in listing, f'ws claude list shows the new names ({listing})')
 

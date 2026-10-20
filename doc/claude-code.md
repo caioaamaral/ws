@@ -382,7 +382,7 @@ its `settings.json` holds none:
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
-| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry, brief and the name in `$CLAUDE_ENV_FILE`, also after a `ws claude rename`, where Claude Code gives the hook `$CLAUDE_ENV_FILE`), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+| `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 
 ## For tools: the JSON list, requests and handoffs
 
@@ -514,11 +514,16 @@ fails the command.
 
 - **The events:** `fork` (a fork started, not one asked from inside a session, which is a handoff), `resume`, `scope`
   (a new goal or bounds), `done` (`scope --done`), `refresh` (an entrypoint made again, with `old_session`),
-  `rename` (with `old_name`, from `ws claude rename` or a `/rename` the hook follows), `rm` (`started: false` for a
-  fork never started). Fields that do not apply are left out.
+  `rename` (with `old_name`, from `ws claude rename`, a `/rename` the hook follows or `relocate --rename-sessions`,
+  in the workspace relocated to), `rm` (`started: false` for a fork never started, also one `fork` replaces or
+  `prune` drops; `pruned`: `stale`, `legacy` or `done` for a started session `prune` deletes). A change to the
+  registry is an event once it is saved. Every command that changes the registry loads and saves it under a lock on
+  `sessions.json` itself, so a `/rename` the hooks of several sessions see is taken, and logged, once. Fields that do
+  not apply are left out.
 - **`inherited_lines`:** the lines of the entrypoint's transcript when the fork copies it: the fork's own lines start
   after them.
-- **`handoff_version`:** git's blob hash of the handoff (`git hash-object`), for a file git does not track too.
+- **`handoff_version`:** git's blob hash of the handoff as written (`git hash-object`), before `ws` marks it started,
+  for a file git does not track too.
 
 ## Files
 
