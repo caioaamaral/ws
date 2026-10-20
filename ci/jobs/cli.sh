@@ -260,7 +260,7 @@ grep -q 'additionalContext' <<<"$hook" || fail 'the hooks.json form: ws -C "$CLA
 mc refresh "$entry" no-such-entrypoint >/dev/null 2>&1 && fail 'refresh of an unknown entrypoint'
 out=$(mc fork "$entry" probe </dev/null)
 grep -q 'waiting for a refresh' <<<"$out" || fail 'fork shows pending requests'
-grep -q 'fake claude --resume' <<<"$out" || fail 'fork execs claude --resume'
+grep -q 'fake claude .*--resume' <<<"$out" || fail 'fork execs claude --resume'
 start=$(date +%s)
 out=$(FAKE_CLAUDE_DELAY=2 mc refresh "$entry" "$second")
 (($(date +%s) - start < 4)) || fail 'refresh of two entrypoints runs in parallel'

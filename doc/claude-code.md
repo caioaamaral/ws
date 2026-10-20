@@ -145,17 +145,19 @@ gives it a new goal (`ws claude scope --goal ...`, which clears the done state) 
 
 ### Requests between sessions
 
-A **request** is one session asking for work that another session will do. A message sent with `SendMessage` reaches
-only a session that runs; a request waits in a file until its session comes back, so nothing is lost when the peer
-is closed. A new session asked from inside a session is a handoff instead.
+A **request** is one session, or a tool, asking for work that another session will do. A message sent with
+`SendMessage` reaches only a Claude session that runs, and only from another one; a request is a file, so any tool can
+write one, and nothing is lost when the peer is closed. A new session asked from inside a session is a handoff
+instead.
 
 - **A request for an existing session:** `ws claude request <session> "<text>"` writes
   `<workspace>/.ws/agents/requests/<session>/<id>.md`. When the session next starts or is resumed, a `SessionStart`
   hook of the `ws` plugin (`ws claude request --hook`) adds the request to its context and marks it taken. The session
   tells the user what it asks, proposes the work, starts once the user agrees, and closes it: `ws claude request
   --done <id>` at the end, `--decline <id> --reason "<why>"` if it will not be done. Chosen because nothing runs
-  without the user, and it works with no editor or window open. A request for a running session is refused, since
-  `SendMessage` reaches it at once; one for an entrypoint too, since entrypoints are never worked in. A fork whose
+  without the user, and it works with no editor or window open. A request for a running session reaches it at once
+  through its inbox (below); one for a running session without a live inbox is refused, and one for an entrypoint too,
+  since entrypoints are never worked in. A fork whose
   goal is done still gets its requests, and decides with the user: it takes one by giving itself a new goal, or
   declines it with the reason the hook hands it, which tells the asker to ask a new fork through a handoff (`ws claude
   fork <entrypoint> <topic> --prompt`). An open request (pending or taken) is kept until it is answered, whatever its
@@ -172,6 +174,28 @@ is closed. A new session asked from inside a session is a handoff instead.
   watches the handoffs (an editor window) offers to: `ws claude handoff --list` shows them, `--take`, `--back` and
   `--decline` change their state, and `fork --handoff` marks one started. `--start` starts Claude anyway; entrypoint
   setups (`WS_SETUP`) are not affected.
+- **A running session: the ws inbox.** `ws claude fork` and `resume` start each session with an inbox, a channel of
+  Claude Code: an MCP server, `ws claude inbox <session-id>`, that pushes into the running session each pending request
+  left for it, before or after it started, marked taken, in the words the start hook uses. The inbox and the start hook
+  both look at the pending requests, and a request goes to the one that moves it from pending to taken, so it is shown
+  once; the start hook shows again the requests taken before the session's process started (a reminder at a resume), not
+  those the inbox took in this run. A push that does not go out puts the request back to pending. The inbox looks every
+  second (`WS_INBOX_POLL`, in seconds); the session reads a request between two tool calls, or wakes up for it when
+  idle, 2 to 3 s after it is written in the trial; a tool call is never interrupted. A pass that fails (`sessions.json`
+  read while written) is reported on the server's stderr and the next one goes on. While it runs, the inbox keeps its
+  pid in `.ws/agents/requests/.inboxes/<session-id>`: `ws claude request` accepts a running session only when that
+  process is alive and started by the session's Claude Code, so a declined warning or an inbox that failed or ended
+  counts as none. The server comes on the command line (`--mcp-config` with the JSON itself, so no workspace holds a
+  `.mcp.json`), with `--dangerously-load-development-channels server:ws-inbox`: while channels are a research preview, a
+  channel that is not on Claude Code's allowlist needs it, and Claude Code shows a full-screen warning at every start,
+  resumes included, until someone confirms it (Enter, its default answer). `ws` sets `MCP_PROTOCOL_NEGOTIATION=legacy`
+  for the session too, since Claude Code's newer MCP handshake registers no channel. A session started before, or by
+  hand, has no inbox: its requests wait for its next start, as above. `claude.channel = false` in a workspace's
+  `.ws/config` starts its sessions without the inbox (`list --json` says it, `channel`). The session's screen also shows
+  `server:ws-inbox · no MCP server configured with that name` at start: Claude Code checks the name before the servers
+  of `--mcp-config` are loaded, and the inbox works all the same (Claude Code 2.1.303). Chosen over handing requests
+  over at the next prompt, which never wakes an idle session, and over a window typing into a terminal, which reaches
+  only the window's own sessions.
 - **`--now`:** marks a request as urgent: a tool that watches the requests resumes the session at once instead of
   waiting for the user to. Without such a tool, it waits like any other.
 
@@ -273,7 +297,7 @@ another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
 | `ws claude refresh [<entrypoint>...]` | Recreates the named entrypoints from the current files, in parallel, deletes their old sessions and clears their refresh requests. Without a name, lists the pending refresh requests. `--request "<why>" [<entrypoint>]` records one (default: the entrypoint of the fork it runs in); `--hook` is the `SessionStart` hook form. |
 | `ws claude entrypoint remove <name>` | Stops treating a session as an entrypoint (the session is kept). |
 | `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. `--prompt "<text>"` (`-` reads stdin) is the first message: its first line is the goal unless `--goal` or `--handoff` gives one, and with `--handoff` it follows the handoff line. Run from inside a session, it writes a handoff for the fork instead of starting Claude, and needs `--prompt` or `--handoff` to make it whole ([Requests between sessions](#requests-between-sessions)); `fork --handoff` marks such a handoff started; `--start` starts it anyway, `--print` prints the command and records nothing. Options `ws` does not know go to `claude`; a plain sentence after the topic is refused, with a hint to use `--prompt`. |
-| `ws claude request <session> "<text>"` | Leaves a request for a session that is not running, taken at its next start ([Requests between sessions](#requests-between-sessions)); `--now` asks for it to be resumed at once. `--list [--json]` shows the open requests; `--done <id>`, `--decline <id> [--reason <why>]` close one; `--take <id> [--by <who>]` marks a pending one taken, `--back <id> [--reason <why>]` puts a taken one back; `--hook` is the `SessionStart` hook form. |
+| `ws claude request <session> "<text>"` | Leaves a request for a session, taken at its next start, or at once by a running session's inbox ([Requests between sessions](#requests-between-sessions)); `--now` asks for it to be resumed at once. `--list [--json]` shows the open requests; `--done <id>`, `--decline <id> [--reason <why>]` close one; `--take <id> [--by <who>]` marks a pending one taken, `--back <id> [--reason <why>]` puts a taken one back; `--hook` is the `SessionStart` hook form. |
 | `ws claude handoff` | The handoffs asked for new sessions from inside a session ([Requests between sessions](#requests-between-sessions)): `--list [--json]` the open ones whose fork has not started, with their start command; `--take <handoff> [--by <who>]`, `--back <handoff> [--reason <why>]`, `--decline <handoff> [--reason <why>]`, by name or path. |
 | `ws claude resume <session>` | Resumes a session by name, id or id prefix. |
 | `ws claude context <session>` | What a session knows and where each piece comes from: instructions recorded in its transcript, what a new session would load now (CLAUDE.md chain, rules and their paths, the memory index), memory files read or written, files read and edited, context size. |
@@ -407,6 +431,7 @@ are added, never renamed or dropped without a new `version`.
       "path": "/home/me/ws/robots/robots-sim",
       "group": "robots",
       "kind": "autoproj",
+      "channel": true,
       "entrypoints": [
         {
           "name": "robots-sim/renderer", "id": "743b3b3f-...", "tag": null,
@@ -423,7 +448,10 @@ are added, never renamed or dropped without a new `version`.
 }
 ```
 
-- **A workspace:** `path` is absolute; `group` and `kind` are `null` when `.ws/config` sets none. A workspace whose
+- **A workspace:** `path` is absolute; `group` and `kind` are `null` when `.ws/config` sets none. `channel` is true
+  when `ws claude fork` and `resume` start its sessions with the ws inbox (`claude.channel`, on unless false), so
+  Claude Code shows the channel's warning at their start ([Requests between sessions](#requests-between-sessions)).
+  A workspace whose
   registry cannot be read appears as `{"name", "path", "error"}` only, so it does not hide the others.
 - **An entrypoint:** `needsRefresh` counts its refresh requests; `missing` means its session's transcript is gone.
 
