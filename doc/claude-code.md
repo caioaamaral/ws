@@ -122,9 +122,16 @@ them when forking (`--goal`, `--paths`, or `--handoff <file>`, which takes the g
 "Read <file> and follow it" as the first message), or later from inside the session with `ws claude scope`.
 
 Two sessions are **peers** when both run and their bounds overlap (one glob's fixed prefix contains the other's, so
-a workspace fork is a peer of every fork). A workspace nested in another (every workspace sits in the instance
-`~/ws`) belongs to itself: the outer one's bounds, `**` included, leave its files out, so a session of the instance
-and a session of a workspace in it are peers only when one names a file inside the other. A `SessionStart` hook of the `ws` plugin (`ws claude peers --hook`) tells a
+a workspace fork is a peer of every fork). They can be in any two workspaces `ws ls` finds, whatever their groups:
+the bounds alone decide. Bounds are compared as written and also with their fixed prefix resolved through links,
+so a bound written through a link (`~/ws/doc/**`, a link into a package) and one written to the folder it points to
+name the same files. The prefix is resolved as far as it exists on disk (`~/ws/doc/new/**` becomes
+`<package>/doc/new/**`), and a link below a glob is not followed: the instance's `**` does not reach the package
+through `~/ws/doc`. A link of a workspace into one nested in it stays the outer one's file, so a fork bound to
+`doc/**` and a fork with `**` of the same workspace are peers. A workspace nested in another (every
+workspace sits in the instance `~/ws`) belongs to itself: the outer one's bounds, `**` included, leave its files
+out, so a session of the instance and a session of a workspace in it are peers only when one names a file inside the
+other. A `SessionStart` hook of the `ws` plugin (`ws claude peers --hook`) tells a
 starting or resumed session its own goal and bounds and lists its peers: name, state, bounds and goal (or, for a peer
 with no declared goal, its first request). The same hook on `UserPromptSubmit` speaks again only when the peers
 change. A session is asked to stay out of its peers' bounds and to tell them (`SendMessage`) or the user when it must

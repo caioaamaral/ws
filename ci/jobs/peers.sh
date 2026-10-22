@@ -16,7 +16,7 @@ unset CLAUDE_PROJECT_DIR
 cd "$sandbox" || exit 1
 
 python3 - "$wc" <<'EOF'
-import contextlib, importlib.machinery, importlib.util, io, json, os, sys
+import contextlib, importlib.machinery, importlib.util, io, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
@@ -94,13 +94,13 @@ inner = root / 'inner'
 check(not mc.overlap([f'{root}/**'], [f'{inner}/**'], [inner]), 'nested: ** leaves the nested workspace out')
 check(mc.overlap([f'{root}/**'], [f'{root}/CLAUDE.md'], [inner]), "nested: ** still covers the outer's own files")
 check(mc.overlap([f'{inner}/x/**'], [f'{inner}/x/a.md'], [inner]), 'nested: a bound named inside it still overlaps')
+# Neither workspace has a group: peers come from every workspace found, not from the group.
 (inner / '.ws').mkdir(parents=True)
-(inner / '.ws' / 'config').write_text('[workspace]\n\tname = inner\n\tgroup = g\n')
+(inner / '.ws' / 'config').write_text('[workspace]\n\tname = inner\n')
 search_globs, mc.search_globs = mc.search_globs, lambda: [f'{root}/', f'{root}/*/']
 running['n-bare'] = {'cwd': str(inner), 'status': 'busy'}
 names = [p['name'] for p in mc.peers_of('f-bare', registry)]
-check('n-bare' not in names, f'nested: a session of a nested workspace outside the group is no peer (got {names})')
-(root / '.ws' / 'config').write_text('[workspace]\n\tname = ws\n\tgroup = g\n')
+check('n-bare' not in names, f'nested: an unregistered session of a nested workspace is no peer (got {names})')
 (inner / '.claude').mkdir()
 (inner / '.claude' / 'sessions.json').write_text(json.dumps({'entrypoints': {}, 'forks': {
     'n-bare': {'name': 'inner:bare'},
@@ -109,10 +109,59 @@ running['n-out'] = {'cwd': str(inner), 'status': 'busy'}
 names = [p['name'] for p in mc.peers_of('f-bare', registry)]
 check('inner:bare' not in names, f'nested: the ** of each side does not overlap (got {names})')
 check('inner:out' in names, f"nested: a nested session bound to the outer's file is a peer (got {names})")
+peer = next((p for p in mc.peers_of('f-bare', registry) if p['name'] == 'inner:out'), {})
+check(peer.get('workspace') == 'inner', f'another workspace: the peer names its workspace (got {peer.get("workspace")})')
+# A workspace beside this one, neither nested in the other and in no group: its session bound to our docs is a peer.
+beside = Path(tempfile.mkdtemp()) / 'beside'
+(beside / '.ws').mkdir(parents=True)
+(beside / '.ws' / 'config').write_text('[workspace]\n\tname = beside\n')
+(beside / '.claude').mkdir()
+(beside / '.claude' / 'sessions.json').write_text(json.dumps({'entrypoints': {}, 'forks': {
+    'b-doc': {'name': 'beside:doc', 'goal': 'our docs', 'paths': [f'{root}/docs/a.md']}}}))
+mc.search_globs = lambda: [f'{root}/', f'{root}/*/', f'{beside}/']
+running['b-doc'] = {'cwd': str(beside), 'status': 'idle'}
+peer = next((p for p in mc.peers_of('f-full', registry) if p['name'] == 'beside:doc'), {})
+check(peer.get('workspace') == 'beside', f'beside: a session of a workspace beside this one is a peer (got {peer})')
+running.pop('b-doc')
+mc.search_globs = lambda: [f'{root}/', f'{root}/*/']
+shutil.rmtree(beside.parent)
+
+# --- links: a bound through a link and one written to the real path name the same files
+check(mc.resolve_bound('src/**') == 'src/**', 'links: a relative bound stays as written')
+check(mc.resolve_bound(f'{root}/not-yet/**') == f'{root}/not-yet/**', 'links: a missing prefix stays as written')
+(inner / 'real' / 'doc').mkdir(parents=True)
+(root / 'docs-link').symlink_to(inner / 'real' / 'doc')
+check(mc.resolve_bound(f'{root}/docs-link/**') == f'{inner}/real/doc/**', 'links: the fixed prefix is resolved')
+check(mc.resolve_bound(f'{root}/docs-link/new/*.md') == f'{inner}/real/doc/new/*.md',
+      'links: resolved as far as it exists, the rest kept')
+check(mc.overlap([f'{root}/docs-link/**'], [f'{inner}/real/doc/a.md']), 'links: a link and its target overlap')
+check(not mc.overlap([f'{root}/docs-link/**'], [f'{inner}/real/other/**']), 'links: a sibling of the target does not')
+check(mc.overlap([f'{root}/**'], [f'{root}/docs-link/**'], [inner], [inner]),
+      'links: the outer ** covers its own link into a nested workspace')
+root_link = Path(tempfile.mkdtemp()) / 'root-link'
+root_link.symlink_to(root)
+check(mc.overlap([f'{root_link}/docs/**'], [f'{root}/docs/a.md']), 'links: a workspace root reached through a link')
+shutil.rmtree(root_link.parent)
+registry['forks']['f-link'] = {'name': 'ws:link', 'entrypoint': 'ws', 'goal': 'through the link',
+                               'paths': ['docs-link/**']}
+running['f-link'] = {'cwd': str(root), 'status': 'busy'}
 for sid in ('n-bare', 'n-out'):
     running.pop(sid)
+(inner / '.claude' / 'sessions.json').write_text(json.dumps({'entrypoints': {}, 'forks': {
+    'n-doc': {'name': 'inner:doc', 'goal': 'the real folder', 'paths': ['real/doc/**']}}}))
+running['n-doc'] = {'cwd': str(inner), 'status': 'busy'}
+names = [p['name'] for p in mc.peers_of('f-link', registry)]
+check(names == ['inner:doc', 'ws:bare'], f'links: a bound through a link meets one on the real path (got {names})')
+check('ws:bare' in names, "links: a link of the outer workspace into the nested one stays the outer one's file")
+names = [p['name'] for p in mc.peers_of('f-bare', registry)]
+check('inner:doc' not in names, f"links: the outer ** does not reach the nested one's folder (got {names})")
+text, _ = mc.describe_peers('f-link', registry)
+check('`inner:doc` (busy, in the workspace inner)' in text, 'links: the start hook lists the peer through the link')
+for sid in ('n-doc', 'f-link'):
+    running.pop(sid)
+registry['forks'].pop('f-link')
+(root / 'docs-link').unlink()
 mc.search_globs = search_globs
-(root / '.ws' / 'config').write_text('[workspace]\n\tname = ws\n')
 
 
 def hook(session, event):
