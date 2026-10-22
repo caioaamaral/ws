@@ -12,8 +12,10 @@ Commands:
   timeline <session> [--text] [--all]
                           print one session's timeline; --text joins the prompts' and replies' text from raw/, --all
                           includes what a fork inherited from its entrypoint
+  usage [<session>]       the plan's usage: the fit of points per USD by kind of token, or what one session spent
+                          of the 5-hour and 7-day windows (an estimate from its tokens)
   export <dataset> [--out FILE]
-                          write a dataset as CSV into derived/exports/ (handoff_outcomes, context_curves)
+                          write a dataset as CSV into derived/exports/ (handoff_outcomes, context_curves, plan_usage)
 """
 import os
 import sys
@@ -84,6 +86,12 @@ def main(argv):
     if command == 'timeline':
         from claude_metrics import timeline
         return timeline.show(db, positional(args), with_text='--text' in args, own_only='--all' not in args)
+    if command == 'usage':
+        if not db.is_file():
+            sys.exit(f'claude-metrics: no {db} yet; run claude-metrics build')
+        import sqlite3
+        from claude_metrics import usage
+        return usage.show(sqlite3.connect(db), positional(args))
     if command == 'export':
         from claude_metrics import datasets
         out, rows = datasets.export(positional(args, ('--out',)), db, value(args, '--out'))

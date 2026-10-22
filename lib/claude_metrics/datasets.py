@@ -66,6 +66,16 @@ DATASETS = {
         FROM compactions c JOIN sessions s ON s.session_id = c.session_id
         WHERE c.inherited = 0
         ORDER BY 3, 4""",
+    # What did each session spend of the plan? One row per session: its tokens priced by kind, the estimate of its
+    # points in each window, and what the readings measured while it ran (all sessions together).
+    'plan_usage': """
+        SELECT s.name, s.workspace, s.session_id, s.own_first_time AS first_time, s.last_time, u.replies, u.unpriced,
+          ROUND(u.usd_output + u.usd_cache_read + u.usd_write, 4) AS usd, u.usd_output, u.usd_cache_read, u.usd_write,
+          u.five_hour_points, u.seven_day_points, u.first_reading, u.last_reading, u.five_hour_rise, u.own_share,
+          (SELECT learning FROM usage_fit WHERE target = 'five_hour') AS learning
+        FROM session_usage u JOIN sessions s USING (session_id)
+        WHERE u.replies > 0
+        ORDER BY s.last_time""",
 }
 
 

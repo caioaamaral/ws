@@ -20,6 +20,30 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
+def ts(value):
+    """A time as ISO UTC text, from ISO text, a datetime or epoch milliseconds."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(timespec='milliseconds').replace(
+            '+00:00', 'Z')
+    text = str(value)
+    if len(text) == 24 and text.endswith('Z'):
+        return text
+    try:
+        moment = datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return text
+    if moment.tzinfo is None:
+        moment = moment.astimezone()
+    return moment.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def when(text):
+    """The moment of a time written by `ts`."""
+    return datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+
 def is_workspace(path):
     return bool(path) and (Path(path) / '.ws' / 'config').is_file()
 
