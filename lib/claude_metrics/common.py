@@ -52,6 +52,50 @@ def instance_metrics():
     return Path(os.environ.get('CLAUDE_METRICS_ROOT') or ws_home() / 'metrics')
 
 
+def runtime_dir():
+    """`$XDG_RUNTIME_DIR`, else `/run/user/<uid>` when it exists, else `/tmp`: the hook and the receiver (a user
+    service, which has the variable) must agree, and a session started without it (ssh, cron) would not."""
+    base = os.environ.get('XDG_RUNTIME_DIR')
+    if base:
+        return Path(base)
+    run = Path('/run/user') / str(os.getuid())
+    return run if run.is_dir() else Path('/tmp')
+
+
+def state_dir():
+    """`<runtime dir>/claude-metrics/`: what the hook keeps between events, gone at the next boot."""
+    folder = runtime_dir() / 'claude-metrics'
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _marker(session):
+    """The marker file of a session id, or None for an id that is not a plain name (a path, `.`, `..`)."""
+    session = str(session or '')
+    if not session or '/' in session or session.startswith('.'):
+        return None
+    return state_dir() / 'sessions' / session
+
+
+def mark_session(session, on=True):
+    """Marks a session as a `ws` session whose events are kept: the `ws` plugin's hook ran at its start, in a
+    workspace with telemetry on. The receiver keeps only marked ones; `on=False` takes the mark away. The hook calls
+    it at `SessionStart` only, so a session keeps its choice until it is started or resumed again."""
+    marker = _marker(session)
+    if not marker:
+        return
+    if on:
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
+    else:
+        marker.unlink(missing_ok=True)
+
+
+def is_marked(session):
+    marker = _marker(session)
+    return bool(marker) and marker.exists()
+
+
 COMMON_SH = Path(__file__).resolve().parent.parent / 'ws' / 'common.sh'
 
 
@@ -76,6 +120,28 @@ def config_name(path):
                               capture_output=True, text=True).stdout.strip() or None
     except OSError:
         return None
+
+
+def _config_bool(path, key):
+    """A boolean key of a workspace's .ws/config: True, False, or None when unset or unreadable."""
+    try:
+        out = subprocess.run(['git', 'config', '-f', str(Path(path) / '.ws' / 'config'), '--type=bool', '--get', key],
+                             capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return None
+    return {'true': True, 'false': False}.get(out)
+
+
+def telemetry_on(workspace):
+    """Whether a workspace's sessions send their OpenTelemetry events to the receiver: `metrics.telemetry` of its
+    .ws/config, else of the instance's (`$WS_HOME`, unless the workspace is isolated), else on. A workspace only
+    narrows the machine's setting (`~/.config/ws/config`, which `ws bootstrap` reads): off here drops its events."""
+    own = _config_bool(workspace, 'metrics.telemetry')
+    if own is not None:
+        return own
+    if _config_bool(workspace, 'workspace.isolated'):
+        return True
+    return _config_bool(ws_home(), 'metrics.telemetry') is not False
 
 
 def workspace_from_env(env=None):

@@ -81,13 +81,17 @@ ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
 - **`Bash(ws claude:*)` in each workspace's `.claude/settings.json`:** the allow rule that lets sessions run the
   `ws claude` commands its hooks ask for (the brief, the scope) without a question, added to every workspace `ws ls`
   finds when it is missing; `ws workspace new` writes it into a new workspace. It also lets `ws claude rm` and `prune` run
-  unasked. Next to it, the OpenTelemetry variables that send every API request to `claude-metrics`' receiver; a
-  value already there is kept.
-- **The receiver of `claude-metrics`:** a systemd user service, which `ws bootstrap` does not install: it says
-  whether it runs, and how to turn it on.
+  unasked. The OpenTelemetry variables an older `ws` wrote there are taken out: Claude Code ignores them in a
+  project's settings.
+- **The telemetry of `claude-metrics`, once per machine:** with a workspace, while `metrics.telemetry` is unset in
+  the global config (`~/.config/ws/config`), the OpenTelemetry variables that send every API request to
+  `claude-metrics`' receiver go into Claude Code's user settings (`~/.claude/settings.json`), each one said in yellow
+  on stderr, a value already there kept; the receiver's systemd user service is linked and started; the key is then
+  `true`. The receiver keeps only the `ws` sessions' events. `ws config --global metrics.telemetry false` first turns
+  it off.
 
 - **What is missing:** the commands `ws` needs or uses (`git`, `python3`, `claude`, `gh`, and a kind's own), listed
-  with how to install them; `ws bootstrap` installs nothing outside `~/.local`.
+  with how to install them; `ws bootstrap` installs nothing outside `~/.local` but the receiver's user service.
 
 `ws activate --print-wcd` prints the `wcd` function for dotfiles that want it in plain shells too; an activated shell
 always has it.

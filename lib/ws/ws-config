@@ -5,7 +5,9 @@
 # A thin wrapper over `git config -f <file>`: every git config option passes through (--get, --get-all, --list,
 # --add, --unset, --unset-all, --edit, --show-origin...). --local, the default, is the active workspace's .ws/config
 # (or -C <workspace>); --global is ~/.config/ws/config. Keys: workspace.name, workspace.kind, workspace.group,
-# unreal-dev.sources (local); ws.search (global, several values allowed: globs where workspaces are found).
+# unreal-dev.sources (local); ws.search (global, several values allowed: globs where workspaces are found),
+# metrics.telemetry (global: true once ws bootstrap set up claude-metrics' telemetry, false to never set it up;
+# local: false keeps the workspace's sessions out of the receiver).
 # Computed, read-only keys (local): workspace.root (the folder holding .ws/config) and workspace.active (true when
 # it is the active workspace of this shell); they answer reads and appear in --list.
 
@@ -14,7 +16,7 @@ set -euo pipefail
 # shellcheck source=common.sh
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 
-usage() { sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; }
 COMPUTED=(workspace.root workspace.active)
 
 scope=local args=()

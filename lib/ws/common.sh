@@ -205,41 +205,112 @@ ws_template() {  # ws_template <role> [<ws>]
 # for (`ws claude brief`, `scope`...) without a question in any permission mode.
 WS_ALLOW_RULES=('Bash(ws claude:*)')
 # The OpenTelemetry export the receiver `claude-metrics otel` reads (127.0.0.1:4318): every API request's cost and
-# tokens, including those no transcript holds. A value the workspace already sets is kept; a workspace that sets
-# CLAUDE_CODE_ENABLE_TELEMETRY to 0 has opted out, and gets none of the other variables either.
+# tokens, including those no transcript holds. Claude Code takes them only from the user's settings or the
+# environment: a project's settings may turn telemetry off, never on. `ws bootstrap` adds them to the user's settings
+# (WS_CLAUDE_SETTINGS) once per machine, as metrics.telemetry in the global config records; the receiver keeps only
+# the ws sessions' events.
 WS_ENV=(CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_METRICS_EXPORTER=none)
+WS_CLAUDE_SETTINGS=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
 
-ws_settings() {  # ws_settings <ws>: adds the missing WS_ALLOW_RULES and WS_ENV keys (none when telemetry is off),
-  # keeping the rest; prints ok or add
-  python3 - "$1/.claude/settings.json" "${#WS_ALLOW_RULES[@]}" "${WS_ALLOW_RULES[@]}" "${WS_ENV[@]}" <<'EOF'
+# The Python both settings helpers share: a settings file read as an object (None when it is missing; exit 3, nothing
+# written, when it is not a JSON object), whether a value turns telemetry off, and a write through a link to its
+# target, atomic, keeping the file's mode.
+WS_SETTINGS_PY='
 import json, os, sys, tempfile
+OFF = ("0", "false", "no", "off", "")
+SEP = chr(44) + chr(32)
+def read(path):
+    if not os.path.exists(path):
+        return None
+    try:
+        settings = json.load(open(path))
+    except (OSError, ValueError):
+        sys.exit(3)
+    if not isinstance(settings, dict):
+        sys.exit(3)
+    return settings
+def off(value):
+    return value is not None and str(value).strip().lower() in OFF
+def write(path, settings, mode):
+    path = os.path.realpath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.")
+    with os.fdopen(fd, "w") as out:
+        out.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, os.stat(path).st_mode & 0o777 if os.path.exists(path) else mode)
+    os.replace(tmp, path)
+'
+
+ws_settings() {  # ws_settings <ws>: adds the missing WS_ALLOW_RULES, and takes out the WS_ENV variables an older ws
+  # wrote there with its values (ignored in a project's settings), unless the workspace turned telemetry off; keeps
+  # the rest; prints ok, add, remove, or skip for a file that is not a JSON object
+  python3 -c "$WS_SETTINGS_PY"'
 path, count = sys.argv[1], int(sys.argv[2])
-rules, env = sys.argv[3:3 + count], dict(item.split('=', 1) for item in sys.argv[3 + count:])
-settings = json.load(open(path)) if os.path.exists(path) else {}
-allow = settings.setdefault('permissions', {}).setdefault('allow', [])
+rules, env = sys.argv[3:3 + count], dict(item.split("=", 1) for item in sys.argv[3 + count:])
+shown = path.replace(os.path.expanduser("~"), "~", 1)
+try:
+    settings = read(path) or {}
+except SystemExit:
+    print(f"  skip    {shown}: not a JSON object, left as it is")
+    sys.exit()
+permissions = settings.setdefault("permissions", {})
+allow = permissions.setdefault("allow", []) if isinstance(permissions, dict) else None
+if not isinstance(allow, list):
+    print(f"  skip    {shown}: permissions.allow is not a list, left as it is")
+    sys.exit()
 missing = [rule for rule in rules if rule not in allow]
-current = settings.setdefault('env', {})
-if str(current.get('CLAUDE_CODE_ENABLE_TELEMETRY', '1')).strip().lower() in ('0', 'false', 'no', 'off', ''):
-    env = {}  # the user's opt-out: no OpenTelemetry variable is added
-unset = [key for key in env if key not in current]
-shown = path.replace(os.path.expanduser('~'), '~', 1)
-if not missing and not unset:
-    print(f'  ok      {shown}')
+current = settings.get("env")
+current = current if isinstance(current, dict) else {}
+stale = [] if off(current.get("CLAUDE_CODE_ENABLE_TELEMETRY")) else \
+    [key for key, value in env.items() if current.get(key) == value]
+if not missing and not stale:
+    print(f"  ok      {shown}")
     sys.exit()
 allow.extend(missing)
+for key in stale:
+    del current[key]
+if "env" in settings and settings["env"] == {}:
+    del settings["env"]
+write(path, settings, 0o644)
+if missing:
+    print(f"  add     {shown}: {SEP.join(missing)}")
+if stale:
+    print(f"  remove  {shown}: {SEP.join(stale)} (ignored in a project" + chr(39) + "s settings)")
+' "$1/.claude/settings.json" "${#WS_ALLOW_RULES[@]}" "${WS_ALLOW_RULES[@]}" "${WS_ENV[@]}"
+}
+
+ws_claude_telemetry_off() {  # ws_claude_telemetry_off: true when the user's Claude Code settings turn telemetry
+  # off (CLAUDE_CODE_ENABLE_TELEMETRY 0, false, no, off or empty), one of the two ways it is off with metrics.telemetry
+  python3 -c "$WS_SETTINGS_PY"'
+try:
+    settings = read(sys.argv[1]) or {}
+except SystemExit:
+    sys.exit(1)
+env = settings.get("env")
+sys.exit(0 if isinstance(env, dict) and off(env.get("CLAUDE_CODE_ENABLE_TELEMETRY")) else 1)
+' "$WS_CLAUDE_SETTINGS"
+}
+
+ws_user_telemetry() {  # ws_user_telemetry: adds the missing WS_ENV variables to the user's Claude Code settings
+  # (WS_CLAUDE_SETTINGS, written through a link), keeping every value there, none when CLAUDE_CODE_ENABLE_TELEMETRY is
+  # off there; prints each variable it added as <key>=<value>, one per line, and nothing else; exits 3, changing
+  # nothing, when the file is not a JSON object or its env not an object
+  python3 -c "$WS_SETTINGS_PY"'
+path, env = sys.argv[1], dict(item.split("=", 1) for item in sys.argv[2:])
+settings = read(path) or {}
+current = settings.setdefault("env", {})
+if not isinstance(current, dict):
+    sys.exit(3)
+if off(current.get("CLAUDE_CODE_ENABLE_TELEMETRY")):
+    sys.exit()  # the user opt-out
+unset = [key for key in env if key not in current]
+if not unset:
+    sys.exit()
 current.update({key: env[key] for key in unset})
-os.makedirs(os.path.dirname(path), exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.settings.')
-with os.fdopen(fd, 'w') as out:
-    out.write(json.dumps(settings, indent=2, ensure_ascii=False) + '\n')
-if os.path.exists(path):
-    os.chmod(tmp, os.stat(path).st_mode & 0o777)
-else:
-    os.chmod(tmp, 0o644)
-os.replace(tmp, path)
-print(f'  add     {shown}: {", ".join(missing + unset)}')
-EOF
+write(path, settings, 0o600)
+print("\n".join(f"{key}={env[key]}" for key in unset))
+' "$WS_CLAUDE_SETTINGS" "${WS_ENV[@]}"
 }
 
 ws_copy_template() {  # ws_copy_template <template> <dest> <kind> <name> <dry: 0|1> <sed script>

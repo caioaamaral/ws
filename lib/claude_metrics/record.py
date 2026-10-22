@@ -35,13 +35,6 @@ def status_cache(session):
     return Path(base) / 'claude-statusline' / f'{session}.json'
 
 
-def _state_dir():
-    base = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
-    folder = Path(base) / 'claude-metrics'
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
 def _digest(data):
     """The hash of the readings that matter: the model, the plan's usage, the context and the cost."""
     key = {
@@ -69,7 +62,7 @@ def record_status(session, metrics):
     if not isinstance(data, dict):
         return False
     digest = _digest(data)
-    fd = os.open(_state_dir() / f'statusline-{session}', os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(common.state_dir() / f'statusline-{session}', os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         if os.read(fd, 64).decode(errors='replace') == digest:
@@ -118,6 +111,17 @@ def hook(stdin=None):
     try:
         record = reduce(data)
         workspace = common.workspace_from_env()
+    except Exception as error:
+        print(f'claude-metrics hook: {error}', file=sys.stderr)
+        return 0
+    if record['session'] and record['event'] == 'SessionStart':
+        # first and on its own, so a record that fails to be written keeps no event from the receiver; once per
+        # start or resume: a config change waits for a restart
+        try:
+            common.mark_session(record['session'], common.telemetry_on(workspace))
+        except Exception as error:
+            print(f'claude-metrics hook: {error}', file=sys.stderr)
+    try:
         metrics = common.metrics_of(workspace)
         common.append(metrics, 'hooks', record)
         if record['session']:
