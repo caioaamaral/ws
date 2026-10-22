@@ -24,6 +24,9 @@ Fixed
 Added
 -----
 
+- ``claude-metrics usage`` and the dataset ``plan_usage``: each session's share of the plan's 5-hour and 7-day
+  windows, estimated from its tokens priced by kind and points per USD fitted from the account's readings; the skill
+  ``ws:wrap-up`` prints it.
 - The ``ws`` command and its commands (``lib/ws/``), with the bash completion; the tool's files (``WS_TOOL``) are
   found apart from the workspaces (``WS_HOME``, default ``~/ws``), so ``~/ws`` can link to the package.
 - Scripts: markdown and mermaid linters, mermaid renderer, amend helper, network probe, session evaluation harness.
