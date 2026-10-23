@@ -25,6 +25,13 @@ Fixed
   (``mdquill retrack``), or into the new workspace's table, with a new id, when that table does not cover the new
   place, and exits 1 when a row could not follow. ``write`` refuses before making anything when mdquill does not
   look for ``.ws/mdquill`` folders (``ws bootstrap`` sets that), and both say when mdquill is too old for the table.
+- ``session-eval.py`` moves each run's transcript (``stream.jsonl``) into the workspace's metrics store and leaves a
+  link in ``results/``, as the README and the workspace's ``.gitignore`` already said: the transcripts, which hold
+  whole prompts, stay out of the reports' repositories. They go next to the sessions' transcripts, in
+  ``metrics/raw/transcripts/<results>/`` (the results folder's path in the workspace, its slashes as dashes) under
+  their path in ``results/``, instead of ``metrics/raw/eval/``; ``claude-metrics build`` reads both. A link broken
+  by a move of its report (into ``archived/``) is still followed, and a move that fails keeps the transcript in
+  ``results/`` with a warning.
 - ``ws ide`` opened the workspace's root folder when its ``<name>.code-workspace`` was missing, which left out the
   file's settings (VS Code then watched every folder, ``files.watcherExclude`` not applied). It now opens nothing,
   exits 2, and names the file and a ``.code-workspace`` its root has under another name, or else the template

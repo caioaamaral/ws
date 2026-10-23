@@ -2,7 +2,7 @@
 # The shared scripts parse, are executable, answer --help, and are listed in scripts/README.md; `ws bootstrap` in a
 # sandbox HOME makes the links (~/.local/bin/ws, lint-markdown, lint-mermaid, render-mermaid; the completion in
 # bash-completion's user folder), they run, and a second run changes nothing. The eval harness's guards pass their
-# test (claude/eval/test-guards.py).
+# test (claude/eval/test-guards.py), and a run's files go where they should (claude/eval/test-results.py).
 set -uo pipefail
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
@@ -18,6 +18,8 @@ for script in $(find . -type f \( -name '*.sh' -o -name '*.py' \) -not -path '*/
   grep -q "\`$script\`" README.md || fail "$script is not in scripts/README.md"
 done
 out=$(./claude/eval/test-guards.py 2>&1) || fail "claude/eval/test-guards.py: the cost guards of session-eval.py
+$out"
+out=$(./claude/eval/test-results.py 2>&1) || fail "claude/eval/test-results.py: a run's files in session-eval.py
 $out"
 find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null
 

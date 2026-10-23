@@ -182,7 +182,8 @@ Each session is a full session on the user's plan, which is measured in plan usa
   not streamed: one that runs away is stopped by `--timeout` only. The partial events are not kept in
   `stream.jsonl`.
 - **Their test:** [`test-guards.py`](test-guards.py) plays a fake session through both guards and the estimate; the
-  `scripts` job of `ws ci` runs it.
+  `scripts` job of `ws ci` runs it, and [`test-results.py`](test-results.py), which checks where a run's transcript
+  goes.
 
 What costs most: open-ended cases (an audit of the whole context, about 1 million input tokens each, was 40% of the
 baseline). Cheaper suites: tasks answered in the reply (`tools = Skill`), a turn cap, one run per pair before a

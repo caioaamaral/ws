@@ -215,8 +215,9 @@ has its own repository), never a wrapped upstream's clone, nor what a build or a
 `install/`, `.local/`, the build's `env.sh`, `scratchpads/`), the sessions' state of this machine
 (`.claude/sessions.json`, `settings.local.json`) or report data (bags, videos, captures under `results/`). A figure a
 report's README shows is copied into the report's `images/`, never linked inside `results/`. A session transcript an
-eval run leaves in `results/` (`stream.jsonl`) moves to the workspace's `metrics/raw/eval/` under the same path,
-ignored like the raw metrics, and `results/` keeps a link to it.
+eval run leaves in `results/` (`stream.jsonl`) moves to the workspace's `metrics/raw/transcripts/<results>/`, next to
+the sessions' transcripts and under its path in `results/` (`<results>` is the results folder's path in the
+workspace with its slashes as dashes), ignored like the raw metrics, and `results/` keeps a link to it.
 
 The instance lists its workspaces, and a workspace that wraps an upstream kept by another team (an autoproj or
 unreal-dev buildconf) names it, so that `ws bootstrap` can clone both:

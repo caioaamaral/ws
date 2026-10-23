@@ -52,7 +52,9 @@ denied and recorded, so nothing outside the copy changes.
 
 Results go to FOLDER/<stamp>/ (default SUITE_DIR/results/): run.json (the suite, the reference, the options), results.jsonl (one line per run: score, checks, tokens at start, tokens and
 API-equivalent cost of the run, plan usage after it, skills invoked, permission denials), runs/<setup>/<case>/<n>/
-(stream.jsonl, the session's events; reply.txt), summary.md and context.md (every file the sessions load, with its
+(stream.jsonl, the session's events, a link into <workspace>/metrics/raw/transcripts/<results>/ when the results
+are in a workspace, <results> being the results folder's path in the workspace with its slashes as dashes;
+reply.txt), summary.md and context.md (every file the sessions load, with its
 hash). When the run starts it also saves a copy of the configuration and state of ~/ws and ~/.claude as
 ~/snapshot/ws/<stamp>.tar.gz ($SNAPSHOT_DIR), next to the link ~/snapshot/ws/current to the live ~/ws: the save points
 runs are compared against. Each run and regrade is also appended to the
@@ -90,6 +92,47 @@ WS_HOME = Path(os.environ.get('WS_HOME', HOME / 'ws'))
 SNAPSHOTS = Path(os.environ.get('SNAPSHOT_DIR', HOME / 'snapshot' / 'ws'))   # saved states of ~/ws; current: the live one
 LEDGER = None   # one line per run, regrade or judge test: see ledger_path()
 SUITES = Path(os.environ['EVAL_SUITES']) if os.environ.get('EVAL_SUITES') else None   # where moved suites are
+
+
+def workspace_of(path):
+    """The nearest folder above `path` that holds .ws/config, or None."""
+    return next((p for p in Path(path).parents if (p / '.ws' / 'config').is_file()), None)
+
+
+def store_transcript(path, results):
+    """Moves a session's transcript (stream.jsonl) out of the results folder, into the workspace's metrics store next
+    to the sessions' transcripts, and leaves a relative link where it was: the transcripts hold every prompt and reply,
+    and stay out of the reports' repositories. The store is <workspace>/metrics/raw/transcripts/<results>/<its path in
+    the results folder>, <results> being the results folder's path in the workspace with its slashes as dashes (the
+    form Claude Code gives a project's folder), so two suites of the same name never share it. A new link is ignored
+    by the workspace's .gitignore (results/**/stream.jsonl): `git add -f` it. Results outside a workspace keep the
+    file, and so does a run whose move fails or whose place in the store is taken (with a warning)."""
+    path = Path(path).parent.resolve() / Path(path).name
+    results = Path(results).resolve()
+    root = workspace_of(path)
+    if root is None or path.is_symlink() or not path.is_file():
+        return
+    name = '-'.join(results.relative_to(root).parts)
+    target = root / 'metrics' / 'raw' / 'transcripts' / name / path.relative_to(results)
+    try:
+        if target.exists():
+            raise FileExistsError(f'{target} exists')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(path, target)
+        path.symlink_to(os.path.relpath(target, path.parent))
+    except OSError as error:
+        print(f'session-eval: {path} kept in the results, not moved to the metrics store: {error}', file=sys.stderr)
+
+
+def transcript_path(path):
+    """`path`, or for a link into the metrics store that broke when its results folder moved (a report archived one
+    level deeper), the same file of the store found from the workspace that now holds the link."""
+    path = Path(path)
+    if not path.is_symlink() or path.exists():
+        return path
+    link, root = os.readlink(path), workspace_of(path.parent.resolve() / path.name)
+    at = link.find('metrics/raw/')
+    return root / link[at:] if root is not None and at >= 0 and (root / link[at:]).is_file() else path
 
 
 def ledger_path(results_root):
@@ -482,7 +525,7 @@ def read_stream(path):
     info = {'start_tokens': None, 'tools': [], 'skills': [], 'reply': '', 'usage': {}, 'cost_usd': 0.0, 'turns': 0,
             'denials': [], 'five_hour': None, 'seven_day': None, 'loaded_skills': 0, 'output_style': None,
             'error': None}
-    for line in open(path, errors='ignore'):
+    for line in open(transcript_path(path), errors='ignore'):
         try:
             event = json.loads(line)
         except ValueError:
@@ -944,6 +987,7 @@ class Runner:
             info['cost_usd'] = totals['usd']
             info['usage'] = {'output_tokens': totals['out'], 'input_tokens': totals['in']}
         (folder / 'reply.txt').write_text(info['reply'] + '\n')
+        store_transcript(folder / 'stream.jsonl', self.out.parent)
         record = {'setup': setup.name, 'case': case.name, 'run': number, 'reference': self.state.name,
                   'model': model or 'default',
                   'score': None, 'checks': {}, 'start_tokens': info['start_tokens'],   # graded after all sessions

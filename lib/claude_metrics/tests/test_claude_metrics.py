@@ -106,6 +106,13 @@ class BuildTest(Fixture):
         self.assertEqual(db.execute('SELECT five_hour FROM eval_usage').fetchall(), [(27.0,)])
         self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions WHERE session_id='e1'").fetchone()[0], 0)
 
+    def test_eval_runs_of_earlier_versions_still_read(self):
+        raw = self.tmp / 'metrics' / 'raw'
+        shutil.move(raw / 'transcripts' / 'repports-demo-report-results', raw / 'eval')
+        db = self.build()
+        self.assertEqual(db.execute('SELECT session_id FROM eval_runs').fetchall(), [('e1',)])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions WHERE session_id='e1'").fetchone()[0], 0)
+
     def test_second_build_gives_the_same_tables(self):
         first, second = self.build('a.sqlite'), self.build('b.sqlite')
         self.assertEqual(list(first.iterdump()), list(second.iterdump()))

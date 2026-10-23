@@ -113,7 +113,7 @@ One row per thing, joined by `session_id`:
 | `tool_calls`, `subagents`, `compactions` | tool call with its target (the skill, the subagent type, the peer, the command's first word, the file), subagent with its tokens, compaction with its tokens before and after |
 | `usage_samples`, `api_requests`, `hook_events`, `ws_events` | status cache reading, receiver event, hook, `ws claude` event |
 | `usage_fit`, `session_usage` | window (`five_hour`, `seven_day`) with the points per USD of each kind of token fitted from its readings; session with its tokens priced by kind, its estimated points in each window, and what the readings measured while it ran |
-| `eval_runs`, `eval_usage` | eval harness run (`raw/eval/**/stream.jsonl`) and its plan readings, kept apart from the sessions |
+| `eval_runs`, `eval_usage` | eval harness run (`raw/transcripts/<results>/**/stream.jsonl`, or `raw/eval/` from earlier versions) and its plan readings, kept apart from the sessions |
 
 **A fork's own part.** A fork's transcript starts with a copy of its entrypoint's setup. The build takes its start
 from the `fork` event of `ws claude` (`inherited_lines`), else from the time the registry (`.claude/sessions.json`)
