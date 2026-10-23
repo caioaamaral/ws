@@ -119,15 +119,16 @@ Say in the report that you marked it done.
 
 ## 7. Record the session's metrics
 
-Last, so the record holds the whole session: copy the transcript into the workspace's metrics and build the tables
-([claude-metrics](../../../../doc/claude-metrics.md)). Claude Code deletes transcripts after `cleanupPeriodDays`; the
-copy in `raw/` is kept. Do it whenever the task ends, goal done or not; a later run replaces both with the grown
-session. Skip the step when `claude-metrics` is not installed (`command -v claude-metrics`; `ws bootstrap` links it).
+Last, so the record holds the whole session: copy the transcripts into the workspaces' metrics, build the tables and
+read what the session spent of the plan ([claude-metrics](../../../../doc/claude-metrics.md)). Claude Code deletes
+transcripts after `cleanupPeriodDays`; the copy in `raw/` is kept. Do it whenever the task ends, goal done or not; a
+later run replaces both with the grown session. Skip the step when `claude-metrics` is not installed (`command -v claude-metrics`; `ws bootstrap` links it).
 
 ```sh
-claude-metrics copy --session "$CLAUDE_CODE_SESSION_ID" --docs   # the transcript, its subagents, the *.trailer.md files that changed
-claude-metrics build                                            # the tables and each session's timeline
-claude-metrics timeline '<session name>' | tail                 # as `ws claude scope` prints it, e.g. robots-sim/renderer:shadows
+claude-metrics copy                              # every transcript that grew, with its subagents, and the *.trailer.md files that changed
+claude-metrics build                             # the tables, each session's timeline and the plan's usage
+claude-metrics timeline '<session name>' | tail  # as `ws claude scope` prints it, e.g. robots-sim/renderer:shadows
+claude-metrics usage '<session name>'            # its tokens, cost and estimated points of the 5-hour and 7-day windows
 ```
 
 - **Where it lands:** the transcript in `<workspace>/metrics/raw/transcripts/`, the timeline in
@@ -137,4 +138,7 @@ claude-metrics timeline '<session name>' | tail                 # as `ws claude 
   the registry, so nothing is passed for it.
 - **Also copied without this step:** when a session ends or compacts, the `ws` plugin's hook copies its transcript;
   the step adds the copy at wrap-up and the build.
-- In the report, give the main session's API replies, tool calls and output tokens from the timeline.
+- **Every transcript, not only this one:** the plan's usage is fitted from what every session spent, so the copy
+  takes all that grew.
+- In the report, give the main session's API replies, tool calls and output tokens from the timeline, and its
+  estimated points with the learning mark when `usage` prints one.

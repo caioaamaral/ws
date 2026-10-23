@@ -2,6 +2,7 @@
 lines, a subagent, a peer's message, a compaction, status line readings, OpenTelemetry events, `ws` events and one
 eval run. Run: python3 -m unittest discover -s tools/claude-metrics/tests
 """
+import contextlib
 import csv
 import io
 import json
@@ -14,11 +15,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 
-from claude_metrics import build, copy, datasets, otel, record, timeline  # noqa: E402
+from claude_metrics import build, copy, datasets, otel, record, timeline, usage  # noqa: E402
 
 FORK = 'f0000000-0000-0000-0000-000000000001'
 
@@ -204,6 +206,117 @@ class TimelineAndDatasetsTest(Fixture):
             kinds = [r['kind'] for r in csv.DictReader(f)]
         self.assertEqual(kinds.count('compaction'), 1)
         self.assertEqual(kinds.count('reply'), 5)
+
+
+class UsageTest(Fixture):
+    def test_fit_finds_the_weights_from_whole_point_readings(self):
+        # A rule of 2 points per USD of output, 0.1 of cache reads, 0.5 of writes; the readings show whole points.
+        import random
+        rng = random.Random(1)
+        truth, spend, points = (2.0, 0.1, 0.5), [0.0, 0.0, 0.0], []
+        for _ in range(300):  # each stretch spends mostly one kind, so the kinds do not move together
+            kind = rng.randrange(3)
+            spend = [s + rng.random() * (0.3 if k == kind else 0.01) for k, s in enumerate(spend)]
+            points.append((tuple(spend), float(int(usage.predict(truth, spend)))))
+        found = usage.fit(points)
+        self.assertGreater(sum(1 for p in points if not usage.miss(found, *p)) / len(points), 0.9)
+        self.assertAlmostEqual(found[0], truth[0], delta=0.4)
+
+    def test_prices_by_model_and_cache_lifetime(self):
+        # Opus 5.5: $4 input, so 5-minute writes $5 and 1-hour writes $8 per million.
+        self.assertEqual(usage.usd('claude-opus-5-5', 0, 0, 0, 2_000_000, 1_000_000), (0.0, 0.0, 13.0))
+        self.assertEqual(usage.price('claude-haiku-4-5-20251001'), (1.0, 5.0, 0.10))
+        self.assertEqual(usage.price('claude-sonnet-5-5')[0], 2.0)
+        self.assertEqual(usage.price('claude-opus-4-1-20250805'), (15.0, 75.0, 1.50))
+        self.assertEqual(usage.price('claude-opus-4-8'), (5.0, 25.0, 0.50))
+        self.assertIsNone(usage.usd('a-new-model', 1, 1, 1, 1))
+
+    def test_a_stale_reading_bounds_nothing(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE usage_samples (time TEXT, five_hour REAL, five_hour_resets_at INTEGER)')
+        db.executemany('INSERT INTO usage_samples VALUES (?, ?, 1)', [
+            ('2026-10-22T10:00:00Z', 4), ('2026-10-22T10:05:00Z', 4), ('2026-10-22T10:10:00Z', 5),
+            ('2026-10-22T11:00:00Z', 4),  # an idle session shows 4 again an hour later
+            ('2026-10-22T11:05:00Z', 3)])  # and another shows a figure it never showed while it was current
+        seen = usage.readings(db, 'five_hour')
+        self.assertEqual(seen[(1, 4)], ['2026-10-22T10:00:00Z', '2026-10-22T10:05:00Z'])
+        self.assertNotIn((1, 3), seen)
+
+    def test_readings_without_reset_times_fit_nothing(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript(build.SCHEMA)
+        db.execute("INSERT INTO usage_samples (time, five_hour) VALUES ('2026-10-22T10:00:00Z', 4)")
+        usage.create(db)
+        usage.build(db)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM usage_fit').fetchone()[0], 0)
+
+    def spend_db(self):
+        # Session a: one reply of $1 of output at 10:55, read at 10:00 and 11:00; session b ran in the same window and
+        # has a reading at 10:40, but none of its replies is copied yet.
+        db = sqlite3.connect(':memory:')
+        db.executescript(build.SCHEMA)
+        resets = int(usage.when('2026-10-22T14:00:00Z').timestamp())
+        db.execute("INSERT INTO messages (session_id, role, time, inherited, model, output_tokens) VALUES "
+                   "('a', 'assistant', '2026-10-22T10:55:00.000Z', 0, 'claude-opus-5-5', 50000)")
+        db.executemany('INSERT INTO usage_samples (time, session_id, five_hour, five_hour_resets_at) VALUES '
+                       '(?, ?, ?, ?)', [('2026-10-22T10:00:00.000Z', 'a', 0, resets),
+                                        ('2026-10-22T10:40:00.000Z', 'b', 1, resets),
+                                        ('2026-10-22T11:00:00.000Z', 'a', 1, resets)])
+        return db
+
+    def test_a_window_with_uncopied_replies_is_left_out(self):
+        db = self.spend_db()
+        gaps = usage.uncopied(db)
+        self.assertEqual(len(gaps), 1)
+        fit = usage.fit_target(db, usage.Spend(db), 'five_hour', gaps)
+        self.assertEqual((fit['readings'], fit['uncopied']), (1, 2))  # the reading at 10:00 came before b ran
+        self.assertEqual(usage.fit_target(db, usage.Spend(db), 'five_hour')['readings'], 3)
+
+    def test_share_is_in_points(self):
+        # b spent $1 of cache reads in a's span; with points only for output, a caused all of the rise.
+        db = self.spend_db()
+        db.execute("INSERT INTO messages (session_id, role, time, inherited, model, cache_read_tokens) VALUES "
+                   "('b', 'assistant', '2026-10-22T10:40:00.000Z', 0, 'claude-opus-5-5', 5000000)")
+        row = usage.session_row(db, usage.Spend(db), 'a', {'five_hour': (1.0, 0.0, 0.0)})
+        self.assertEqual(row[-2:], (1, 1.0))
+
+    def test_a_failed_fit_leaves_the_build_whole(self):
+        with mock.patch.object(usage, 'build', side_effect=ValueError('bad reading')), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            db = self.build()
+        self.assertIn('bad reading', err.getvalue())
+        self.assertGreater(db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM session_usage').fetchone()[0], 0)
+
+    def test_build_writes_the_fit_and_each_session(self):
+        db = self.build()
+        fit = db.execute("SELECT readings, learning, w_output FROM usage_fit WHERE target = 'five_hour'").fetchone()
+        self.assertTrue(fit[0] > 0 and fit[1] == 1 and fit[2] >= 0)
+        replies, usd, five = db.execute('SELECT replies, usd_output + usd_cache_read + usd_write, five_hour_points '
+                                        'FROM session_usage WHERE session_id = ?', (FORK,)).fetchone()
+        self.assertGreater(replies, 0)
+        self.assertGreater(usd, 0)
+        self.assertIsNotNone(five)
+
+    def test_inherited_replies_not_counted(self):
+        db = self.build()
+        own = db.execute("SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'assistant' AND inherited = 0",
+                         (FORK,)).fetchone()[0]
+        self.assertEqual(db.execute('SELECT replies FROM session_usage WHERE session_id = ?', (FORK,)).fetchone()[0],
+                         own)
+
+    def test_plan_usage_dataset_and_show(self):
+        self.build()
+        out, rows = datasets.export('plan_usage', self.tmp / 'm.sqlite', self.tmp / 'p.csv')
+        self.assertGreater(rows, 0)
+        self.assertIn('five_hour_points', (self.tmp / 'p.csv').read_text().splitlines()[0])
+        db = sqlite3.connect(self.tmp / 'm.sqlite')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(usage.show(db, 'demo:task'), 0)
+            self.assertEqual(usage.show(db), 0)
+        self.assertIn('5-hour window: about', out.getvalue())
+        self.assertIn('(learning)', out.getvalue())
 
 
 class RecordTest(Fixture):

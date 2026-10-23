@@ -12,6 +12,7 @@ sessions. Python's standard library only; `ws bootstrap` links it as `~/.local/b
 - [Commands](#commands)
 - [The tables](#the-tables)
 - [The datasets](#the-datasets)
+- [The plan's usage of a session](#the-plans-usage-of-a-session)
 - [Development](#development)
 
 ## How sessions are recorded
@@ -74,6 +75,7 @@ repository.
 | `copy [--transcripts \| --session ID] [--docs]` | Copies each transcript that grew since its last copy (and its `subagents/`), or only that session's, and each `*.trailer.md` that changed. Both by default. A transcript is copied only when it grew, so a new copy holds the old one |
 | `build` | Builds `$WS_HOME/metrics/derived/metrics.sqlite` from every workspace's `raw/` in full, into a temporary file of its own renamed over the last one, so two builds at once each publish a whole database. Then it writes each named session's timeline, each `sessions/` folder written fresh and swapped in: a renamed session leaves no old file, and two names that map to one file name (`a/b:c`, `a-b-c`) each take the start of their session's id |
 | `timeline <session> [--text] [--all]` | Prints a session's timeline, by name or id. `--text` joins the prompts' and replies' text from the raw transcript; `--all` shows what a fork inherited from its entrypoint too |
+| `usage [<session>]` | Prints the fit of the plan's usage, or one session's share of the 5-hour and 7-day windows, by name or id ([below](#the-plans-usage-of-a-session)) |
 | `export <dataset> [--out FILE]` | Writes a dataset as CSV |
 
 ## The tables
@@ -87,6 +89,7 @@ One row per thing, joined by `session_id`:
 | `messages` | user message, or reply counted once per message id; `inherited` marks a fork's copy of its entrypoint |
 | `tool_calls`, `subagents`, `compactions` | tool call with its target (the skill, the subagent type, the peer, the command's first word, the file), subagent with its tokens, compaction with its tokens before and after |
 | `usage_samples`, `api_requests`, `hook_events`, `ws_events` | status cache reading, receiver event, hook, `ws claude` event |
+| `usage_fit`, `session_usage` | window (`five_hour`, `seven_day`) with the points per USD of each kind of token fitted from its readings; session with its tokens priced by kind, its estimated points in each window, and what the readings measured while it ran |
 | `eval_runs`, `eval_usage` | eval harness run (`raw/eval/**/stream.jsonl`) and its plan readings, kept apart from the sessions |
 
 **A fork's own part.** A fork's transcript starts with a copy of its entrypoint's setup. The build takes its start
@@ -99,6 +102,29 @@ says the fork was made.
 | --- | --- | --- |
 | `handoff_outcomes` | How good was a handoff? One row per session started from one | `handoff`, `name`, `goal`, `forked`, `first_prompt`, `last_reply`, `wall_minutes`, `active_minutes`; `turns`, `user_turns`, `peer_turns`, `background_turns`; `replies`, `tool_calls`, `subagents`; tokens by kind; `cost_usd_otel`; `compactions`, `context_first`, `context_max`; `first_turn_tool_calls`, `first_turn_lookups`, `first_turn_minutes`; `done` (the `ws claude` event); `five_hour_start` and `five_hour_end` |
 | `context_curves` | Where does a session's context go? One row per main-thread reply and per compaction, own part only | `name`, `session_id`, `time`, `kind`, `turn`, `minutes` since the first prompt, `context_tokens` (input, cache read and cache write), `pre_tokens`, `post_tokens` |
+| `plan_usage` | What did a session spend of the plan? One row per session with replies | `name`, `workspace`, `session_id`, `first_time`, `last_time`, `replies`, `unpriced`; `usd` and by kind (`usd_output`, `usd_cache_read`, `usd_write`); `five_hour_points`, `seven_day_points` (the estimate); `first_reading`, `last_reading`, `five_hour_rise` (all sessions together), `own_share` (the session's part of the points estimated for that span); `learning` |
+
+## The plan's usage of a session
+
+The status line's 5-hour and 7-day figures are the account's, in whole points, and every session counts in them at
+once: no reading says what one session spent. `build` estimates it in two steps:
+
+1. **Price** every reply of every session by kind of token, at the API's prices: output, cache reads, and
+   input with cache writes (a few tokens of input per reply). A model of no known price is counted as `unpriced`.
+2. **Fit** how many points a USD of each kind is worth, from the last 7 days of readings. A reading `r` says the
+   window's spend since it opened (`resets_at` less the window's length) lies between `r` and `r + 1`; the weights,
+   zero or more, are those that put the most spend inside its step. A reading far above what the tokens explain
+   (more than 2 points of the 5-hour window, 1 of the 7-day) was spent elsewhere, on claude.ai or another machine,
+   and is left out of a second fit. A figure an idle session shows again after a higher one was read is left out too.
+
+A transcript is copied only when its session ends, compacts or wraps up, while the readings are recorded live. Until a
+session's replies are copied, the readings of every window it ran in are left out of the fit (`uncopied` in
+`usage_fit`): they would meet a spend that is not there yet. `ws:wrap-up` copies every transcript before it builds.
+
+A session's share is its own tokens times the weights, whatever ran with it; next to it, the rise the readings
+measured while it ran, with the session's part of that span's points. Under 7 days of readings the estimate is
+marked as learning. While the kinds of token rise together, the fit cannot tell their weights apart, though its
+sum stays close: the weights settle once the readings cover sessions of different mixes.
 
 ## Development
 

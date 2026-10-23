@@ -8,11 +8,11 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
-from . import common
+from . import common, usage
 
 SCHEMA = """
 CREATE TABLE sessions (
@@ -63,23 +63,7 @@ HARNESS_STARTS = ('<system-reminder>', 'This session is being continued', 'Base 
                   '<command-name>', '<local-command', '<command-message>', 'Caveat:')
 
 
-def ts(value):
-    """A time as ISO UTC text, from ISO text or epoch milliseconds."""
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(timespec='milliseconds').replace(
-            '+00:00', 'Z')
-    text = str(value)
-    if len(text) == 24 and text.endswith('Z'):
-        return text
-    try:
-        moment = datetime.fromisoformat(text.replace('Z', '+00:00'))
-    except ValueError:
-        return text
-    if moment.tzinfo is None:
-        moment = moment.astimezone()
-    return moment.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+ts = common.ts
 
 
 def text_of(content):
@@ -466,6 +450,14 @@ def build(out=None, roots=None):
                 for metrics in roots:
                     getattr(builder, step)(metrics)
             builder.load_transcripts(roots)
+            usage.create(db)
+            db.execute('SAVEPOINT usage')
+            try:
+                usage.build(db)
+            except Exception as error:  # an estimate: the rest of the build stands without it
+                db.execute('ROLLBACK TO usage')
+                print(f'claude-metrics: the plan usage is not built: {error!r}', file=sys.stderr)
+            db.execute('RELEASE usage')
             db.execute('INSERT INTO build_info VALUES (?, ?)', ('roots', json.dumps([str(r) for r in roots])))
             db.commit()
             counts = {t: db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]
