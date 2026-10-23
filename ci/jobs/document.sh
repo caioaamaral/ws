@@ -7,7 +7,7 @@
 set -uo pipefail
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
-document=$WS_TOOL/lib/ws/ws-document
+document=("$WS_TOOL/bin/ws" document)
 linter=$WS_TOOL/scripts/linters/markdown.py
 
 sandbox=$(mktemp -d)
@@ -66,10 +66,10 @@ printf '[grip](~/ws/robots-sim/repports/arm/grip/run.sh)\n' >"$home/ws/whiteboar
 git -C "$w" init -q && git -C "$w" add -A && git -C "$w" -c user.name=ci -c user.email=ci@ci commit -qm init
 
 # A folder: every link follows it, code and packages stay.
-out=$(run $without "$document" mv -n "$w/repports/arm/grip" "$w/experiments/arm/")
+out=$(run $without "${document[@]}" mv -n "$w/repports/arm/grip" "$w/experiments/arm/")
 [[ $out == *'would move'*'links: ~/ws/robots-sim/plans/arm/plan.md'* && -d $w/repports/arm/grip ]] ||
   fail "mv -n lists the changes and changes nothing: $out"
-run $without "$document" mv "$w/repports/arm/grip" "$w/experiments/arm/" >/dev/null || fail 'mv a folder'
+run $without "${document[@]}" mv "$w/repports/arm/grip" "$w/experiments/arm/" >/dev/null || fail 'mv a folder'
 plan=$(cat "$w/plans/arm/plan.md")
 [[ $plan == *'(../../experiments/arm/grip/README.md#runs)'* && $plan == *'(../../experiments/arm/grip/)'* &&
   $plan == *'[g]: ../../experiments/arm/grip/run.sh'* ]] || fail "mv rewrites inline, folder and reference links: $plan"
@@ -81,16 +81,16 @@ grep -q '(~/ws/robots-sim/experiments/arm/grip/run.sh)' "$home/ws/whiteboards/to
   fail "mv uses git mv for tracked files: $(git -C "$w" status --short)"
 
 # A file to a trackable file in a new folder: its own links follow, mdtrack init runs.
-out=$(run $without "$document" mv "$w/plans/arm/plan.md" "$w/plans/arm/plan/plan.trailer.md" 2>&1) &&
+out=$(run $without "${document[@]}" mv "$w/plans/arm/plan.md" "$w/plans/arm/plan/plan.trailer.md" 2>&1) &&
   fail 'mv to a .trailer.md without mdtrack is refused'
 [[ $out == *'uv tool install'* && -f $w/plans/arm/plan.md ]] || fail "the refusal names the install and moves nothing: $out"
-run $with "$document" mv "$w/plans/arm/plan.md" "$w/plans/arm/plan/plan.trailer.md" >/dev/null || fail 'mv to a .trailer.md'
+run $with "${document[@]}" mv "$w/plans/arm/plan.md" "$w/plans/arm/plan/plan.trailer.md" >/dev/null || fail 'mv to a .trailer.md'
 new=$w/plans/arm/plan/plan.trailer.md
 [[ -f $new ]] && grep -q '^<!-- trailer v1$' "$new" || fail 'mv runs mdtrack init'
 grep -q '(../../../experiments/arm/grip/README.md#runs)' "$new" || fail "mv keeps the moved file's own links: $(cat "$new")"
 grep -q '(../../../plans/arm/plan/plan.trailer.md)' "$w/experiments/arm/grip/README.md" ||
   fail "mv points links at the trackable file: $(cat "$w/experiments/arm/grip/README.md")"
-run $with "$document" mv "$w/experiments/arm/grip/run.sh" "$new" 2>/dev/null && fail 'mv onto an existing file is refused'
+run $with "${document[@]}" mv "$w/experiments/arm/grip/run.sh" "$new" 2>/dev/null && fail 'mv onto an existing file is refused'
 
 # lint-markdown reads the document alone; without the tools a trackable file is a problem.
 printf '# Doc\n\n<!-- trailer v1\n# history\n## first version\n-->\n' >"$sandbox/doc.trailer.md"
@@ -101,14 +101,14 @@ out=$(run $without python3 "$linter" "$sandbox/doc.trailer.md")
 
 # The git setup ws bootstrap runs: the repositories holding a trackable file, packages excluded, once.
 git -C "$w/src/arm" init -q && cp "$sandbox/doc.trailer.md" "$w/src/arm/"
-out=$(run $with "$document" --setup)
+out=$(run $with "${document[@]}" --setup)
 [[ $out == *'set ~/ws/robots-sim: merge driver, diff driver (mdtrailer cat)'* && $out != *src/arm* ]] ||
   fail "the git setup sets the workspace's repository, not the package's: $out"
 [[ $(git -C "$w" config diff.mdtrailer.textconv) == 'mdtrailer cat' && -n $(git -C "$w" config merge.mdtrack.driver) ]] &&
   grep -qx '\*.trailer.md diff=mdtrailer' "$w/.gitattributes" && grep -qx '\*.trailer.md merge=mdtrack' "$w/.gitattributes" ||
   fail 'the git setup writes both drivers and both attributes'
-[[ -z $(run $with "$document" --setup) ]] || fail 'the git setup a second time changes nothing'
-[[ $(run $without "$document" --setup) == *'note: mdtrack is not installed'* ]] || fail 'the git setup without the tools says so'
+[[ -z $(run $with "${document[@]}" --setup) ]] || fail 'the git setup a second time changes nothing'
+[[ $(run $without "${document[@]}" --setup) == *'note: mdtrack is not installed'* ]] || fail 'the git setup without the tools says so'
 
 [[ $(git config -f "$home/.config/mdquill/config" lookup.dirs) == '.mdquill .ws/mdquill' ]] ||
   fail "the setup adds .ws/mdquill to mdquill's [lookup] dirs"
@@ -132,15 +132,15 @@ printf '#!/usr/bin/env bash\n' >"$home/ws/templates/report/run.sh" && chmod +x "
 printf -- '---\nkind: worklist\n---\n\n# {{name}}: work list\n' >"$home/ws/templates/plan/todo.trailer.md"
 for kind in report check issue adr plan; do mkdir -p "$i/mdquill/kinds/$kind"; done
 printf 'kind: check\nextends: report\n' >"$i/mdquill/kinds/check/kind.yaml"
-write() { run $with env WS_TARGET="$w" "$document" write "$@"; }
+write() { run $with env WS_TARGET="$w" "${document[@]}" write "$@"; }
 
 # The setup guards the folder roles' kinds in the instance's scope (mdquill extends a guard to the variants), and
 # leaves the others open.
-run $with "$document" --setup >/dev/null
+run $with "${document[@]}" --setup >/dev/null
 via() { git config -f "$i/mdquill/config" "kind.$1.via"; }
 [[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && -z $(via check) &&
   -z $(via issue) && -z $(via adr) ]] || fail "the setup guards plan and report only: $(cat "$i/mdquill/config" 2>&1)"
-[[ -z $(run $with "$document" --setup) ]] || fail 'the guards a second time change nothing'
+[[ -z $(run $with "${document[@]}" --setup) ]] || fail 'the guards a second time change nothing'
 
 out=$(write report reach --package arm --kind check)
 r=$w/experiments/arm/reach
@@ -157,7 +157,7 @@ out=$(write plan arm2 --package arm 2>&1) && fail 'write: a kind mdquill lacks i
 write issue slow-grip --package arm >/dev/null && write issue loose-grip --package arm >/dev/null
 [[ -f $w/issues/arm/0001-slow-grip.md && -f $w/issues/arm/0002-loose-grip.md ]] ||
   fail "write: issues numbered in turn: $(ls "$w/issues/arm" 2>&1)"
-run $without env WS_TARGET="$w" "$document" write issue x --package arm >/dev/null 2>&1 && fail 'write without mdquill is refused'
+run $without env WS_TARGET="$w" "${document[@]}" write issue x --package arm >/dev/null 2>&1 && fail 'write without mdquill is refused'
 
 ((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds) checked"
 exit $status

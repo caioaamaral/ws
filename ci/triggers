@@ -35,7 +35,9 @@ ci/*                        self
 ~ws/lib/ws/ws-bootstrap     bootstrap scripts templates
 ~ws/lib/ws/ws-status        status
 ~ws/lib/ws/ws-manifest      package
-~ws/lib/ws/ws-document      document bootstrap
+~ws/lib/ws/documents/*      document bootstrap
+~ws/lib/ws/@(roles|config|workspace).py document
+~ws/lib/ws/commands/document.py document bootstrap
 ~ws/templates/*             workspace package bootstrap templates
 ~ws/scripts/linters/*       markdown document
 ~ws/plugins/*               plugins claude-md
