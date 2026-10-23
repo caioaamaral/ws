@@ -64,16 +64,16 @@ fi
 # (`*.md`) does not fire on a package's file, and --tooling reads neither.
 w2=$sandbox/w2
 mkdir -p "$w2/.ws" "$w2/ci/jobs" "$w2/notes" "$w2/src/pkg/lib" "$w2/src/pkg/node_modules" "$w2/src/pkg/build" \
-  "$w2/src/pkg/dist" "$w2/src/other"
+  "$w2/src/pkg/dist" "$w2/src/other" "$w2/src/cat/a" "$w2/src/cat/b" "$w2/src/ext2"
 git init -q "$w2/src/pkg" && echo dist/ >"$w2/src/pkg/.gitignore"
 git config -f "$w2/.ws/config" workspace.name w2
-printf 'notes/*    note\nsrc/pkg/*  pkg\n' >"$w2/ci/triggers"
-for job in note pkg; do
+printf 'notes/*    note\nsrc/pkg/*  pkg\nsrc/cat/a/*  cat\nsrc/@(ext1|ext2)/*  ext\n' >"$w2/ci/triggers"
+for job in note pkg cat ext; do
   printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$WS_ROOT/../seen-%s"\n' "$job" >"$w2/ci/jobs/$job.sh"
   chmod +x "$w2/ci/jobs/$job.sh"
 done
 for file in notes/a.md src/pkg/lib/a.txt src/pkg/lib/README.md src/pkg/node_modules/x.js src/pkg/build/x.o \
-  src/pkg/dist/y.js src/other/b.txt; do
+  src/pkg/dist/y.js src/other/b.txt src/cat/b/z.c src/ext2/e.c; do
   : >"$w2/$file"
 done
 find "$w2" -exec touch -d '2 hours ago' {} +
@@ -97,16 +97,17 @@ fi
 
 touch -d '2 hours ago' "$w2/notes/a.md"
 touch "$w2/src/pkg/lib/a.txt" "$w2/src/pkg/lib/README.md" "$w2/src/pkg/.git/HEAD" "$w2/src/pkg/node_modules/x.js" \
-  "$w2/src/pkg/build/x.o" "$w2/src/pkg/dist/y.js" "$w2/src/other/b.txt"
+  "$w2/src/pkg/build/x.o" "$w2/src/pkg/dist/y.js" "$w2/src/other/b.txt" "$w2/src/cat/b/z.c" "$w2/src/ext2/e.c"
 out=$(w2_run -C "$w2")
-if [[ $out != *'all passed: pkg' ]]; then
-  echo "   runner: a change in src/pkg did not run only the job pkg:"; sed 's/^/     /' <<<"$out"; status=1
-elif [[ $(grep '^src/' "$sandbox/seen-pkg" | LC_ALL=C sort | paste -sd ' ') != 'src/pkg/lib/README.md src/pkg/lib/a.txt' ]]; then
-  echo "   runner: the change list under src/ is not just src/pkg/lib/a.txt and README.md:"
+if [[ $out != *'all passed: ext pkg' ]]; then
+  echo "   runner: changes in src/pkg and src/ext2 did not run just the jobs pkg and ext:"; sed 's/^/     /' <<<"$out"; status=1
+elif [[ $(grep '^src/' "$sandbox/seen-pkg" | LC_ALL=C sort | paste -sd ' ') != 'src/ext2/e.c src/pkg/lib/README.md src/pkg/lib/a.txt' ]]; then
+  echo "   runner: the change list under src/ is not just src/ext2/e.c, src/pkg/lib/a.txt and README.md:"
   sed 's/^/     /' "$sandbox/seen-pkg"; status=1
 else
   echo "   runner: a change inside src/pkg runs the job of src/pkg/* alone (not the tool's *.md), its .git,"
-  echo "   node_modules, build/, ignored dist/ and src/other left out"
+  echo "   node_modules, build/, ignored dist/ and src/other left out; src/@(ext1|ext2)/* runs on src/ext2,"
+  echo "   src/cat/a/* searches src/cat/a, not src/cat/b"
 fi
 
 touch "$w2/notes/a.md"
