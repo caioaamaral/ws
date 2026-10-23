@@ -44,7 +44,8 @@
 # (keys the instance leaves unset). A workspace with workspace.isolated = true reads nothing of the instance. The
 # built-in templates are those `ws bootstrap` installs into WS_DATA/templates; ws never reads them from WS_TOOL.
 
-WS_TOOL=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")")}
+# Always this checkout, never an inherited WS_TOOL, which may name a folder that is gone.
+WS_TOOL=$(dirname "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")")
 WS_HOME=${WS_HOME:-$HOME/ws}
 WS_GLOBAL_CONFIG=${WS_GLOBAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ws/config}
 WS_DATA=${WS_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/ws}

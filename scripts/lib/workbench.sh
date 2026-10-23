@@ -22,7 +22,8 @@
 #   transcript_commands FILE  prints the Bash commands of a transcript, one per line
 
 WS_HOME=${WS_HOME:-$HOME/ws}
-WS_TOOL=${WS_TOOL:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)}
+# Always this checkout, never an inherited WS_TOOL, which may name a folder that is gone.
+WS_TOOL=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
 wb_resolve() {
   local dir
   for dir in "${WS_TARGET:-}" "${WS_ACTIVE:-}" "${CLAUDE_PROJECT_DIR:-}" "${WS_ROOT:-}"; do

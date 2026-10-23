@@ -1,5 +1,6 @@
 """The ported commands end to end in process (`ws.cli.main`), on the made-up instance, against the recorded outputs."""
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -178,9 +179,9 @@ def describe_ide():
         assert ws('ide', 'nope', WS_IDE_DRY_RUN='1') == (2, '', "ws ide: no workspace 'nope' (see: ws ls)\n")
 
 
-def bin_ws(instance, *args, **environ):
+def bin_ws(instance, *args, bin=TOOL / 'bin' / 'ws', **environ):
     env = {'HOME': str(instance.home), 'PATH': '/usr/bin:/bin', **environ}
-    return subprocess.run([sys.executable, str(TOOL / 'bin' / 'ws'), *args], env=env, cwd=str(instance.home),
+    return subprocess.run([sys.executable, str(bin), *args], env=env, cwd=str(instance.home),
                           capture_output=True, text=True)
 
 
@@ -214,13 +215,49 @@ def describe_exec():
         assert bin_ws(instance, 'exec', 'nope', 'true').returncode == 2
 
 
+def probe_tool(tmp_path):
+    """A copy of this checkout's code with one more bash command, ws-probe, that prints the variables it gets."""
+    tool = tmp_path / 'tool'
+    shutil.copytree(TOOL / 'lib', tool / 'lib', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(TOOL / 'bin', tool / 'bin')
+    script = tool / 'lib' / 'ws' / 'ws-probe'
+    script.write_text('#!/usr/bin/env bash\n# ws: a probe\necho "$WS_COMMAND $WS_TARGET $WS_HOME $WS_TOOL $*"\n')
+    script.chmod(0o755)
+    return tool
+
+
 def describe_unported_commands():
     def it_runs_a_bash_command_with_the_variables_it_had_before(instance, tmp_path):
-        tool = tmp_path / 'tool'
-        lib = tool / 'lib' / 'ws'
-        lib.mkdir(parents=True)
-        script = lib / 'ws-probe'
-        script.write_text('#!/usr/bin/env bash\n# ws: a probe\necho "$WS_COMMAND $WS_TARGET $WS_HOME $WS_TOOL $*"\n')
-        script.chmod(0o755)
-        done = bin_ws(instance, '-C', 'renderer', 'probe', 'a', WS_TOOL=str(tool))
+        tool = probe_tool(tmp_path)
+        done = bin_ws(instance, '-C', 'renderer', 'probe', 'a', bin=tool / 'bin' / 'ws')
         assert done.stdout == f'probe {instance.renderer} {instance.ws} {tool} a\n'
+
+    def it_takes_the_tool_from_its_own_place_not_from_an_inherited_ws_tool(instance, tmp_path):
+        tool = probe_tool(tmp_path)
+        done = bin_ws(instance, 'probe', bin=tool / 'bin' / 'ws', WS_TOOL=str(tmp_path / 'deleted-sandbox'))
+        assert done.returncode == 0 and done.stdout == f'probe  {instance.ws} {tool} \n'  # no -C, no arguments
+
+
+def describe_a_stale_ws_tool():
+    """The bash files a command or a report sources directly take the package from their own place too."""
+
+    def it_is_ignored_by_common_sh_and_workbench_sh(tmp_path):
+        for script in ('lib/ws/common.sh', 'scripts/lib/workbench.sh'):
+            done = subprocess.run(['bash', '-c', f'. "{TOOL / script}" >/dev/null 2>&1; echo "$WS_TOOL"'],
+                                  env={'HOME': str(tmp_path), 'PATH': '/usr/bin:/bin',
+                                       'WS_TOOL': str(tmp_path / 'deleted-sandbox')},
+                                  capture_output=True, text=True)
+            assert done.stdout == f'{TOOL}\n', script
+
+    def it_is_ignored_by_a_bash_command_run_directly(tmp_path):
+        done = subprocess.run([str(TOOL / 'lib' / 'ws' / 'ws-workspace'), '--help'],
+                              env={'HOME': str(tmp_path), 'PATH': '/usr/bin:/bin',
+                                   'WS_TOOL': str(tmp_path / 'deleted-sandbox')}, capture_output=True, text=True)
+        assert done.returncode == 0 and 'No such file' not in done.stderr
+
+
+def describe_ci_without_its_checkout():
+    def it_says_what_is_missing_instead_of_a_traceback(instance, tmp_path, capsys):
+        from ws.commands import ci
+        assert ci.main(instance.context(tool=tmp_path / 'wheel'), []) == 1
+        assert 'ci/run is missing: ws must run from its clone' in capsys.readouterr().err

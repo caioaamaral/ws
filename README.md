@@ -348,10 +348,11 @@ A prompt formats them, for example `robots-sim:plans$`. `ws` leaves `PS1` alone,
 
 ## Development
 
-The tool has no build step: `uv tool install --editable` runs the clone as it is. Its tests are the checks of
-`ws ci`: the package's specs first (pytest with pytest-describe, `describe_<subject>` / `it_<does_something>`, from
-the `test` extra uv puts in the clone's `.venv`), then the end-to-end jobs. With the links of
-[Quick start](#quick-start) in place:
+The tool has no build step: `uv tool install --editable` runs the clone as it is. It runs only that way, or through
+`bin/ws`: installed as a wheel (`uv pip install` without `--editable`), it has none of its bash commands and no
+`ci/`. Its tests are the checks of `ws ci`: the package's specs first (pytest with pytest-describe,
+`describe_<subject>` / `it_<does_something>`, from the `test` extra uv puts in the clone's `.venv`), then the
+end-to-end jobs. With the links of [Quick start](#quick-start) in place:
 
 ```sh
 uv run --extra test pytest                     # the unit and integration specs, alone

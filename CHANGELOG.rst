@@ -23,6 +23,11 @@ Fixed
   file's settings (VS Code then watched every folder, ``files.watcherExclude`` not applied). It now opens nothing,
   exits 2, and names the file and a ``.code-workspace`` its root has under another name, or else the template
   ``ws workspace new`` copies it from.
+- ``ws`` takes its files from its own checkout again, whatever ``WS_TOOL`` the environment holds, as the bash
+  ``bin/ws`` did: a session started through another checkout's ``ws`` (a sandbox the VS Code extension's checks use)
+  inherited that ``WS_TOOL``, and once the sandbox was gone, ``ws claude`` was "no command" and ``ws ci`` failed.
+  ``common.sh``, ``ws-workspace`` and ``scripts/lib/workbench.sh`` take it from their own place too, and ``ws ci``
+  run without the clone (``ws`` installed as a wheel) says so instead of a traceback.
 - ``claude-metrics`` received no OpenTelemetry event: Claude Code ignores the variables that turn telemetry on in a
   project's ``.claude/settings.json``, where ``ws bootstrap`` wrote them. ``ws bootstrap`` now adds them to the
   user's Claude Code settings, once per machine (``metrics.telemetry`` in the global config), says each one in yellow,
