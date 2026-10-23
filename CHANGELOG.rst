@@ -53,7 +53,8 @@ Changed
   (``--get``, ``--get-all`` and ``--get-regexp`` with a value pattern, ``--list`` with ``--name-only``, ``-z``,
   ``--show-origin``, ``--add``, ``--unset``, ``--unset-all``, ``--edit``) print what ``git config`` printed and
   exit with its status; the others (``--type``, ``--bool``, ``--default``, ``--replace-all``, ``--get-urlmatch``...)
-  are refused, as is a file with ``[include]``. A write through a link changes the file it points at.
+  are refused. An ``[include]`` is read as a section and never followed, as ``git config -f`` read it. A write
+  through a link changes the file it points at.
 - A workspace whose ``.ws/config`` cannot be read is still listed by ``ws ls`` with empty fields, now with a
   warning that says why; ``ws config`` on it fails with the reason.
 - The ``ws`` plugin's hooks run ``ws`` and ``claude-metrics`` from ``PATH``, else from ``$XDG_BIN_HOME`` or

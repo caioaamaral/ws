@@ -42,9 +42,9 @@ def describe_main():
         monkeypatch.setenv('HOME', str(instance.home))
         config = instance.home / '.config' / 'ws' / 'config'
         config.parent.mkdir(parents=True)
-        config.write_text('[include]\n\tpath = x\n')
+        config.write_text('[ws\n')
         assert cli.main(['-C', 'renderer', 'ls']) == 1
-        assert capsys.readouterr().err.startswith(f'ws: {config}:1: [include] is not supported')
+        assert capsys.readouterr().err == f'ws: bad section header at {config}:1\n'
 
 
 def describe_usage():
