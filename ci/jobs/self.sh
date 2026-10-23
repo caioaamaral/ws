@@ -72,6 +72,7 @@ for job in note pkg cat ext; do
   printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$WS_ROOT/../seen-%s"\n' "$job" >"$w2/ci/jobs/$job.sh"
   chmod +x "$w2/ci/jobs/$job.sh"
 done
+printf 'if [[ -e $WS_ROOT/../edit-during ]]; then touch "$WS_ROOT/notes/during.md"; fi\n' >>"$w2/ci/jobs/note.sh"
 for file in notes/a.md src/pkg/lib/a.txt src/pkg/lib/README.md src/pkg/node_modules/x.js src/pkg/build/x.o \
   src/pkg/dist/y.js src/other/b.txt src/cat/b/z.c src/ext2/e.c; do
   : >"$w2/$file"
@@ -120,6 +121,19 @@ if [[ $out != *'all passed: pkg' ]]; then
   echo "   runner: a file deleted from src/pkg did not run the job pkg:"; sed 's/^/     /' <<<"$out"; status=1
 else
   echo "   runner: a file deleted from src/pkg runs the job of src/pkg/*"
+fi
+
+# A file edited while a job runs counts at the next run: the stamp has the time the run started.
+w2_during() { XDG_STATE_HOME=$sandbox/state-during "$sandbox/tool/ci/run" -C "$w2" 2>&1; }
+: >"$sandbox/edit-during"
+w2_during >/dev/null   # no stamp: every job, and the job note edits notes/during.md
+rm "$sandbox/edit-during"
+out=$(w2_during)
+if [[ $out != *'all passed: note probe' ]]; then
+  echo "   runner: a file edited while a job ran was not counted at the next run:"; sed 's/^/     /' <<<"$out"
+  status=1
+else
+  echo "   runner: a file edited while a job runs counts at the next run"
 fi
 
 touch "$w2/notes/a.md"

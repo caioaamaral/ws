@@ -28,7 +28,8 @@ the package without a workspace: only the `~ws/` lines of the triggers count, an
 skipped.
 
 "Changed" means newer than the stamp `~/.local/state/ws/ci/<workspace name>` (`tooling` for `--tooling`), written only when every selected job
-passes, so a failure is retried next time. Running named jobs never writes it. Without a stamp, everything runs.
+passes, so a failure is retried next time, and with the time the run started, so a file edited while a job runs counts
+next time. Running named jobs never writes it. Without a stamp, everything runs.
 `archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed, nor
 does `src/`, except a package that a `src/<package>/...` line of the triggers names (see
 [The trigger file](#the-trigger-file)).

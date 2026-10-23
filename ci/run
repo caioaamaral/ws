@@ -12,7 +12,7 @@
 #   --tooling              check the ws package only, without a workspace (jobs marked `# scope: workspace` are skipped)
 #
 # The stamp (~/.local/state/ws/ci/<workspace>, or `tooling`) is written only when every selected job passes, so a
-# failure is retried next time. ~/ws/ci/run takes the same options without the CLI.
+# failure is retried next time, with the time the run started. ~/ws/ci/run takes the same options without the CLI.
 
 set -uo pipefail
 shopt -s extglob   # a trigger's @(a|b) matches in [[ ]], so the folders it names expand with the same patterns
@@ -192,7 +192,10 @@ changed_files() {
 mkdir -p "$state" || exit 1
 changed_list=$(mktemp "$state/changed.XXXXXX") || exit 1
 files_next=$state/files.$$   # the package files, written by changed_files, for $stamp.files once every job passes
-trap 'rm -f "$changed_list" "$files_next"' EXIT
+# The next stamp has the time the run starts, so a file edited while a job runs still counts next time.
+stamp_next=$state/stamp.$$
+touch "$stamp_next" || exit 1
+trap 'rm -f "$changed_list" "$files_next" "$stamp_next"' EXIT
 declare -A selected=()
 select_all() { for job in "${!job_path[@]}"; do selected[$job]=1; done; }
 case $mode in
@@ -276,7 +279,7 @@ if ((${#failed[@]})); then
   exit 1
 fi
 if [[ $mode != named ]]; then
-  touch "$stamp"
+  mv -f "$stamp_next" "$stamp"
   [[ $mode == changed && -e $files_next ]] && mv -f "$files_next" "$stamp.files"
 fi
 echo "all passed: ${order[*]}"
