@@ -1,10 +1,11 @@
 """Moving a document (a file or a folder) with every link to it rewritten.
 
 `plan` reads everything first, against the files' present places: the files that link to the document, and the moved
-files' own relative links, which must keep their targets. `apply` then moves (with `git mv` for a file git tracks in
-the same repository), writes the rewritten files and, for a move to `<name>.trailer.md`, runs `mdtrack init`; each
-moved document takes its row in mdquill's table along (`ws.documents.table`). A trackable file whose links changed
-needs a round (`mdtrack commit`): `Move.rounds` lists them.
+files' own relative links, which must keep their targets. `apply` then moves (with `git mv` for a file git tracks in the
+same repository, the moved files that repository ignores where they land then taken out of the index), writes the
+rewritten files and, for a move to `<name>.trailer.md`, runs `mdtrack init`; each moved document takes its row in
+mdquill's table along (`ws.documents.table`). A trackable file whose links changed needs a round (`mdtrack commit`):
+`Move.rounds` lists them.
 """
 from __future__ import annotations
 
@@ -96,32 +97,50 @@ def plan(context: Context, old_arg: str, new_arg: str) -> Move:
     return Move(old, new, init, edits)
 
 
-def _git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(['git', *args], capture_output=True, text=True)
+def _git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """git, a path read as itself, never as a pattern (a document may be named `n[1].md`); `check-ignore` takes paths
+    only, and refuses the option."""
+    literal = [] if 'check-ignore' in args else ['--literal-pathspecs']
+    return subprocess.run(['git', *literal, *args], capture_output=True, text=True, input=stdin)
 
 
-def _move_file(old: Path, new: Path) -> None:
+def _move_file(old: Path, new: Path) -> str | None:
+    """Move with `git mv` when git tracks old in the repository new is in; that repository's top, else None."""
     new.parent.mkdir(parents=True, exist_ok=True)
     top_old = _git('-C', str(old.parent), 'rev-parse', '--show-toplevel')
     top_new = _git('-C', str(new.parent), 'rev-parse', '--show-toplevel')
     same = top_old.returncode == 0 and top_old.stdout == top_new.stdout
-    if same and _git('-C', str(old.parent), 'ls-files', '--', old.name).stdout.strip():
-        top = top_old.stdout.strip()
-        done = _git('-C', top, 'mv', '--', str(old), str(new))
-        if done.returncode:
-            raise DocumentError(f'git -C {top} mv -- {old} {new}: {done.stderr.strip()}')
-    else:
+    if not same or not _git('-C', str(old.parent), 'ls-files', '--', old.name).stdout.strip():
         shutil.move(str(old), str(new))
+        return None
+    top = top_old.stdout.strip()
+    done = _git('-C', top, 'mv', '--', str(old), str(new))
+    if done.returncode:
+        raise DocumentError(f'git -C {top} mv -- {old} {new}: {done.stderr.strip()}')
+    return top
+
+
+def _untrack_ignored(top: str, new: Path) -> None:
+    """Take out of the index the moved files the repository ignores where they now are (the instance's whiteboards):
+    `git mv` stages them all. Asked per file once the move is done, so git sees the folders as they are."""
+    staged = _git('-C', top, 'ls-files', '-z', '--', str(new)).stdout
+    ignored = _git('-C', top, 'check-ignore', '--no-index', '--stdin', '-z', stdin=staged).stdout.split('\0')
+    ignored = [path for path in ignored if path]
+    if ignored:
+        done = _git('-C', top, 'rm', '-q', '--cached', '--', *ignored)
+        if done.returncode:
+            raise DocumentError(f'git -C {top} rm --cached: {done.stderr.strip()} (the move is done; these stay staged '
+                                f'though ignored: {", ".join(ignored)})')
 
 
 def apply(context: Context, move: Move) -> list[str]:
     """Move, rewrite and make trackable; returns what mdquill could not do for a moved document's row."""
-    _move_file(move.old, move.step)
+    top = _move_file(move.old, move.step)
     for path, (_, result) in move.edits.items():
         if moved(path, move.old, move.new) is not None:
             moved(path, move.old, move.step).write_text(result)
     if move.init:
-        out = subprocess.run(['mdtrack', 'init', str(move.step)], capture_output=True, text=True)
+        out = subprocess.run(['mdtrack', 'init', str(move.step)], capture_output=True, text=True, env=context.environ)
         if out.returncode:
             raise DocumentError(f'mdtrack init {move.step}: {out.stderr.strip()} (the file is moved, as '
                                 f'{move.step.name})')
@@ -139,4 +158,6 @@ def apply(context: Context, move: Move) -> list[str]:
             problems.append(problem)
         if problem == table.OLDER:
             break
+    if top:
+        _untrack_ignored(top, move.new)
     return problems

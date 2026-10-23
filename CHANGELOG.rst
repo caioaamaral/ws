@@ -26,6 +26,10 @@ Changed
 Fixed
 -----
 
+- ``ws document mv`` of a tracked document (a file or a folder) to a place its repository ignores (the instance's
+  whiteboards) staged it there through ``git mv``; each moved file ignored where it lands now leaves the index
+  (``git rm --cached``), its deletion staged. A path is read as itself, never as a pattern (``n[1].md``), and
+  ``mdtrack init`` runs with the command's own ``PATH``.
 - ``ws claude fork --handoff <file>`` without ``--goal`` or ``--paths`` wrote an empty goal and no paths over the
   ones the handoff's frontmatter holds, so the fork started without them. The handoff's ``goal`` and ``paths`` are
   now the defaults of the missing arguments, inside a session and out; an argument given still wins. ``paths`` is

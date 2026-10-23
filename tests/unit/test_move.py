@@ -1,5 +1,6 @@
 """ws.documents.move: the links rewritten for a move, the plan's refusals, and the rows in mdquill's table."""
 import json
+import subprocess
 
 import pytest
 
@@ -178,3 +179,72 @@ def describe_the_rows():
         context = instance.context(**rows.env)
         problems = apply(context, plan(context, str(instance.renderer / 'p.md'), str(tmp_path / 'elsewhere') + '/'))
         assert len(problems) == 1 and problems[0].startswith(f"{context.shown(instance.renderer / 'p.md')}: its row")
+
+
+FAKE_MDTRACK = '#!/bin/sh\n[ "$1" = init ] && git -C "$(dirname "$2")" mv -- "$2" "${2%.md}.trailer.md"\n'
+
+
+def repository(root, ignore='archived/\n', names=('p.md', 'q.md', 'run.sh')):
+    """root as a repository with plans/<names> committed and .gitignore holding ignore; returns its short status."""
+    git = ['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    (root / '.gitignore').write_text(ignore)
+    (root / 'plans').mkdir()
+    for name in names:
+        (root / 'plans' / name).write_text('')
+    subprocess.run([*git, 'init', '-q'], check=True)
+    subprocess.run([*git, 'add', '-A'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'init'], check=True)
+    return lambda: subprocess.run([*git, 'status', '--short'], capture_output=True, text=True).stdout
+
+
+def moving(instance, old, new, **environ):
+    context = instance.context(**environ)
+    apply(context, plan(context, f'{instance.renderer}/{old}', f'{instance.renderer}/{new}'))
+
+
+def describe_git():
+    def it_moves_a_tracked_file_with_git_mv(instance):
+        status = repository(instance.renderer)
+        moving(instance, 'plans/p.md', 'r.md')
+        assert status() == 'R  plans/p.md -> r.md\n'
+
+    def it_takes_a_file_moved_into_an_ignored_place_out_of_the_index(instance):
+        status = repository(instance.renderer)
+        moving(instance, 'plans/p.md', 'archived/')
+        assert (instance.renderer / 'archived' / 'p.md').is_file() and status() == 'D  plans/p.md\n'
+
+    def it_takes_a_folder_moved_into_an_ignored_place_out_of_the_index(instance):
+        status = repository(instance.renderer)
+        moving(instance, 'plans', 'archived/')
+        assert (instance.renderer / 'archived' / 'plans' / 'q.md').is_file()
+        assert status() == 'D  plans/p.md\nD  plans/q.md\nD  plans/run.sh\n'
+
+    def it_asks_git_about_a_new_folder_as_a_folder(instance):
+        status = repository(instance.renderer, '/experiments/*\n!/experiments/*/\n')
+        moving(instance, 'plans', 'experiments/arm')
+        assert status().startswith('R  plans/p.md -> experiments/arm/p.md\n')
+
+    def it_keeps_a_folder_renamed_to_an_ignored_name_out_of_the_index(instance):
+        status = repository(instance.renderer, 'old/\n')
+        moving(instance, 'plans', 'old')
+        assert status() == 'D  plans/p.md\nD  plans/q.md\nD  plans/run.sh\n'
+
+    def it_takes_out_only_the_files_ignored_where_they_land(instance):
+        status = repository(instance.renderer, 'archived/**/*.sh\n')
+        moving(instance, 'plans', 'archived/plans')
+        assert status() == 'R  plans/p.md -> archived/plans/p.md\nR  plans/q.md -> archived/plans/q.md\n' \
+                           'D  plans/run.sh\n'
+
+    def it_asks_about_the_trackable_name_mdtrack_init_gives(instance, tmp_path):
+        tools = tmp_path / 'tools'
+        tools.mkdir()
+        (tools / 'mdtrack').write_text(FAKE_MDTRACK)
+        (tools / 'mdtrack').chmod(0o755)
+        status = repository(instance.renderer, 'archived/*\n!archived/*.trailer.md\n')
+        moving(instance, 'plans/p.md', 'archived/p.trailer.md', PATH=f'{tools}:/usr/bin:/bin')
+        assert status() == 'R  plans/p.md -> archived/p.trailer.md\n'
+
+    def it_reads_a_name_with_pattern_characters_as_itself(instance):
+        status = repository(instance.renderer, names=('n[1].md', 'n1.md'))
+        moving(instance, 'plans/n[1].md', 'archived/')
+        assert status() == 'D  plans/n[1].md\n'  # plans/n1.md stays

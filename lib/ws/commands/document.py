@@ -15,14 +15,15 @@ guidelines for the kinds written are printed at the end.
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
 the instance (WS_HOME), and the links of the moved files themselves. Paths are resolved to their real place first,
-since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside
-it. A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file
-git tracks moves with `git mv`. Links in a trackable file's trailer are left alone, and a trackable file whose
-links changed needs a round (`mdtrack commit`), listed at the end. A moved document's row in mdquill's table
-follows it in the table that holds it (`mdquill retrack`); when that table does not cover the new place, the row
-moves to the new workspace's table, with a new id. mv exits 1 when a row could not follow; without mdquill
-installed, the rows are left as they are. Not searched: the packages (<workspace>/src/), which never link to
-workspace documents, and the scratchpads.
+since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside it.
+A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file git
+tracks moves with `git mv`; a moved file its repository ignores where it lands (the instance's whiteboards) then
+leaves the index (`git rm --cached`), its deletion staged. Links in a trackable file's trailer are left alone, and
+a trackable file whose links changed needs a round (`mdtrack commit`), listed at the end. A moved document's row in
+mdquill's table follows it in the table that holds it (`mdquill retrack`); when that table does not cover the new
+place, the row moves to the new workspace's table, with a new id. mv exits 1 when a row could not follow; without
+mdquill installed, the rows are left as they are. Not searched: the packages (<workspace>/src/), which never link
+to workspace documents, and the scratchpads.
 
 -n, --dry-run: print what would change, change nothing.
 """

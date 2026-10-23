@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ws document, in a sandbox WS_HOME with a workspace and the instance: mv moves a folder and a file with every link to
 # it rewritten (relative, reference, home-relative), leaves code and the packages alone, keeps the moved file's own
-# links, moves with git mv, and to <name>.trailer.md runs mdtrack init (refused without mdtrack); the git setup that
+# links, moves with git mv (into an ignored folder, a plain move, the old path out of the index), and to
+# <name>.trailer.md runs mdtrack init (refused without mdtrack); the git setup that
 # `ws bootstrap` runs sets the merge and diff drivers once; lint-markdown reads a trackable file through mdtrailer cat;
 # write gives each document its row in the workspace's table of documents, and mv takes the row along.
 # mdquill, mdtrack and mdtrailer are small fakes here, so the checks need none installed.
@@ -87,6 +88,13 @@ grep -q '(~/ws/robots-sim/experiments/arm/grip/run.sh)' "$home/ws/whiteboards/to
   fail "mv rewrites the instance's links, ~/ form kept: $(cat "$home/ws/whiteboards/todo.md")"
 [[ $(git -C "$w" status --short) == *'R  repports/arm/grip/run.sh -> experiments/arm/grip/run.sh'* ]] ||
   fail "mv uses git mv for tracked files: $(git -C "$w" status --short)"
+git -C "$w" -c user.name=ci -c user.email=ci@ci commit -qm moved
+echo 'archived/' >>"$w/.gitignore"
+git -C "$w" add .gitignore && git -C "$w" -c user.name=ci -c user.email=ci@ci commit -qm ignore
+run $without "${document[@]}" mv "$w/experiments/arm/grip/run.sh" "$w/archived/" >/dev/null || fail 'mv into an ignored folder'
+[[ -f $w/archived/run.sh && $(git -C "$w" diff --cached --name-status) == 'D	experiments/arm/grip/run.sh' ]] ||
+  fail "mv into an ignored folder takes the old path out of the index, stages nothing there: $(git -C "$w" diff --cached --name-status)"
+run $without "${document[@]}" mv "$w/archived/run.sh" "$w/experiments/arm/grip/" >/dev/null && git -C "$w" add -A
 
 # A file to a trackable file in a new folder: its own links follow, mdtrack init runs.
 out=$(run $without "${document[@]}" mv "$w/plans/arm/plan.md" "$w/plans/arm/plan/plan.trailer.md" 2>&1) &&
