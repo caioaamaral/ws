@@ -19,7 +19,7 @@ ws ci --tooling --all    # the ws package alone, without a workspace
 ```
 
 `ws ci` runs [`run`](run); `ci/run` takes the same options without the CLI. `--since <file>` compares
-against a file of your choosing instead of the last pass.
+against a file of your choosing instead of the last pass (a relative path is read from the current folder).
 
 It checks one workspace at a time, plus the ws package it runs from. The workspace is resolved like every workspace command
 of `ws`: `-C <name|path>`, else the active one (`WS_ACTIVE`, exported by `ws activate`), else `$CLAUDE_PROJECT_DIR`
@@ -28,7 +28,8 @@ the package without a workspace: only the `~ws/` lines of the triggers count, an
 skipped.
 
 "Changed" means newer than the stamp `~/.local/state/ws/ci/<workspace name>` (`tooling` for `--tooling`), written only when every selected job
-passes, so a failure is retried next time. Running named jobs never writes it. Without a stamp, everything runs.
+passes, so a failure is retried next time, and with the time the run started, so a file edited while a job runs counts
+next time. Running named jobs never writes it. Without a stamp, everything runs.
 `archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed, nor
 does `src/`, except a package that a `src/<package>/...` line of the triggers names (see
 [The trigger file](#the-trigger-file)).
@@ -81,7 +82,7 @@ what the details say, then rerun that job alone (`ws ci markdown`) until it pass
 | `templates` | `~ws/bin/`, `~ws/lib/ws/common.sh`, `~ws/lib/ws/ws-workspace`, `~ws/templates/` | `ws bootstrap` in a sandbox `HOME` installs the built-in templates into `~/.local/share/ws/templates` (then `ok`, stale files replaced, a note while `~/ws/templates` links into the package); the role and template lookup (`lookup.scope`, `lookup.order`, a role's `final`, `workspace.isolated`); `ws workspace new` takes the instance's `workspace/` over the built-in; the real instance's roles are well formed |
 | `document` | `~ws/lib/ws/ws-document`, `~ws/bin/`, `~ws/scripts/linters/` | `ws document` in a sandbox `WS_HOME`, with fake `mdquill`, `mdtrack` and `mdtrailer`: `write` (a report folder from its template as a `check`, an issue numbered in turn, the refusals: a `--kind` that does not extend the role's, a missing kind, an existing document, no `--package`, no `mdquill`), the setup of mdquill's `[lookup] dirs` and of the guards (plan and report guarded, issue and adr open, a second run quiet); `mv` of a folder and of a file to a trackable file (links rewritten, code and packages left alone, `git mv`, `mdtrack init`, the refusals), `lint-markdown` through `mdtrailer cat`, the git setup `ws bootstrap` runs, once, packages excluded |
 | `claude-metrics` | `~ws/bin/claude-metrics`, `~ws/lib/claude_metrics/`, `~ws/lib/ws/common.sh`, `~ws/plugins/ws/hooks/` | the tests of `claude-metrics` on a fixture, a small `raw/` made by hand: a reply counted once, a fork's own part (from the `ws` event, else from the registry), a turn's sums, queued messages, compactions, eval runs kept apart, two builds giving the same tables, the timeline, the datasets, the plan's usage (the fit from whole-point readings, each session's share, inherited replies left out), the hook (no prompt text, the status cache recorded when it changed), the copies, the receiver dropping the account's ids; the `ws` plugin's hook on its 10 events, as Claude Code runs it: silent on stdout, exit 0, under a second, with no `metrics/` yet, with one that cannot be written, and outside a workspace (nothing written) |
-| `self` | `ci/` | the pipeline's scripts parse; every job named in `triggers` exists; the runner, in a sandbox, hands a change list of over 128 KiB to its jobs, a report's sandbox and results left out; a workspace's own trigger lines fire, `src/<package>/*` on a change in the package, and `--tooling` reads neither |
+| `self` | `ci/` | the pipeline's scripts parse; every job named in `triggers` exists; the runner, in a sandbox, hands a change list of over 128 KiB to its jobs, a report's sandbox and results left out; a workspace's own trigger lines fire, `src/<package>/*` on a change in the package (not on its build or ignored files, nor through the tool's lines) and on a deleted one, a file edited during a run counts at the next, a relative `--since` is read from the caller's folder, and `--tooling` reads only the tool's `~ws/` lines |
 | `live` | `--live` only | in a workbench: no allow-rule warning at start; `git -C src/<package> status` runs without a prompt |
 
 ## The trigger file
@@ -99,17 +100,23 @@ comments.
 
 A workspace adds its own lines in `<workspace>/ci/triggers`, in the same format, paths relative to the workspace;
 `ws ci --list` shows them after the tool's, and `--tooling` reads none of them. They are how a workspace runs a
-package's checks on the package's own changes:
+package's checks on the package's own changes, and the only lines that do: a file under `src/` never matches a line
+of the tool's, so the tool's `*.md  markdown` does not lint every document when a package's README changes.
 
 ```text
 src/renderer/*              renderer
 ```
 
-The runner skips `src/` as a whole, so it searches only the packages such lines name: `src/<name>`, or each package a
-glob in that place matches (`src/*` searches them all). A package's file counts as changed by the same rule as the
-others, newer than the stamp, rather than by its git history: an edit not committed yet, a commit and a checkout all
-count, and a file left uncommitted does not run the job again at every run. Its `.git`, `out`, `node_modules` and
-`__pycache__` never count.
+The runner skips `src/` as a whole, so it searches only the folders such lines name: a line's path up to its first
+pattern character (`src/cat/renderer/*` searches `src/cat/renderer`, not the rest of `src/cat`), or, with a pattern
+in the first place, each package it matches (`src/*` searches them all, `src/@(renderer|viewer)/*` those two).
+
+A package's file counts as changed when it is newer than the stamp, like the others, rather than by its git history:
+an edit not committed yet, a commit and a checkout all count, and a file left uncommitted does not run the job again
+at every run. A file moved or deleted leaves nothing newer behind, so the runner also keeps the list of the package
+files of the last passing run next to the stamp (`<stamp>.files`) and counts the files gone since and those new;
+with `--since`, only the newer files count. Its `.git`, `out`, `node_modules`, `__pycache__`, `build/`, `install/`
+and what its git ignores never count, so building a package is not a change of it.
 
 ## Add a job
 

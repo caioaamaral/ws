@@ -12,9 +12,10 @@
 #   --tooling              check the ws package only, without a workspace (jobs marked `# scope: workspace` are skipped)
 #
 # The stamp (~/.local/state/ws/ci/<workspace>, or `tooling`) is written only when every selected job passes, so a
-# failure is retried next time. ~/ws/ci/run takes the same options without the CLI.
+# failure is retried next time, with the time the run started. ~/ws/ci/run takes the same options without the CLI.
 
 set -uo pipefail
+shopt -s extglob   # a trigger's @(a|b) matches in [[ ]], so the folders it names expand with the same patterns
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 tool=$(cd "$here/.." && pwd)   # the ws package
 WS_HOME=${WS_HOME:-$HOME/ws}
@@ -62,6 +63,7 @@ export WS_ROOT=$root WS_HOME=$WS_HOME WS_TOOL=$tool CI_DIR=$here TESTS_DIR=$here
 state=${XDG_STATE_HOME:-$HOME/.local/state}/ws/ci
 stamp=$state/$name
 since=${since:-$stamp}
+[[ $since == /* ]] || since=$PWD/$since   # the searches run from the workspace's and the tool's folders
 
 # The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash. A ci/
 # holding a runner is a ws package's (the instance's link into the tool), not the workspace's own jobs.
@@ -77,7 +79,8 @@ for dir in "${job_dirs[@]}"; do
 done
 
 # The triggers: pairs of (glob, jobs) from the tool's file, then from the workspace's own (<workspace>/ci/triggers,
-# not a ws package's ci/, as for the jobs), comments and blank lines skipped.
+# not a ws package's ci/, as for the jobs), comments and blank lines skipped. The tool's lines end at tool_end: they
+# never match a file under src/, which only the workspace's lines name (the tool's `*.md` is about its docs).
 trigger_files=("$here/triggers")
 [[ -n $root && -f $root/ci/triggers && ! -e $root/ci/run ]] && trigger_files+=("$root/ci/triggers")
 TRIGGERS=()
@@ -87,6 +90,7 @@ for file in "${trigger_files[@]}"; do
     ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
     TRIGGERS+=("$glob" "${rest%%#*}")
   done <"$file"
+  [[ $file == "$here/triggers" ]] && tool_end=${#TRIGGERS[@]}
 done
 
 if [[ $mode == list ]]; then
@@ -97,6 +101,21 @@ if [[ $mode == list ]]; then
   exit 0
 fi
 
+# The files of the package $1 (src/<name>), as `N src/<name>/<path>` when newer than $since and `O ...` when not: its
+# .git, its build trees and what its git ignores left out, so that building a package is not a change of it.
+package_files() {
+  local pkg=$1 prunes=() dir list ignored
+  for dir in "${nested_dirs[@]}"; do [[ $dir == "$pkg"/* ]] && prunes+=(-o -path "./${dir#"$pkg"/}"); done
+  list=$(cd "$root/$pkg" && find . \( -name .git -o -name out -o -name node_modules -o -name __pycache__ \
+    -o -path ./build -o -path ./install "${prunes[@]}" \) -prune -o -type f -newer "$since" -printf 'N %P\n' \
+    -o -type f -printf 'O %P\n')
+  [[ -n $list ]] || return 0
+  ignored=$(cut -c3- <<<"$list" | git -C "$root/$pkg" check-ignore --stdin 2>/dev/null)
+  [[ -n $ignored ]] && list=$(grep -vxF -f <(sed 's/^/N /;p;s/^N /O /' <<<"$ignored") <<<"$list")
+  [[ -n $list ]] && sed "s|^\(.\) |\1 $pkg/|" <<<"$list"
+  return 0
+}
+
 changed_files() {
   # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go,
   # and a package's files when a trigger names it; a report's sandbox and results/ do not), the workspaces nested in
@@ -105,34 +124,58 @@ changed_files() {
     echo '(no stamp: running every job)' >&2
     return 1
   fi
-  local nested=() dir
+  local nested=() nested_dirs=() dir
   while IFS= read -r dir; do
-    [[ $dir == "$root"/* ]] && nested+=(-o -path "./${dir#"$root"/}")
+    [[ $dir == "$root"/* ]] || continue
+    nested+=(-o -path "./${dir#"$root"/}")
+    nested_dirs+=("${dir#"$root"/}")
   done < <([[ -n $root ]] && ws_list)
   [[ -n $root ]] && (cd "$root" && find . \( -path ./src "${nested[@]}" -o -path ./build -o -path ./install -o -path ./log -o -path ./.autoproj \
       -o -path ./autoproj -o -path ./archived -o -path ./scratchpads -o -name .git -o -name out \
       -o -name node_modules -o -name __pycache__ -o -path './repports/*/sandbox' -o -path './repports/*/results' \) \
       -prune -o -type f -newer "$since" -print | sed 's|^\./||'
    [[ src -nt $since ]] && echo src)
-  # A package under src/ is a repository of its own, so the find above skips it: the packages a src/<package>/...
-  # trigger names are searched here, and only those, since an autoproj src/ holds every build tree. Newer than
+  # A package under src/ is a repository of its own, so the find above skips it: the folders a src/... trigger names
+  # are searched here, and only those, since an autoproj src/ holds every build tree. A line's folder is its path up
+  # to the first pattern character (src/cat/a/* searches src/cat/a, a file's line its folder); a pattern in the first
+  # place names every package it matches (src/* all of them). Newer than
   # $since like the rest, not git's view: an edit not committed, a commit and a checkout all count, and a file left
   # uncommitted does not fire again on every run.
-  local packages=() glob i
+  local packages=() glob i parts part prefix special='*[][*?@+!(]*'
   if [[ -n $root ]]; then
     for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
       glob=${TRIGGERS[i]}
       [[ $glob == src/?* ]] || continue
-      glob=${glob#src/}
-      for dir in "$root"/src/${glob%%/*}; do
-        [[ -d $dir ]] && packages+=("./src/${dir##*/}")
+      glob=${glob#src/} prefix=''
+      IFS=/ read -ra parts <<<"$glob"
+      for part in "${parts[@]}"; do
+        # shellcheck disable=SC2053
+        [[ $part == $special ]] && break
+        prefix+=${prefix:+/}$part
       done
+      if [[ -n $prefix ]]; then
+        while [[ -n $prefix && ! -d $root/src/$prefix ]]; do
+          if [[ $prefix == */* ]]; then prefix=${prefix%/*}; else prefix=''; fi
+        done
+        [[ -n $prefix ]] && packages+=("src/$prefix")
+      else
+        for dir in "$root"/src/${parts[0]}; do
+          [[ -d $dir ]] && packages+=("src/${dir##*/}")
+        done
+      fi
     done
   fi
-  ((${#packages[@]})) && (cd "$root" && printf '%s\n' "${packages[@]}" | sort -u | while IFS= read -r dir; do
-     find -H "$dir" \( -name .git -o -name out -o -name node_modules -o -name __pycache__ "${nested[@]}" \) -prune \
-       -o -type f -newer "$since" -print
-   done | sed 's|^\./||')
+  # A file moved or deleted leaves nothing newer behind: with the stamp, the package files of the last passing run
+  # ($stamp.files) that are gone, and those not there then, count too.
+  if ((${#packages[@]})); then
+    local found
+    found=$(printf '%s\n' "${packages[@]}" | sort -u | while IFS= read -r dir; do package_files "$dir"; done)
+    sed -n 's/^N //p' <<<"$found"
+    if [[ $since == "$stamp" ]]; then
+      sed -n 's/^. //p' <<<"$found" | LC_ALL=C sort -u >"$files_next"
+      [[ -f $stamp.files ]] && LC_ALL=C comm -3 "$stamp.files" "$files_next" | sed 's/^\t//'
+    fi
+  fi
   (cd "$tool" && {
      find . -maxdepth 1 -type f -newer "$since"
      for dir in bin lib scripts ci templates plugins doc tests; do
@@ -148,7 +191,11 @@ changed_files() {
 # every command the runner starts with "Argument list too long".
 mkdir -p "$state" || exit 1
 changed_list=$(mktemp "$state/changed.XXXXXX") || exit 1
-trap 'rm -f "$changed_list"' EXIT
+files_next=$state/files.$$   # the package files, written by changed_files, for $stamp.files once every job passes
+# The next stamp has the time the run starts, so a file edited while a job runs still counts next time.
+stamp_next=$state/stamp.$$
+touch "$stamp_next" || exit 1
+trap 'rm -f "$changed_list" "$files_next" "$stamp_next"' EXIT
 declare -A selected=()
 select_all() { for job in "${!job_path[@]}"; do selected[$job]=1; done; }
 case $mode in
@@ -160,6 +207,7 @@ case $mode in
       while IFS= read -r file; do
         [[ -z $file ]] && continue
         for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
+          [[ $file == src/* ]] && ((i < tool_end)) && continue
           # shellcheck disable=SC2053
           [[ $file == ${TRIGGERS[i]} ]] && for job in ${TRIGGERS[i + 1]}; do selected[$job]=1; done
         done
@@ -176,6 +224,7 @@ export CHANGED_FILES_FILE=$changed_list
 echo "workspace: ${root:-none, the tooling only} ($name)"
 if ((${#selected[@]} == 0)); then
   echo 'nothing changed since the last passing run'
+  [[ -e $files_next ]] && mv -f "$files_next" "$stamp.files"
   exit 0
 fi
 
@@ -232,5 +281,8 @@ if ((${#failed[@]})); then
   echo "failed: ${failed[*]}"
   exit 1
 fi
-if [[ $mode != named ]]; then touch "$stamp"; fi
+if [[ $mode != named ]]; then
+  mv -f "$stamp_next" "$stamp"
+  [[ $mode == changed && -e $files_next ]] && mv -f "$files_next" "$stamp.files"
+fi
 echo "all passed: ${order[*]}"
