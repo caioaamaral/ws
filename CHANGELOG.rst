@@ -13,6 +13,14 @@ Unreleased
 Added
 -----
 
+- ``ws document roles [<role>]``: the roles of the active workspace, each with its kind and whether a document can
+  be written from it (on, off, missing), checking the role's kind and every kind its template's files name in the
+  scopes ``ws document write`` uses; with a role, its fields, its template and the index its documents are listed
+  in, and exit 1 with the one line saying why when the role has no kind to write from.
+- A ``SessionStart`` hook of the ``ws`` plugin (``ws document --session-hook``) tells the session and the user when no
+  ``.ws/mdquill/kinds/`` is where ``ws document write`` looks (a workspace cloned alone, or isolated without kinds of
+  its own), so the role skills whose kind the instance defines are off, or when mdquill does not look for
+  ``.ws/mdquill`` folders and has to.
 - ``session-eval.py``: a case with ``document = <path>`` grades the file the session wrote there, relative to the
   workspace copy, instead of its final reply; the file is kept as ``document.md`` next to ``reply.txt``. A run that
   wrote no file fails every check and is marked ``"document": "missing"``.
