@@ -30,7 +30,8 @@ skipped.
 "Changed" means newer than the stamp `~/.local/state/ws/ci/<workspace name>` (`tooling` for `--tooling`), written only when every selected job
 passes, so a failure is retried next time, and with the time the run started, so a file edited while a job runs counts
 next time. Running named jobs never writes it. Without a stamp, everything runs.
-`archived/`, `scratchpads/`, build folders and a report's `sandbox/` and `results/` never count as changed, nor
+`archived/`, `scratchpads/`, build folders, a report's `sandbox/` and `results/`, and `metrics/raw/` and
+`metrics/derived/` (data, such as `claude-metrics`' copies of documents) never count as changed, nor
 does `src/`, except a package that a `src/<package>/...` line of the triggers names (see
 [The trigger file](#the-trigger-file)).
 A selection the runner cannot list is a failure, never an empty run that "passed".

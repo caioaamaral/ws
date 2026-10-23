@@ -118,8 +118,9 @@ package_files() {
 
 changed_files() {
   # Files newer than $since: the workspace's relative to its root (src/ itself counts when packages appear or go,
-  # and a package's files when a trigger names it; a report's sandbox and results/ do not), the workspaces nested in
-  # it left out (the instance holds them all), the tool's as ~ws/<path> (relative to the ws package).
+  # and a package's files when a trigger names it; a report's sandbox and results/ do not, nor metrics/raw/ and
+  # metrics/derived/, which hold data), the workspaces nested in it left out (the instance holds them all), the tool's
+  # as ~ws/<path> (relative to the ws package).
   if [[ ! -e $since ]]; then
     echo '(no stamp: running every job)' >&2
     return 1
@@ -131,7 +132,7 @@ changed_files() {
     nested_dirs+=("${dir#"$root"/}")
   done < <([[ -n $root ]] && ws_list)
   [[ -n $root ]] && (cd "$root" && find . \( -path ./src "${nested[@]}" -o -path ./build -o -path ./install -o -path ./log -o -path ./.autoproj \
-      -o -path ./autoproj -o -path ./archived -o -path ./scratchpads -o -name .git -o -name out \
+      -o -path ./autoproj -o -path ./archived -o -path ./scratchpads -o -path ./metrics/raw -o -path ./metrics/derived -o -name .git -o -name out \
       -o -name node_modules -o -name __pycache__ -o -path './repports/*/sandbox' -o -path './repports/*/results' \) \
       -prune -o -type f -newer "$since" -print | sed 's|^\./||'
    [[ src -nt $since ]] && echo src)

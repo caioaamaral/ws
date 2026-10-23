@@ -30,11 +30,13 @@ done
 echo "   $(ls jobs/*.sh | wc -l) jobs, $lines trigger lines checked"
 
 # The runner in a sandbox: a change list over 128 KiB (MAX_ARG_STRLEN) reaches its job, and a report's sandbox and
-# results/ are not in it. Kept in the environment, such a list made every command fail and the run say "all passed".
+# results/ and metrics/raw/ (claude-metrics' copies) are not in it, while metrics/README.md and docs/metrics/ are.
+# Kept in the environment, such a list made every command fail and the run say "all passed".
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/tool/ci/jobs" "$sandbox/w/.ws" "$sandbox/w/docs" "$sandbox/w/repports/p/r/sandbox" \
-  "$sandbox/w/repports/p/r/results"
+  "$sandbox/w/repports/p/r/results" "$sandbox/w/metrics/raw/docs/docs/a.trailer.md" \
+  "$sandbox/w/docs/metrics"
 cp run "$sandbox/tool/ci/" && ln -s "$WS_TOOL/lib" "$sandbox/tool/lib"
 printf 'docs/*  probe\nrepports/*  probe\n*.md  probe\n' >"$sandbox/tool/ci/triggers"
 printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$CI_DIR/../seen"\n' >"$sandbox/tool/ci/jobs/probe.sh"
@@ -45,17 +47,21 @@ for i in $(seq 2000); do : >"$sandbox/w/docs/a-file-name-long-enough-to-fill-the
 : >"$sandbox/w/repports/p/r/run.sh"
 : >"$sandbox/w/repports/p/r/sandbox/tool.sh"
 : >"$sandbox/w/repports/p/r/results/out.sh"
+: >"$sandbox/w/metrics/raw/docs/docs/a.trailer.md/t-h.md"
+: >"$sandbox/w/metrics/README.md"
+: >"$sandbox/w/docs/metrics/a.md"
 out=$(XDG_STATE_HOME=$sandbox/state "$sandbox/tool/ci/run" -C "$sandbox/w" --since "$sandbox/since" 2>&1)
 size=$(cd "$sandbox/w" && find docs repports -type f | wc -c)
 if ((size <= 131072)); then
   echo "   runner: the sandbox's change list is only $size bytes"; status=1
 elif [[ $out != *'all passed: probe'* ]]; then
   echo "   runner: a change list of $size bytes did not reach its job:"; sed 's/^/     /' <<<"$out"; status=1
-elif [[ $(grep -c '^docs/\|^repports/' "$sandbox/tool/seen") != 2001 ]] || grep -q 'sandbox/\|results/' "$sandbox/tool/seen"; then
-  echo "   runner: the change list holds $(grep -c '^docs/\|^repports/' "$sandbox/tool/seen") of the 2001 files, or a report's sandbox or results/"
+elif [[ $(grep -c '^docs/\|^repports/' "$sandbox/tool/seen") != 2002 ]] || grep -q 'sandbox/\|results/\|^metrics/raw/' "$sandbox/tool/seen" ||
+  ! grep -qx 'metrics/README.md' "$sandbox/tool/seen"; then
+  echo "   runner: the change list holds $(grep -c '^docs/\|^repports/' "$sandbox/tool/seen") of the 2002 files, or a report's sandbox, results/ or metrics/raw/, or lacks metrics/README.md"
   status=1
 else
-  echo "   runner: a change list of $size bytes reached its job, a report's sandbox and results/ left out"
+  echo "   runner: a change list of $size bytes reached its job, a report's sandbox, results/ and metrics/raw/ left out, metrics/README.md kept"
 fi
 
 # The workspace's own triggers: a line of <workspace>/ci/triggers fires, a src/<package>/ line fires on a change
