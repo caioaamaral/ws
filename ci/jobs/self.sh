@@ -110,6 +110,18 @@ else
   echo "   src/cat/a/* searches src/cat/a, not src/cat/b"
 fi
 
+# A file deleted from a package leaves nothing newer: the stamp's list of the package's files finds it.
+w2_stamped() { XDG_STATE_HOME=$sandbox/state-w2 "$sandbox/tool/ci/run" -C "$w2" 2>&1; }
+w2_stamped >/dev/null   # no stamp: every job, then the stamp
+w2_stamped >/dev/null   # nothing changed: the package files listed
+rm "$w2/src/pkg/lib/a.txt"
+out=$(w2_stamped)
+if [[ $out != *'all passed: pkg' ]]; then
+  echo "   runner: a file deleted from src/pkg did not run the job pkg:"; sed 's/^/     /' <<<"$out"; status=1
+else
+  echo "   runner: a file deleted from src/pkg runs the job of src/pkg/*"
+fi
+
 touch "$w2/notes/a.md"
 out=$(w2_run --tooling -C "$w2")
 if [[ $out != *'nothing changed since the last passing run'* ]]; then

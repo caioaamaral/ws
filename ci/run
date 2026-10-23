@@ -101,17 +101,18 @@ if [[ $mode == list ]]; then
   exit 0
 fi
 
-# The files of the package $1 (src/<name>) newer than $since, as src/<name>/<path>: its .git, its build trees and
-# what its git ignores left out, so that building a package is not a change of it.
-package_changes() {
+# The files of the package $1 (src/<name>), as `N src/<name>/<path>` when newer than $since and `O ...` when not: its
+# .git, its build trees and what its git ignores left out, so that building a package is not a change of it.
+package_files() {
   local pkg=$1 prunes=() dir list ignored
   for dir in "${nested_dirs[@]}"; do [[ $dir == "$pkg"/* ]] && prunes+=(-o -path "./${dir#"$pkg"/}"); done
   list=$(cd "$root/$pkg" && find . \( -name .git -o -name out -o -name node_modules -o -name __pycache__ \
-    -o -path ./build -o -path ./install "${prunes[@]}" \) -prune -o -type f -newer "$since" -print | sed 's|^\./||')
+    -o -path ./build -o -path ./install "${prunes[@]}" \) -prune -o -type f -newer "$since" -printf 'N %P\n' \
+    -o -type f -printf 'O %P\n')
   [[ -n $list ]] || return 0
-  ignored=$(git -C "$root/$pkg" check-ignore --stdin <<<"$list" 2>/dev/null)
-  [[ -n $ignored ]] && list=$(grep -vxF -f <(printf '%s\n' "$ignored") <<<"$list")
-  [[ -n $list ]] && sed "s|^|$pkg/|" <<<"$list"
+  ignored=$(cut -c3- <<<"$list" | git -C "$root/$pkg" check-ignore --stdin 2>/dev/null)
+  [[ -n $ignored ]] && list=$(grep -vxF -f <(sed 's/^/N /;p;s/^N /O /' <<<"$ignored") <<<"$list")
+  [[ -n $list ]] && sed "s|^\(.\) |\1 $pkg/|" <<<"$list"
   return 0
 }
 
@@ -164,9 +165,17 @@ changed_files() {
       fi
     done
   fi
-  ((${#packages[@]})) && printf '%s\n' "${packages[@]}" | sort -u | while IFS= read -r dir; do
-    package_changes "$dir"
-  done
+  # A file moved or deleted leaves nothing newer behind: with the stamp, the package files of the last passing run
+  # ($stamp.files) that are gone, and those not there then, count too.
+  if ((${#packages[@]})); then
+    local found
+    found=$(printf '%s\n' "${packages[@]}" | sort -u | while IFS= read -r dir; do package_files "$dir"; done)
+    sed -n 's/^N //p' <<<"$found"
+    if [[ $since == "$stamp" ]]; then
+      sed -n 's/^. //p' <<<"$found" | LC_ALL=C sort -u >"$files_next"
+      [[ -f $stamp.files ]] && LC_ALL=C comm -3 "$stamp.files" "$files_next" | sed 's/^\t//'
+    fi
+  fi
   (cd "$tool" && {
      find . -maxdepth 1 -type f -newer "$since"
      for dir in bin lib scripts ci templates plugins doc; do
@@ -182,7 +191,8 @@ changed_files() {
 # every command the runner starts with "Argument list too long".
 mkdir -p "$state" || exit 1
 changed_list=$(mktemp "$state/changed.XXXXXX") || exit 1
-trap 'rm -f "$changed_list"' EXIT
+files_next=$state/files.$$   # the package files, written by changed_files, for $stamp.files once every job passes
+trap 'rm -f "$changed_list" "$files_next"' EXIT
 declare -A selected=()
 select_all() { for job in "${!job_path[@]}"; do selected[$job]=1; done; }
 case $mode in
@@ -211,6 +221,7 @@ export CHANGED_FILES_FILE=$changed_list
 echo "workspace: ${root:-none, the tooling only} ($name)"
 if ((${#selected[@]} == 0)); then
   echo 'nothing changed since the last passing run'
+  [[ -e $files_next ]] && mv -f "$files_next" "$stamp.files"
   exit 0
 fi
 
@@ -264,5 +275,8 @@ if ((${#failed[@]})); then
   echo "failed: ${failed[*]}"
   exit 1
 fi
-if [[ $mode != named ]]; then touch "$stamp"; fi
+if [[ $mode != named ]]; then
+  touch "$stamp"
+  [[ $mode == changed && -e $files_next ]] && mv -f "$files_next" "$stamp.files"
+fi
 echo "all passed: ${order[*]}"

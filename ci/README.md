@@ -105,10 +105,14 @@ src/renderer/*              renderer
 
 The runner skips `src/` as a whole, so it searches only the folders such lines name: a line's path up to its first
 pattern character (`src/cat/renderer/*` searches `src/cat/renderer`, not the rest of `src/cat`), or, with a pattern
-in the first place, each package it matches (`src/*` searches them all, `src/@(renderer|viewer)/*` those two). A package's file counts as changed by the same rule as the
-others, newer than the stamp, rather than by its git history: an edit not committed yet, a commit and a checkout all
-count, and a file left uncommitted does not run the job again at every run. Its `.git`, `out`, `node_modules`,
-`__pycache__`, `build/`, `install/` and what its git ignores never count, so building a package is not a change of it.
+in the first place, each package it matches (`src/*` searches them all, `src/@(renderer|viewer)/*` those two).
+
+A package's file counts as changed when it is newer than the stamp, like the others, rather than by its git history:
+an edit not committed yet, a commit and a checkout all count, and a file left uncommitted does not run the job again
+at every run. A file moved or deleted leaves nothing newer behind, so the runner also keeps the list of the package
+files of the last passing run next to the stamp (`<stamp>.files`) and counts the files gone since and those new;
+with `--since`, only the newer files count. Its `.git`, `out`, `node_modules`, `__pycache__`, `build/`, `install/`
+and what its git ignores never count, so building a package is not a change of it.
 
 ## Add a job
 
