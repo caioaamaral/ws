@@ -381,7 +381,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`; and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
@@ -570,7 +570,7 @@ ws/                        # this package; ~/ws links bin, lib, scripts, ci, tem
 ├── doc/claude-code.md     # this page
 └── plugins/
     ├── .claude-plugin/marketplace.json   # the ws marketplace
-    ├── ws/                # skills/{wrap-up,amend,presentation,bench,sanity,remaining}/, hooks/{hooks.json,git-gh.py,test-git-gh.sh}
+    ├── ws/                # skills/{wrap-up,amend,presentation,bench,sanity,remaining,overview}/, hooks/{hooks.json,git-gh.py,test-git-gh.sh}
     └── linter/            # skills/{markdown,mermaid}/
 
 <workspace>/
