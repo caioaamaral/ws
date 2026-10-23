@@ -8,6 +8,7 @@
 # session registry with a fake claude (refresh requests, the SessionStart hooks' silence during setups, parallel
 # refresh, the fork notice, Docker-style names from .ws/config).
 # `ws activate <path>` takes the deepest workspace holding the path.
+# `ws ide` opens nothing and exits 2 when the workspace has no .code-workspace.
 set -uo pipefail
 root=${WS_ROOT:-}
 ws=$WS_TOOL/bin/ws
@@ -152,10 +153,12 @@ sb "$ws" exec nope true 2>/dev/null && fail 'ws exec of an unknown workspace'
 # --- ide (dry run: prints the code command) -----------------------------------------------------------------------
 echo '{}' >"$one/one.code-workspace"
 printf '#!/bin/sh\n' >"$sandbox/bin/code" && chmod +x "$sandbox/bin/code"   # a stand-in for VS Code
-out=$(sb WS_IDE_DRY_RUN=1 bash -c '"$0" ide one; "$0" ide two; "$0" ide nope 2>&1; WS_ACTIVE=$1 "$0" ide' "$ws" "$two")
-grep -q "^code $one/one.code-workspace$" <<<"$out" || fail "ws ide opens the .code-workspace ($out)"
-[[ $(grep -c "^code $two$" <<<"$out") == 2 ]] || fail "ws ide falls back to the root; no name: the active one ($out)"
+out=$(sb WS_IDE_DRY_RUN=1 bash -c '"$0" ide one; "$0" ide nope 2>&1; WS_ACTIVE=$1 "$0" ide' "$ws" "$one")
+[[ $(grep -c "^code $one/one.code-workspace$" <<<"$out") == 2 ]] || fail "ws ide opens the .code-workspace; no name: the active one ($out)"
 grep -q "no workspace 'nope'" <<<"$out" || fail 'ws ide of an unknown workspace'
+out=$(sb WS_IDE_DRY_RUN=1 "$ws" ide two 2>&1); code=$?
+[[ $code == 2 && $out == *"no ~/ws/grp/two/two.code-workspace"* && $out != *"code $two"* ]] ||
+  fail "ws ide without the .code-workspace opens nothing, names the file and exits 2 ($code: $out)"
 
 # --- manifest -----------------------------------------------------------------------------------------------------
 pk=$one
