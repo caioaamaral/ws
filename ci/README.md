@@ -96,7 +96,8 @@ comments.
 
 A workspace adds its own lines in `<workspace>/ci/triggers`, in the same format, paths relative to the workspace;
 `ws ci --list` shows them after the tool's, and `--tooling` reads none of them. They are how a workspace runs a
-package's checks on the package's own changes:
+package's checks on the package's own changes, and the only lines that do: a file under `src/` never matches a line
+of the tool's, so the tool's `*.md  markdown` does not lint every document when a package's README changes.
 
 ```text
 src/renderer/*              renderer

@@ -77,7 +77,8 @@ for dir in "${job_dirs[@]}"; do
 done
 
 # The triggers: pairs of (glob, jobs) from the tool's file, then from the workspace's own (<workspace>/ci/triggers,
-# not a ws package's ci/, as for the jobs), comments and blank lines skipped.
+# not a ws package's ci/, as for the jobs), comments and blank lines skipped. The tool's lines end at tool_end: they
+# never match a file under src/, which only the workspace's lines name (the tool's `*.md` is about its docs).
 trigger_files=("$here/triggers")
 [[ -n $root && -f $root/ci/triggers && ! -e $root/ci/run ]] && trigger_files+=("$root/ci/triggers")
 TRIGGERS=()
@@ -87,6 +88,7 @@ for file in "${trigger_files[@]}"; do
     ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
     TRIGGERS+=("$glob" "${rest%%#*}")
   done <"$file"
+  [[ $file == "$here/triggers" ]] && tool_end=${#TRIGGERS[@]}
 done
 
 if [[ $mode == list ]]; then
@@ -160,6 +162,7 @@ case $mode in
       while IFS= read -r file; do
         [[ -z $file ]] && continue
         for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
+          [[ $file == src/* ]] && ((i < tool_end)) && continue
           # shellcheck disable=SC2053
           [[ $file == ${TRIGGERS[i]} ]] && for job in ${TRIGGERS[i + 1]}; do selected[$job]=1; done
         done

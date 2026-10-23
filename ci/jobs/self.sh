@@ -36,7 +36,7 @@ trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/tool/ci/jobs" "$sandbox/w/.ws" "$sandbox/w/docs" "$sandbox/w/repports/p/r/sandbox" \
   "$sandbox/w/repports/p/r/results"
 cp run "$sandbox/tool/ci/" && ln -s "$WS_TOOL/lib" "$sandbox/tool/lib"
-printf 'docs/*  probe\nrepports/*  probe\n' >"$sandbox/tool/ci/triggers"
+printf 'docs/*  probe\nrepports/*  probe\n*.md  probe\n' >"$sandbox/tool/ci/triggers"
 printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$CI_DIR/../seen"\n' >"$sandbox/tool/ci/jobs/probe.sh"
 chmod +x "$sandbox/tool/ci/jobs/probe.sh"
 git config -f "$sandbox/w/.ws/config" workspace.name w
@@ -59,8 +59,8 @@ else
 fi
 
 # The workspace's own triggers: a line of <workspace>/ci/triggers fires, a src/<package>/ line fires on a change
-# inside that package (not in its .git or node_modules; a package no line names is not searched), and --tooling reads
-# neither.
+# inside that package (not in its .git or node_modules; a package no line names is not searched), a line of the tool's
+# (`*.md`) does not fire on a package's file, and --tooling reads neither.
 w2=$sandbox/w2
 mkdir -p "$w2/.ws" "$w2/ci/jobs" "$w2/notes" "$w2/src/pkg/lib" "$w2/src/pkg/.git" "$w2/src/pkg/node_modules" \
   "$w2/src/other"
@@ -70,7 +70,8 @@ for job in note pkg; do
   printf '#!/usr/bin/env bash\ncp "$CHANGED_FILES_FILE" "$WS_ROOT/../seen-%s"\n' "$job" >"$w2/ci/jobs/$job.sh"
   chmod +x "$w2/ci/jobs/$job.sh"
 done
-for file in notes/a.md src/pkg/lib/a.txt src/pkg/.git/HEAD src/pkg/node_modules/x.js src/other/b.txt; do
+for file in notes/a.md src/pkg/lib/a.txt src/pkg/lib/README.md src/pkg/.git/HEAD src/pkg/node_modules/x.js \
+  src/other/b.txt; do
   : >"$w2/$file"
 done
 find "$w2" -exec touch -d '2 hours ago' {} +
@@ -78,22 +79,25 @@ w2_run() { XDG_STATE_HOME=$sandbox/state "$sandbox/tool/ci/run" "$@" --since "$s
 
 touch "$w2/notes/a.md"
 out=$(w2_run -C "$w2")
-if [[ $out != *'all passed: note' ]]; then
-  echo "   runner: a change in notes/ did not run only the workspace's job note:"; sed 's/^/     /' <<<"$out"; status=1
+if [[ $out != *'all passed: note probe' ]]; then
+  echo "   runner: a change in notes/a.md did not run just the jobs note and probe:"; sed 's/^/     /' <<<"$out"
+  status=1
 else
-  echo "   runner: a line of the workspace's ci/triggers runs its job"
+  echo "   runner: a line of the workspace's ci/triggers runs its job, next to the tool's"
 fi
 
 touch -d '2 hours ago' "$w2/notes/a.md"
-touch "$w2/src/pkg/lib/a.txt" "$w2/src/pkg/.git/HEAD" "$w2/src/pkg/node_modules/x.js" "$w2/src/other/b.txt"
+touch "$w2/src/pkg/lib/a.txt" "$w2/src/pkg/lib/README.md" "$w2/src/pkg/.git/HEAD" "$w2/src/pkg/node_modules/x.js" \
+  "$w2/src/other/b.txt"
 out=$(w2_run -C "$w2")
 if [[ $out != *'all passed: pkg' ]]; then
   echo "   runner: a change in src/pkg did not run only the job pkg:"; sed 's/^/     /' <<<"$out"; status=1
-elif [[ $(grep '^src/' "$sandbox/seen-pkg") != src/pkg/lib/a.txt ]]; then
-  echo "   runner: the change list under src/ is not just src/pkg/lib/a.txt:"; sed 's/^/     /' "$sandbox/seen-pkg"
-  status=1
+elif [[ $(grep '^src/' "$sandbox/seen-pkg" | LC_ALL=C sort | paste -sd ' ') != 'src/pkg/lib/README.md src/pkg/lib/a.txt' ]]; then
+  echo "   runner: the change list under src/ is not just src/pkg/lib/a.txt and README.md:"
+  sed 's/^/     /' "$sandbox/seen-pkg"; status=1
 else
-  echo "   runner: a change inside src/pkg runs the job of src/pkg/*, its .git, node_modules and src/other left out"
+  echo "   runner: a change inside src/pkg runs the job of src/pkg/* alone (not the tool's *.md), its .git,"
+  echo "   node_modules and src/other left out"
 fi
 
 touch "$w2/notes/a.md"
