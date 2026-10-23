@@ -10,6 +10,12 @@ and the project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.
 Unreleased
 ==========
 
+Changed
+-------
+
+- The skill ``ws:bench``: every report's ``run.sh`` starts under ``capsule``, in the background and watched, and runs
+  in phases, a smoke phase first, printing capsule's progress lines.
+
 Fixed
 -----
 

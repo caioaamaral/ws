@@ -17,7 +17,7 @@ compares tools it must unpack has a sandbox; one that measures what is already i
 | --- | --- |
 | `README.md` | the question, what is measured, results, findings, limits, reproduce (see step 5) |
 | `setup.sh` | builds the sandbox, when the run needs tools the machine lacks |
-| `run.sh` | runs the cases; `run.sh <case>...` runs only those, no argument runs all |
+| `run.sh` | runs the cases in phases, a smoke phase first, printing capsule's progress lines; `run.sh --smoke` runs the smoke phase alone, `run.sh <case>...` runs only those, no argument runs all; always started under `capsule` (step 2) |
 | `results/<stamp>/` | `results.jsonl` (one line per case) and a folder per case with its raw files (logs, captures, CSVs) |
 | `sandbox/` | made by `setup.sh`; not committed, `rm -rf` removes it |
 
@@ -27,9 +27,30 @@ the conclusion; the report holds the numbers.
 ## 2. Tools: the sandbox
 
 Follow the skill `caioaamaral:sandbox` for unpacking tools (`setup.sh`, `sandbox/env.sh`) and isolating the run
-(`run.sh` re-executing itself under `bwrap`, with the layers the run needs). Never `apt install`, `pip install` into
-the system or `npm -g`; language packages go in the report folder (a `node_modules/`, a venv). Docker or a VM only
-when the user asks. A tool that would need root or a system change: stop and ask.
+(the layers the run needs). Never `apt install`, `pip install` into the system or `npm -g`; language packages go in
+the report folder (a `node_modules/`, a venv). Docker or a VM only when the user asks. A tool that would need root or
+a system change: stop and ask.
+
+Every run starts under [capsule](https://github.com/caioaamaral/capsule), in the background, and is watched with
+`Monitor`: `capsule [--mem <size>] [--fence <layers>] [--display none] --log results/<stamp>.capsule.log ./run.sh`.
+capsule caps the run's memory, puts it in `bwrap` with the layers asked, keeps the full log (with `--log`, next to
+the results instead of the report folder's top; `mkdir -p results` first, capsule does not make the folder) and lets only its progress lines reach the agent. So `run.sh` runs in
+phases and prints those lines, with the `phase` snippet of `caioaamaral:sandbox` ("Phases and progress lines"):
+
+- **Smoke first:** `run.sh --smoke` runs phase 1 alone, one case of one variant, and stops; read its
+  `PHASE 1 smoke DONE` line and its record, then start the full run. To stop a run that went wrong, `touch` the stop
+  file the `START` line names (`run.sh` checks it between cases as `$CAPSULE_STOP`, set only inside the run).
+- **One `CASE <name> <key>=<value>...` line per case:** the same pairs as its line in `results.jsonl` (step 3).
+- **An `ALERT <what>` line** for a failed case or a broken check of step 4, so the watcher hears it at once.
+
+`--display none` takes `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY` out of the run, and `--fence tmp` hides
+`/tmp/.X11-unix`, so the window check of step 4 gets the user's display from variables set before capsule:
+`BENCH_USER_DISPLAY="$DISPLAY" BENCH_USER_XAUTHORITY="$XAUTHORITY" capsule ...`; it reaches the X server through its
+abstract socket. With `--fence net=none` that socket is out of reach too: check the windows before and after the run,
+outside it.
+
+A hook from the user's dotfiles refuses a `run.sh`, or a build under `repports/` or `scratchpads/`, started without
+capsule or in the foreground.
 
 ## 3. Cases
 
@@ -70,7 +91,7 @@ development go away before the report is done.
 | Results | the stamp, the machine (OS, CPU, GPU, driver), one table, one row per case; a chart only when the table hides the shape (`dataviz`), drawn by a script in the folder from `results.jsonl` |
 | Findings | what the numbers mean for the question, each in bold first, then the evidence |
 | Limits | what is not measured, proxies, one machine, one run, cases rerun alone |
-| Reproduce | `./setup.sh` once (its size), `./run.sh [<case>...]`, where results land |
+| Reproduce | `./setup.sh` once (its size), the exact `capsule` command the run used (its `--mem`, `--fence` and `--display`), then `./run.sh [<case>...]`, where results land |
 
 Lint it (`linter:markdown`).
 
