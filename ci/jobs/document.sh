@@ -2,8 +2,9 @@
 # ws document, in a sandbox WS_HOME with a workspace and the instance: mv moves a folder and a file with every link to
 # it rewritten (relative, reference, home-relative), leaves code and the packages alone, keeps the moved file's own
 # links, moves with git mv, and to <name>.trailer.md runs mdtrack init (refused without mdtrack); the git setup that
-# `ws bootstrap` runs sets the merge and diff drivers once; lint-markdown reads a trackable file through mdtrailer cat.
-# mdtrack and mdtrailer are small fakes here, so the checks need neither installed.
+# `ws bootstrap` runs sets the merge and diff drivers once; lint-markdown reads a trackable file through mdtrailer cat;
+# write gives each document its row in the workspace's table of documents, and mv takes the row along.
+# mdquill, mdtrack and mdtrailer are small fakes here, so the checks need none installed.
 set -uo pipefail
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
@@ -30,19 +31,26 @@ case $1 in
 esac
 EOF
 printf '#!/usr/bin/env bash\n[[ $1 == cat ]] && exec mdtrack cat "$2"\nexit 2\n' >"$tools/mdtrailer"
-# mdquill: kinds are the folders of the instance's scope (--json with their extends), write needs MDQUILL_VIA and
-# writes the frontmatter and title.
+# mdquill: kinds are the folders of the instance's scope (--json with their extends), write needs MDQUILL_VIA,
+# writes the frontmatter and title and adds the row (kind, then path) to the table of the scope --scope names;
+# retrack moves a row's path, or says the file has none.
 cat >"$tools/mdquill" <<'EOF'
 #!/usr/bin/env bash
 scope=$HOME/ws/.ws/mdquill
 case $1 in
+  retrack) table=$(awk -F '\t' -v p="$2" '$2 == p { print FILENAME; exit }' $(find "$HOME" -name documents.tsv) /dev/null)
+           [[ -n $table ]] || { echo "mdquill: $2 has no row in its scopes' tables" >&2; exit 1; }
+           awk -v old="$2" -v new="$3" -F '\t' -v OFS='\t' '$2 == old { $2 = new } 1' "$table" >"$table.new" &&
+             mv "$table.new" "$table" ;;
   kinds) if [[ -z ${2:-} || $2 == --scopes ]]; then echo 'kind state scope'; ls "$scope/kinds"
          elif [[ -d $scope/kinds/$2 ]]; then
            base=$(sed -n 's/^extends: //p' "$scope/kinds/$2/kind.yaml" 2>/dev/null)
            echo "{\"kind\": \"$2\", \"extends\": [${base:+\"$base\"}]}"
          else echo "mdquill: $2 is not a kind here" >&2; exit 2; fi ;;
   write) [[ ${MDQUILL_VIA:-} == 'ws document write' ]] || exit 1
-         printf -- '---\nkind: %s\n---\n\n# %s\n' "$2" "$4" >"$3"; printf 'wrote %s\n\nvoice: %s\n' "$3" "$2" ;;
+         [[ $5 == --scope && -d $6 ]] || { echo "mdquill: no --scope folder: $*" >&2; exit 1; }
+         printf -- '---\nkind: %s\n---\n\n# %s\n' "$2" "$4" >"$3"; printf '%s\t%s\n' "$2" "$3" >>"$6/documents.tsv"
+         printf 'wrote %s\n\nvoice: %s\n' "$3" "$2" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -159,5 +167,15 @@ write issue slow-grip --package arm >/dev/null && write issue loose-grip --packa
   fail "write: issues numbered in turn: $(ls "$w/issues/arm" 2>&1)"
 run $without env WS_TARGET="$w" "${document[@]}" write issue x --package arm >/dev/null 2>&1 && fail 'write without mdquill is refused'
 
-((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds) checked"
+# The table of documents: each written document's row in the workspace's own scope, the trackable one under its
+# final name; mv takes a row along.
+rows=$w/.ws/mdquill/documents.tsv
+grep -qxF "check	$r/report-reach.trailer.md" "$rows" && grep -qxF "issue	$w/issues/arm/0001-slow-grip.md" "$rows" ||
+  fail "write adds each row to the workspace's table: $(cat "$rows" 2>&1)"
+run $with "${document[@]}" mv "$w/issues/arm/0001-slow-grip.md" "$w/archived/issues/arm/" >/dev/null ||
+  fail 'mv a document with a row'
+grep -qxF "issue	$w/archived/issues/arm/0001-slow-grip.md" "$rows" && ! grep -qF '	'"$w/issues/arm/0001" "$rows" ||
+  fail "mv takes the row along: $(cat "$rows")"
+
+((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds), the table checked"
 exit $status

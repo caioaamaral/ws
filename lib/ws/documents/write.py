@@ -4,8 +4,10 @@ A role (`[role "<name>"]`, read through `ws.roles`) gives the path, with `<packa
 free one) and `<branch>` filled in, the kind, the shape (one file, or a folder copied from the role's template) and
 whether its document is trackable. Each file whose frontmatter names a kind is written by `mdquill write`
 (`MDQUILL_VIA=ws document write`), the role's own kind replaced by `--kind`, which must extend it; the others are
-copied, `{{name}}` filled in. A trackable file gets `mdtrack init`. `plan` checks every kind before anything is made;
-`apply` makes the files and returns mdquill's guidelines for the kinds written.
+copied, `{{name}}` filled in. Each file mdquill writes gets its row in the workspace's table of documents
+(`ws.documents.table`), and keeps it through `mdtrack init`, which makes a trackable file `<name>.trailer.md`. `plan`
+checks every kind before anything is made; `apply` makes the files and returns mdquill's guidelines for the kinds
+written.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import INSTALL, DocumentError
+from . import INSTALL, DocumentError, table
 from .markdown import SUFFIX
 from ..context import Context
 from ..roles import Roles
@@ -29,23 +31,26 @@ COPIED_AS_TEXT = ('.md', '.sh', '.txt', '')
 
 
 class Mdquill:
-    """mdquill as one workspace sees it: run in a folder, with the scopes of the lookup policy."""
+    """mdquill as one workspace sees it: run in a folder, with the scopes of the lookup policy, the workspace's rows
+    in its own table."""
 
     def __init__(self, context: Context, workspace: Workspace, roles: Roles):
         self.environ = dict(context.environ, MDQUILL_VIA=VIA)
+        self.table = table.scope(workspace.root)
         self.scopes = self._scopes(context, workspace, roles)
 
     @staticmethod
     def _scopes(context: Context, workspace: Workspace, roles: Roles) -> list[Path] | None:
         """None to let mdquill walk up from the document (inner-first, the instance read: the walk finds the
-        workspace's .ws/mdquill, then the instance's); else the scopes in the lookup order, each that exists."""
+        workspace's .ws/mdquill, then the instance's); else the scopes in the lookup order, each that exists, and the
+        workspace's own, which `apply` makes before its first row."""
         isolated = workspace.isolated
         order = roles.lookup('order')
         if order == 'inner-first' and not isolated:
             return None
-        inner, outer = workspace.root / '.ws' / 'mdquill', context.home / '.ws' / 'mdquill'
+        inner, outer = table.scope(workspace.root), table.scope(context.home)
         found = [inner] if isolated else [outer, inner] if order == 'instance-first' else [inner, outer]
-        return [scope for scope in found if scope.is_dir()]
+        return [scope for scope in found if scope == inner or scope.is_dir()]
 
     def run(self, args: list[str], cwd: Path) -> subprocess.CompletedProcess:
         extra = ['--scopes', ':'.join(map(str, self.scopes))] if self.scopes is not None else []
@@ -147,6 +152,10 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
     title = title or name.replace('-', ' ')
     doc_kind_default = kind or role_kind
     mdquill = Mdquill(context, workspace, roles)
+    if mdquill.scopes is None and not table.looked_for(context):
+        raise DocumentError(f'mdquill does not look for {table.MDQUILL_DIR} folders, where each workspace keeps its '
+                            f'table of documents ([lookup] dirs in {context.shown(table.user_config(context))}): '
+                            'run ws bootstrap, which adds it')
     cwd = existing_parent(dest.parent)
 
     items = []
@@ -189,6 +198,8 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
 def apply(written: Written, shown=str) -> list[str]:
     """Make every file; returns mdquill's guidelines for the kinds written, once each."""
     voices = []
+    if any(item.kind for item in written.items):
+        written.mdquill.table.mkdir(parents=True, exist_ok=True)
     for item in written.items:
         path = written.path(item)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,7 +210,10 @@ def apply(written: Written, shown=str) -> list[str]:
             else:
                 shutil.copy2(item.source, path)
             continue
-        out = written.mdquill.run(['write', item.kind, str(path), item.title], existing_parent(path.parent))
+        out = written.mdquill.run(['write', item.kind, str(path), item.title, '--scope', str(written.mdquill.table)],
+                                  existing_parent(path.parent))
+        if table.older(out):
+            raise DocumentError(table.OLDER)
         if out.returncode:
             raise DocumentError(f'mdquill write {item.kind} {shown(path)}: {out.stderr.strip() or out.stdout.strip()}')
         voices.append('\n'.join(line for line in out.stdout.strip().split('\n') if not line.startswith('wrote ')).strip())
@@ -207,4 +221,8 @@ def apply(written: Written, shown=str) -> list[str]:
             init = subprocess.run(['mdtrack', 'init', str(path)], capture_output=True, text=True)
             if init.returncode:
                 raise DocumentError(f'mdtrack init {shown(path)}: {init.stderr.strip()}')
+            final = written.final(item)
+            out = written.mdquill.run(['retrack', str(path), str(final)], final.parent)
+            if out.returncode:
+                raise DocumentError(f'mdquill retrack {shown(path)} {shown(final)}: {out.stderr.strip()}')
     return list(dict.fromkeys(voice for voice in voices if voice))

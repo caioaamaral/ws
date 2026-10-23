@@ -2,8 +2,9 @@
 
 `plan` reads everything first, against the files' present places: the files that link to the document, and the moved
 files' own relative links, which must keep their targets. `apply` then moves (with `git mv` for a file git tracks in
-the same repository), writes the rewritten files and, for a move to `<name>.trailer.md`, runs `mdtrack init`. A
-trackable file whose links changed needs a round (`mdtrack commit`): `Move.rounds` lists them.
+the same repository), writes the rewritten files and, for a move to `<name>.trailer.md`, runs `mdtrack init`; each
+moved document takes its row in mdquill's table along (`ws.documents.table`). A trackable file whose links changed
+needs a round (`mdtrack commit`): `Move.rounds` lists them.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import INSTALL, DocumentError
+from . import INSTALL, DocumentError, table
 from .markdown import SUFFIX, map_links, resolve, split_trailer, walk, write_target
 from ..context import Context
 
@@ -113,7 +114,8 @@ def _move_file(old: Path, new: Path) -> None:
         shutil.move(str(old), str(new))
 
 
-def apply(move: Move) -> None:
+def apply(context: Context, move: Move) -> list[str]:
+    """Move, rewrite and make trackable; returns what mdquill could not do for a moved document's row."""
     _move_file(move.old, move.step)
     for path, (_, result) in move.edits.items():
         if moved(path, move.old, move.new) is not None:
@@ -125,3 +127,16 @@ def apply(move: Move) -> None:
                                 f'{move.step.name})')
     for path in move.others:
         path.write_text(move.edits[path][1])
+    if move.new.is_file():
+        pairs = [(move.old, move.new)]
+    else:
+        pairs = [(move.old / path.relative_to(move.new), path) for path in sorted(move.new.rglob('*.md'))
+                 if not any(part.startswith('.') for part in path.relative_to(move.new).parts)]
+    problems = []
+    for old, new in pairs:
+        problem = table.follow(context, old, new)
+        if problem and problem not in problems:
+            problems.append(problem)
+        if problem == table.OLDER:
+            break
+    return problems

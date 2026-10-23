@@ -103,7 +103,8 @@ before it makes anything. `mv` rewrites links, which needs a real parser of mark
 (`ws.documents.markdown`), and it reads every markdown file of the instance (found through `grep` first, so a large
 workspace costs little). It plans every
 change against the files' present places, then moves, then writes, so a link is always resolved before its target
-moves.
+moves. `write` puts each document's row in mdquill's table of documents in its workspace's own scope,
+`.ws/mdquill/` (`ws.documents.table`), and `mv` tells mdquill where the file went.
 
 `ws activate` starts a child bash with a generated rc file (the user's `~/.bashrc`, then the workspace's `env.sh`,
 then the exports and `wcd`), so leaving the shell undoes everything: no deactivation code is needed.

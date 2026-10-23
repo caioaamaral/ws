@@ -19,6 +19,12 @@ Changed
 Fixed
 -----
 
+- ``ws document`` keeps mdquill's table of documents: ``write`` gives each document its row in the workspace's own
+  table (``<workspace>/.ws/mdquill/documents.tsv``, the folder made when missing) instead of the user's, and keeps a
+  trackable file's row through ``mdtrack init``; ``mv`` takes a document's row along in the table that holds it
+  (``mdquill retrack``), or into the new workspace's table, with a new id, when that table does not cover the new
+  place, and exits 1 when a row could not follow. ``write`` refuses before making anything when mdquill does not
+  look for ``.ws/mdquill`` folders (``ws bootstrap`` sets that), and both say when mdquill is too old for the table.
 - ``ws ide`` opened the workspace's root folder when its ``<name>.code-workspace`` was missing, which left out the
   file's settings (VS Code then watched every folder, ``files.watcherExclude`` not applied). It now opens nothing,
   exits 2, and names the file and a ``.code-workspace`` its root has under another name, or else the template

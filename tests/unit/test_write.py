@@ -13,11 +13,19 @@ ROLES = ('[role "plan"]\n\tpath = plans/<package>/<name>/\n\tkind = plan\n\tshap
          '[role "note"]\n\tpath = notes/<name>.md\n\tkind = note\n\ttrack = true\n')
 KINDS = {'plan': [], 'worklist': [], 'issue': [], 'bug': ['issue'], 'note': []}
 FAKE_MDQUILL = f'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, pathlib, sys
 kinds = {json.dumps(KINDS)}
 args = [a for a in sys.argv[1:]]
+given = None
 if '--scopes' in args:
+    given = args[args.index('--scopes') + 1]
     del args[args.index('--scopes'):args.index('--scopes') + 2]
+scope = None
+if '--scope' in args:
+    scope = args[args.index('--scope') + 1]
+    del args[args.index('--scope'):args.index('--scope') + 2]
+    if given and scope not in given.split(':'):
+        sys.exit(print(f'mdquill: {{scope}} is not a scope of the document', file=sys.stderr) or 1)
 if args[0] == 'kinds' and len(args) > 1:
     if args[1] not in kinds:
         sys.exit(1)
@@ -27,7 +35,14 @@ elif args[0] == 'kinds':
 elif args[0] == 'write':
     assert os.environ['MDQUILL_VIA'] == 'ws document write'
     open(args[2], 'w').write(f'---\\nkind: {{args[1]}}\\n---\\n\\n# {{args[3]}}\\n')
+    assert os.path.isdir(scope), scope
+    open(os.path.join(scope, 'documents.tsv'), 'a').write(f'{{args[1]}}\\t{{args[2]}}\\n')
     print(f'wrote {{args[2]}}'); print(f'voice of {{args[1]}}')
+elif args[0] == 'retrack':
+    old, new = args[1:]
+    table = next(folder / '.ws' / 'mdquill' / 'documents.tsv' for folder in pathlib.Path(new).parents
+                 if (folder / '.ws' / 'mdquill' / 'documents.tsv').is_file())
+    table.write_text(table.read_text().replace(f'\\t{{old}}\\n', f'\\t{{new}}\\n'))
 '''
 FAKE_MDTRACK = '#!/bin/sh\n[ "$1" = init ] && mv "$2" "${2%.md}.trailer.md"\n'
 
@@ -44,8 +59,16 @@ def tools(tmp_path, monkeypatch):
     return path
 
 
+def mdquill_dirs(instance, dirs='.mdquill .ws/mdquill'):
+    """mdquill's user config, its [lookup] dirs as ws bootstrap sets them."""
+    config = instance.home / '.config' / 'mdquill' / 'config'
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f'[lookup]\n\tdirs = {dirs}\n')
+
+
 @pytest.fixture
 def workspace(instance):
+    mdquill_dirs(instance)
     config = instance.ws / '.ws' / 'config'
     config.write_text(config.read_text() + ROLES)
     template = instance.ws / 'templates' / 'plan'
@@ -147,3 +170,38 @@ def describe_apply():
         assert (folder / 'run.sh').read_text() == 'echo faster\n' and (folder / 'run.sh').stat().st_mode & 0o100
         assert '# faster: the plan' in (folder / 'faster.trailer.md').read_text()
         assert voices == ['voice of worklist', 'voice of plan']  # the template's files in sorted order
+
+
+def describe_the_table():
+    def it_gives_each_written_file_its_row_in_the_workspaces_own_table(instance, workspace, tools):
+        assert not (instance.renderer / '.ws' / 'mdquill').exists()
+        apply(plan(instance.context(PATH=tools), workspace, 'plan', 'faster', package='ws'))
+        folder = instance.renderer / 'plans' / 'ws' / 'faster'
+        assert (instance.renderer / '.ws' / 'mdquill' / 'documents.tsv').read_text().splitlines() == [
+            f'worklist\t{folder / "todo.md"}', f'plan\t{folder / "faster.trailer.md"}']  # sorted, as written
+
+    def it_keeps_a_trackable_files_row_under_its_final_name(instance, workspace, tools):
+        apply(plan(instance.context(PATH=tools), workspace, 'note', 'idea'))
+        assert (instance.renderer / '.ws' / 'mdquill' / 'documents.tsv').read_text() == \
+            f'note\t{instance.renderer / "notes" / "idea.trailer.md"}\n'
+
+    def it_names_the_workspaces_own_scope_before_its_folder_exists(instance, workspace, tools):
+        config = instance.ws / '.ws' / 'config'
+        config.write_text(config.read_text() + '[lookup]\n\torder = instance-first\n')
+        (instance.ws / '.ws' / 'mdquill').mkdir(parents=True)
+        assert not (workspace.root / '.ws' / 'mdquill').exists()
+        apply(plan(instance.context(PATH=tools), workspace, 'issue', 'slow', package='ws'))
+        assert (workspace.root / '.ws' / 'mdquill' / 'documents.tsv').read_text() == \
+            f'issue\t{workspace.root / "issues" / "ws" / "0001-slow.md"}\n'
+
+    def it_refuses_when_mdquill_does_not_look_for_a_workspaces_scope(instance, workspace, tools):
+        mdquill_dirs(instance, '.mdquill')
+        with pytest.raises(DocumentError, match=r'mdquill does not look for \.ws/mdquill folders.*run ws bootstrap'):
+            plan(instance.context(PATH=tools), workspace, 'issue', 'slow', package='ws')
+
+    def it_says_when_mdquill_is_too_old_for_the_table(instance, workspace, tools, tmp_path):
+        written = plan(instance.context(PATH=tools), workspace, 'issue', 'slow', package='ws')
+        old = tmp_path / 'tools' / 'mdquill'
+        old.write_text("#!/bin/sh\necho \"mdquill: error: unrecognized arguments: --scope\" >&2; exit 2\n")
+        with pytest.raises(DocumentError, match='mdquill is older than ws needs'):
+            apply(written)

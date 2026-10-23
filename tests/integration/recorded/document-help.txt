@@ -6,8 +6,9 @@ instance's and the workspace's .ws/config): at the role's path, <package>, <name
 and <branch> filled in; one file, or a folder copied from the role's template. Each file whose frontmatter names a
 kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own kind replaced by --kind, which
 must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
-a trackable file role) gets `mdtrack init`. Every kind is checked before anything is made. mdquill's guidelines
-for the kinds written are printed at the end.
+a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its row in the workspace's table of
+documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before anything is made. mdquill's
+guidelines for the kinds written are printed at the end.
 
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
@@ -15,7 +16,10 @@ the instance (WS_HOME), and the links of the moved files themselves. Paths are r
 since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside
 it. A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file
 git tracks moves with `git mv`. Links in a trackable file's trailer are left alone, and a trackable file whose
-links changed needs a round (`mdtrack commit`), listed at the end. Not searched: the packages (<workspace>/src/),
-which never link to workspace documents, and the scratchpads.
+links changed needs a round (`mdtrack commit`), listed at the end. A moved document's row in mdquill's table
+follows it in the table that holds it (`mdquill retrack`); when that table does not cover the new place, the row
+moves to the new workspace's table, with a new id. mv exits 1 when a row could not follow; without mdquill
+installed, the rows are left as they are. Not searched: the packages (<workspace>/src/), which never link to
+workspace documents, and the scratchpads.
 
 -n, --dry-run: print what would change, change nothing.
