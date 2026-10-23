@@ -10,6 +10,13 @@ and the project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.
 Unreleased
 ==========
 
+Added
+-----
+
+- ``session-eval.py``: a case with ``document = <path>`` grades the file the session wrote there, relative to the
+  workspace copy, instead of its final reply; the file is kept as ``document.md`` next to ``reply.txt``. A run that
+  wrote no file fails every check and is marked ``"document": "missing"``.
+
 Changed
 -------
 

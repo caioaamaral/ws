@@ -25,7 +25,9 @@ A suite is a folder:
                            only a workspace is what a fresh session of that workspace loads today.
   cases/<name>/prompt.md   the first (and only) message
   cases/<name>/case.conf   [case] setups = <glob>... (default *), runs = N (default 3), max-turns = N (default 20),
-                           tools = <list> (passed to --tools; empty for none);
+                           tools = <list> (passed to --tools; empty for none), document = <path> (the file the
+                           session writes, inside the workspace copy: kept as document.md and graded instead of
+                           the final reply; missing, the run fails every check and is marked "document": "missing");
                            one [check "<name>"] section per check, with one of:
                              judge = <yes/no question>  asked to the judge model (sonnet) about the final reply
                              rate = <question>          the same, answered 1 to 5 (scored 0 to 1)
@@ -515,6 +517,9 @@ class Case:
         self.runs = int(git_config(conf, 'case.runs') or 3)
         self.max_turns = int(git_config(conf, 'case.max-turns') or 20)
         self.tools = git_config(conf, 'case.tools')
+        self.document = git_config(conf, 'case.document')
+        if self.document and (Path(self.document).is_absolute() or '..' in Path(self.document).parts):
+            sys.exit(f'{conf}: document = {self.document}: give a path inside the workspace copy')
         self.checks = {name: options[0] for name, options in sections(conf, 'check').items()}
 
     def applies(self, setup):
@@ -638,8 +643,17 @@ def grade_all(out, jobs):
     lock, totals = threading.Lock(), [0.0, 0, 0]
 
     def one(record):
-        info = read_stream(out / 'runs' / record['setup'] / record['case'] / str(record['run']) / 'stream.jsonl')
-        record['checks'], record['score'], cost, calls, writes = grade(cases[record['case']], info)
+        folder = out / 'runs' / record['setup'] / record['case'] / str(record['run'])
+        info = read_stream(folder / 'stream.jsonl')
+        case = cases[record['case']]
+        if case.document and not (folder / 'document.md').is_file():   # nothing written: every check fails
+            record['document'] = 'missing'
+            record['checks'], record['score'], cost, calls, writes = {name: False for name in case.checks}, 0.0, 0, 0, 0
+        else:
+            if case.document:   # the written file is graded, not the reply
+                info['reply'] = (folder / 'document.md').read_text(errors='replace')
+                record.pop('document', None)
+            record['checks'], record['score'], cost, calls, writes = grade(case, info)
         record['judge_cost_usd'], record['judge_calls'] = round(cost, 4), calls
         with lock:
             totals[0] += cost
@@ -988,6 +1002,8 @@ class Runner:
             info['usage'] = {'output_tokens': totals['out'], 'input_tokens': totals['in']}
         (folder / 'reply.txt').write_text(info['reply'] + '\n')
         store_transcript(folder / 'stream.jsonl', self.out.parent)
+        if case.document and (copy / case.document).is_file():
+            shutil.copy2(copy / case.document, folder / 'document.md')
         record = {'setup': setup.name, 'case': case.name, 'run': number, 'reference': self.state.name,
                   'model': model or 'default',
                   'score': None, 'checks': {}, 'start_tokens': info['start_tokens'],   # graded after all sessions

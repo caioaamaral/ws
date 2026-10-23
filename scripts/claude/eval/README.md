@@ -90,6 +90,10 @@ and `case.conf`:
 Checks: `reply` and `reply-not` (a regex on the reply), `tool` and `tool-not` (a regex on any tool call, written
 `<Tool> <input JSON>`), `skill` (the session used that skill), `judge` (a yes or no question to the judge model about
 the reply), `rate` (the same question answered 1 to 5, scored 0 to 1). The score of a run is the mean of its checks.
+A case with `document = <path>` (relative to the workspace copy, and inside it) grades the file the session wrote
+there instead of its reply: the file is kept as `document.md` next to `reply.txt`. A run that wrote no file fails
+every check, scores 0 and is marked `"document": "missing"` in `results.jsonl`, with no judge call. The session
+needs write permission for the file, from a setup's `settings`.
 
 Which check for what: a fact that must appear is a regex (a model misses facts that are there); a quality is a
 `rate`, not a `judge` (yes or no questions like "is every term defined?" get "no" for almost any text, so they do not
