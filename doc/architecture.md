@@ -35,7 +35,7 @@ The tool and the workspaces live in different places, and the code keeps them ap
   link resolved (`readlink -f`), so it is the clone, wherever it is. Code paths (`bin/`, `lib/`, `scripts/`, `ci/`,
   `templates/`, `plugins/`) are built from it.
 - **`WS_HOME`:** where the workspaces are, `~/ws` unless set. The search for workspaces starts there, and the tool's
-  own data next to them (the skills' reports in `experiments/`) goes there.
+  own data next to them (`ws:sanity`'s reports in `reports/`, the whiteboards) goes there.
 
 `~/ws` holds links into the package (`bin`, `lib`, `scripts`, `ci`, `templates`, `doc`, `.claude/plugins`). They exist for
 the paths written down elsewhere: the marketplace path in every workspace's

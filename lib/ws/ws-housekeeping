@@ -5,10 +5,12 @@
 # Checks: packages/ against .ws/manifest, markdown links and anchors, the kind indexes (issues/, prs/, plans/,
 # docs/adr/) list every file, COLCON_IGNORE in the workspace folders (kinds autoproj and unreal-dev; packages has no colcon),
 # env.sh newer than the buildconf (autoproj), PR drafts whose PR is posted (gh), the instance's files left out of an
-# isolated workspace's sessions (claudeMdExcludes), and lists the handoffs, the entrypoints waiting for a refresh and
-# the stale sessions. Without --check it runs `ws manifest sync`, creates the missing COLCON_IGNORE files and writes
-# claudeMdExcludes; everything else is reported with the command that fixes it. --check changes nothing and exits 1
-# when something is wrong. --no-gh skips the PR lookups (network).
+# isolated workspace's sessions (claudeMdExcludes), the instance's links to every workspace's documents, reports and
+# metrics with the topics' packages: lists (lib/ws/links.py; in a workspace, only whether the root is behind), the
+# closed requests past the kept days, and lists the handoffs, the entrypoints waiting for a refresh and the stale
+# sessions. Without --check it runs `ws manifest sync`, creates the missing COLCON_IGNORE files, writes
+# claudeMdExcludes, makes the missing links and deletes the old closed requests; everything else is reported with the
+# command that fixes it. --check changes nothing and exits 1 when something is wrong. --no-gh skips the PR lookups.
 
 set -euo pipefail
 
@@ -19,7 +21,7 @@ source "$lib/common.sh"
 check=0 gh=1
 for arg in "$@"; do
   case $arg in
-    -h|--help) sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) check=1 ;;
     --no-gh) gh=0 ;;
     *) echo "ws housekeeping: unknown argument '$arg' (--check, --no-gh)" >&2; exit 2 ;;
@@ -154,6 +156,34 @@ PY
   esac
 fi
 
+# --- the instance's links ----------------------------------------------------------------------------------------
+# The step lib/ws/links.py: on the instance it makes the links and checks the packages: lists; in a workspace it only
+# says whether the root is behind, since a workspace's run writes nothing outside its folder.
+[[ $kind == instance ]] || section "the instance's links to this workspace"
+while IFS=$'\t' read -r tag text; do
+  case $tag in
+    section) section "$text" ;;
+    ok) ok "$text" ;;
+    made) fixed "made $text" ;;
+    note) note "$text" ;;
+    problem) problem "$text" ;;
+  esac
+done < <(python3 "$lib/links.py" $( ((check)) && echo --check) --home "$([[ $kind == instance ]] && echo "$root" || echo "$WS_HOME")" "$root" 2>&1 ||
+  echo $'problem\tlib/ws/links.py failed')
+
+# --- closed requests ----------------------------------------------------------------------------------------------
+# Writing a request prunes the old closed ones; this pass does it for a session that gets no new request.
+if [[ -d $root/.ws/agents/requests ]]; then
+  section 'closed requests (.ws/agents/requests/)'
+  pruned=$("${ws_cmd[@]}" claude request --prune $( ((check)) && echo --check) 2>&1) || pruned="failed: $pruned"
+  case $pruned in
+    0\ *) ok "none past the kept days" ;;
+    *'to delete') note "$pruned (ws housekeeping deletes them)" ;;
+    failed:*) problem "ws claude request --prune ${pruned}" ;;
+    *) fixed "$pruned" ;;
+  esac
+fi
+
 # --- kind indexes -------------------------------------------------------------------------------------------------
 section 'kind indexes (issues/, prs/, plans/, docs/adr/)'
 index_report=$(python3 - "$root" <<'PY'
@@ -211,7 +241,10 @@ fi
 # --- PR drafts whose PR is posted ---------------------------------------------------------------------------------
 section 'PR drafts (prs/)'
 shopt -s nullglob
-drafts=("$root"/prs/*/*.md)
+drafts=()
+for draft in "$root"/prs/*/*.md; do   # not through a link of the instance: that workspace checks its own
+  [[ -L ${draft%/*} ]] || drafts+=("$draft")
+done
 shopt -u nullglob
 posted=0 checked=0
 for draft in "${drafts[@]}"; do

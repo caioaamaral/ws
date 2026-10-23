@@ -609,10 +609,11 @@ def utc_seconds(text):
         return None
 
 
-def prune_requests(root=None):
+def prune_requests(root=None, dry=False):
     """Deletes the requests done or declined more than `closed_kept_days()` ago (by the time they were closed);
-    open ones stay until closed."""
+    open ones stay until closed. Returns how many it deleted, or would delete when dry."""
     limit = time.time() - closed_kept_days(root) * 86400
+    count = 0
     for path in request_files(root):
         request = request_object(path, root)
         if not request or request['state'] not in ('done', 'declined'):
@@ -621,8 +622,11 @@ def prune_requests(root=None):
         if closed is None:
             closed = path.stat().st_mtime
         if closed < limit:
-            path.unlink(missing_ok=True)
-            path.with_name(f'.{path.stem}.lock').unlink(missing_ok=True)
+            count += 1
+            if not dry:
+                path.unlink(missing_ok=True)
+                path.with_name(f'.{path.stem}.lock').unlink(missing_ok=True)
+    return count
 
 
 def find_request(request_id, root=None):
@@ -707,6 +711,12 @@ def cmd_request(args):
         return request_hook()
     if args.list:
         return list_session_requests(args.json)
+    if args.check and not args.prune:
+        sys.exit('ws claude request: --check goes with --prune')
+    if args.prune:
+        count = prune_requests(dry=args.check)
+        print(f"{count} closed request(s) past {closed_kept_days()} day(s) {'to delete' if args.check else 'deleted'}")
+        return
     if args.done or args.decline or args.take or args.back:
         return close_request(args)
     if not args.session or args.text is None:
@@ -3240,6 +3250,9 @@ def main():
     sub.add_argument('--list', action='store_true', help='the open requests (pending and taken) of the workspace')
     sub.add_argument('--json', action='store_true', help='with --list: a JSON array')
     sub.add_argument('--hook', action='store_true', help="SessionStart hook: hand a session its requests")
+    sub.add_argument('--prune', action='store_true', help='delete the closed requests past the kept days (claude.'
+                     'requests-kept-days, cleanupPeriodDays), as writing a request does; for ws housekeeping')
+    sub.add_argument('--check', action='store_true', help='with --prune: count them, delete nothing')
     sub.set_defaults(func=cmd_request)
 
     sub = commands.add_parser('handoff', help='the handoffs asked for new sessions: list, take, put back, decline',

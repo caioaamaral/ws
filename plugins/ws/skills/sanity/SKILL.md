@@ -58,8 +58,9 @@ Leave out `archived/`, `scratchpads/`, package sources under `src/`, and histori
 
 ## 3. Write the report
 
-Verify every broken finding yourself before you write it down. Then replace the report in
-`$WS_HOME/repports/ws/sanity-check/README.md` with this run's, keeping its layout:
+Verify every broken finding yourself before you write it down. Then write the report to
+`$WS_HOME/reports/sanity-<YYYY-MM-DD>.md` (`-2` on the date for a second one on a day), in this layout, which the
+last one there also shows:
 
 - the date, the Claude Code version (`claude --version`) and the workspaces covered;
 - the finding in a few lines;

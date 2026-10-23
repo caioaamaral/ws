@@ -20,6 +20,7 @@ layout, the same commands and the same Claude Code setup.
   - [Workspaces and groups](#workspaces-and-groups)
   - [Workspaces as repositories](#workspaces-as-repositories)
   - [Roles and templates](#roles-and-templates)
+  - [The instance's links](#the-instances-links)
   - [Writing and moving documents](#writing-and-moving-documents)
   - [The prompt](#the-prompt)
 - [Development](#development)
@@ -279,6 +280,30 @@ places, in the order `lookup.order` gives (a `final` role skips the workspace's)
 - **The built-ins:** `~/.local/share/ws/templates/<role>/`, the package's `templates/` that `ws bootstrap` installs:
   `workspace/` and `instance/` (`ws workspace new`), `package/` (`ws package new`). `ws` never reads a template from
   the package's source.
+
+### The instance's links
+
+The instance shows every workspace's documents in one place through links: `~/ws/plans/<group>/<workspace>` points
+at that workspace's `plans/`, `~/ws/experiments/<workspace>.<report>` at one of its report folders. Which links it
+holds is the instance's data too, one `[link "<name>"]` section each in `~/ws/.ws/config`:
+
+```ini
+[link "plans"]
+    at = plans/<ws path>    ; where the link goes, in the instance
+    to = <ws path>/plans    ; what it points at, in each workspace the instance lists
+    each = workspace        ; one per workspace
+[link "experiments"]
+    at = experiments/<ws>.<report>
+    to = <ws path>/repports/<report>
+    each = report           ; one per folder in the parent of to
+```
+
+`<ws path>` is the workspace's path below the instance (`mosa/mosa-ros2`), `<ws>` its name. The instance template has
+six: `plans`, `issues`, `prs`, `scratchpads`, `experiments` and `metrics`. `ws -C <instance> housekeeping` (and
+`ws bootstrap` on an instance) applies them: it makes a link only where its target exists, never replaces a file or
+folder in the way, never removes a link (a stale one is reported), and keeps every path inside the instance; a
+section that would leave it is reported and skipped. An instance with no `[link]` section gets no links. A
+workspace's own housekeeping writes nothing outside it and says when the instance's links to it are behind.
 
 ### Writing and moving documents
 

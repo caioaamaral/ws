@@ -61,8 +61,9 @@ For each workspace of the list:
 - **Documents:** the indexes of `plans/`, `issues/`, `prs/` and both handoff folders, `.ws/agents/handoffs/` (where
   `ws claude fork` writes them) and `.claude/handoffs/` (older ones). `<WS_HOME>/plans/`, `issues/` and `prs/` hold a
   link per workspace, so one folder each covers them all.
-- **Reports:** the latest `ws:remaining` reports, `<WS_HOME>/experiments/remaining-<date>.<workspace>.<topic>.md`,
-  and the whiteboards, `<WS_HOME>/whiteboards/*/` (a review or a work list kept by a session).
+- **Reports:** the whiteboards, `<WS_HOME>/whiteboards/*/` (a review or a work list kept by a session), with the
+  latest `ws:remaining` report in each, `remaining-<date>.md`, and the instance's own reports,
+  `<WS_HOME>/reports/` (`ws:sanity`'s `sanity-<date>.md`).
 - **Git:** for every repository under `src/` and `worktrees/`, and the workspace's own: `git -C <repo> status -sb`
   (branch, ahead, dirty count) and `git -C <repo> log --since=<a week ago> --all --oneline`. Never `cd` with `git`.
   Never fetch or pull: sessions work in these trees.

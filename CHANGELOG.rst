@@ -16,9 +16,24 @@ Added
 - ``session-eval.py``: a case with ``document = <path>`` grades the file the session wrote there, relative to the
   workspace copy, instead of its final reply; the file is kept as ``document.md`` next to ``reply.txt``. A run that
   wrote no file fails every check and is marked ``"document": "missing"``.
+- The instance's links: ``ws housekeeping`` on an instance (and ``ws bootstrap`` there) makes the links its
+  ``[link "<name>"]`` sections of ``.ws/config`` declare, relative, where their target exists: ``plans/<ws path>``,
+  ``issues/``, ``prs/``, ``scratchpads/`` and ``metrics/`` per workspace, ``experiments/<ws>.<report>`` per report
+  folder. It never replaces what is in the way, never removes a link (a stale one is reported), and skips a section
+  that would leave the instance; ``--check`` changes nothing. In a workspace it only says when the instance's links
+  to it are behind. The instance template declares six sections.
+- ``ws housekeeping`` checks a report's ``packages:`` list both ways (each listed package exists and a report index
+  of its workspace links the report, ``repports/README.md`` or the package's own ``repports/<package>/README.md``; a
+  package's index that links such a report is listed by it; a package of the instance need only exist) and
+  opens the report's folder to the other workspaces' sessions (their ``additionalDirectories``, the user's own entries
+  kept, never removed).
+- ``ws housekeeping`` deletes the closed requests past the kept days (``ws claude request --prune [--check]``).
 
 Changed
 -------
+
+- The skills' reports: ``ws:sanity`` writes ``~/ws/reports/sanity-<date>.md``; ``ws:remaining`` writes into the
+  session's whiteboard and puts each piece left on its work list; ``ws:overview`` reads them there.
 
 - The skill ``ws:bench``: every report's ``run.sh`` starts under ``capsule``, in the background and watched, and runs
   in phases, a smoke phase first, printing capsule's progress lines.
@@ -26,6 +41,9 @@ Changed
 Fixed
 -----
 
+- ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
+  instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
+  leaves what they point to out.
 - ``ws document mv`` of a tracked document (a file or a folder) to a place its repository ignores (the instance's
   whiteboards) staged it there through ``git mv``; each moved file ignored where it lands now leaves the index
   (``git rm --cached``), its deletion staged. A path is read as itself, never as a pattern (``n[1].md``), and

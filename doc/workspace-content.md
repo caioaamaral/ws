@@ -1,4 +1,4 @@
-# Workspace content: issues, plans, ADRs, PR drafts
+# Workspace content: issues, plans, ADRs, PR drafts, reports
 
 How the documents of every workspace under `~/ws` are written, so a person, a Claude session and a viewer such as
 atlas read them the same way. Adopted 2026-10-06. `ws housekeeping` and the skills of the `ws` plugin follow these
@@ -49,6 +49,32 @@ Frontmatter `status` (e.g. proposed | accepted | superseded) and `date`; a `READ
 
 Frontmatter `branch`, `plan: "[[plans/<package>/<plan>]]"`, optionally `depends on`. Body: a short summary; details
 stay in the plan, never copied.
+
+## Reports: `repports/<package>/<report>/`, or one file in the instance's `reports/` or a whiteboard
+
+A report that runs an experiment is a folder, `repports/<package>/<report>/` (or `repports/<topic>/` for a topic that
+spans packages): a `README.md` that says what was measured and what came out, a `run.sh` and what it needs, and its
+runs' output in `results/`. A topic that concerns more than one package lists them in its README's frontmatter,
+`packages: [<workspace>/<package>, ...]` (a bare `<package>` for one of the report's own workspace), and a report index
+of each listed package's workspace links it: the workspace's `repports/README.md`, or the package's own
+`repports/<package>/README.md` where it has one, never the report's own. A package of the instance need only exist: the
+instance keeps no report index. `ws -C <instance> housekeeping` checks both ways (each listed package exists and one of
+those indexes links the report; the index of a package, one of `.ws/manifest` or with a rule, that links such a report
+is listed by it) and opens the report's folder to the other workspaces' sessions (their `additionalDirectories`). A
+package's rule may link the report too, under "Where to look", when its sessions need it; the check never asks for that,
+since a rule loads into every session of the package.
+
+A report that records a state in one file, rather than running an experiment, is that file alone,
+`<kind>-<YYYY-MM-DD>.md`, with `-2` on the date for a second one on a day. One about the instance and its workspaces
+together goes in the instance's `reports/` (`sanity-2026-10-11.md`, written by the skill `ws:sanity`), beside the
+folders of the instance's reports that run no experiment (the record of a night of sessions). One about a session's
+task goes in that session's whiteboard, `~/ws/whiteboards/<workspace>-<topic>/` (`remaining-2026-10-09.md`, written
+by `ws:remaining`, which also puts each piece left on the whiteboard's work list).
+
+The instance's `experiments/` holds experiments only: a link to every workspace's report folder,
+`<workspace>.<package-or-topic>`, made from the instance's `[link "experiments"]` (see
+[The instance's links](../README.md#the-instances-links)), and the instance's own experiments as real folders,
+`<instance>.<name>/`.
 
 ## Posting a PR ends its plan
 

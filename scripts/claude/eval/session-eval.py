@@ -410,6 +410,30 @@ WORKSPACE_STATE = ['--include=*/', '--include=/.ws/**', '--include=/.claude/**',
                    '--include=*.code-workspace', '--exclude=*']
 
 
+def instance_links():
+    """The links below the top folders of ~/ws's [link] sections (`at = plans/<ws path>`...), relative to ~/ws."""
+    config = WS_HOME / '.ws' / 'config'
+    if not config.is_file():
+        return []
+    tops = {Path(value).parts[0] for options in sections(config, 'link').values()
+            for option, value in options if option == 'at' and value and not Path(value).is_absolute()}
+    found = []
+    for top in sorted(tops - {'.', '..'}):
+        if (WS_HOME / top).is_symlink():   # the whole folder a link: recorded, not followed
+            found.append(Path(top))
+            continue
+        for folder, dirs, files in os.walk(WS_HOME / top):
+            found += [Path(folder, n).relative_to(WS_HOME) for n in sorted(dirs + files)
+                      if Path(folder, n).is_symlink()]
+            dirs[:] = [d for d in dirs if d not in SKIP]   # the instance's own experiments: no .git, sandbox...
+    return found
+
+
+def rsync_literal(path):
+    """`path` as an rsync pattern that matches itself only."""
+    return re.sub(r'([\[\]*?\\])', r'\\\1', str(path))
+
+
 def save_state(folder, known):
     """Copies the configuration and state of ~/ws and ~/.claude into `folder`, at their paths below the home folder:
     the tooling (CLI, scripts, plugins, templates, docs; not its reports' results or log/), each workspace's .ws/,
@@ -422,10 +446,14 @@ def save_state(folder, known):
     target = folder / WS_HOME.relative_to(HOME)
     target.mkdir(parents=True)
     # -L: the tooling's folders may be links into a package (bin, lib, scripts, .claude/plugins): store what they
-    # hold, so the archive stands alone; links.txt records them
-    subprocess.run(rsync + ['-L'] + skip + nested + ['--exclude=/log', f'{WS_HOME}/', f'{target}/'], check=True)
+    # hold, so the archive stands alone; links.txt records them. The instance's links to the workspaces' documents
+    # (its [link] sections: plans/<ws path>, scratchpads/..., experiments/<ws>.<report>) are recorded, not followed
+    instance = instance_links()
+    subprocess.run(rsync + ['-L'] + skip + nested + [f'--exclude=/{rsync_literal(p)}' for p in instance] +
+                   ['--exclude=/log', f'{WS_HOME}/', f'{target}/'], check=True)
     links = [f'{p.name} -> {os.readlink(p)}' for p in sorted(WS_HOME.iterdir()) if p.is_symlink()] + \
-        [f'.claude/{p.name} -> {os.readlink(p)}' for p in sorted((WS_HOME / '.claude').iterdir()) if p.is_symlink()]
+        [f'.claude/{p.name} -> {os.readlink(p)}' for p in sorted((WS_HOME / '.claude').iterdir()) if p.is_symlink()] + \
+        [f'{p} -> {os.readlink(WS_HOME / p)}' for p in instance]
     if links:
         (target / 'links.txt').write_text('\n'.join(links) + '\n')
     workspace_dirs = [f'--exclude=/{d}' for d in ('src', 'build', 'install', 'log', '.cache', 'worktrees', 'archived',
