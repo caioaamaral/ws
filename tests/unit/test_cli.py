@@ -64,6 +64,6 @@ def describe_usage():
         lib.mkdir(parents=True)
         (lib / 'ws-status').write_text('#!/usr/bin/env bash\n# ws: what is not committed\n')
         (lib / 'ws-status').chmod(0o755)
-        context = instance.context(WS_TOOL=str(tmp_path / 'tool'))
+        context = instance.context(tool=tmp_path / 'tool')
         assert cli.exists(context, 'status') and cli.summary(context, 'status') == 'what is not committed'
         assert not cli.exists(context, 'manifest')

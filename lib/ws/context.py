@@ -15,8 +15,9 @@ class Context:
     """home: where the workspaces are ($WS_HOME, else ~/ws); user_home: $HOME; tool: the ws package's checkout;
     data: ~/.local/share/ws (the built-in templates); state: ~/.local/state/ws (the ci stamps); global_config:
     ~/.config/ws/config; environ: the environment, for the few lookups that need it; target: the workspace asked for
-    with -C. A plain class rather than a dataclass: every hook command builds one, and dataclasses costs a few
-    milliseconds to import."""
+    with -C. The tool is always this checkout, whatever WS_TOOL the environment holds, as the bash bin/ws had it: a
+    session started through another checkout's ws inherits its WS_TOOL, which may be gone. A plain class rather than
+    a dataclass: every hook command builds one, and dataclasses costs a few milliseconds to import."""
 
     __slots__ = ('home', 'user_home', 'tool', 'data', 'state', 'global_config', 'environ', 'target')
 
@@ -31,7 +32,8 @@ class Context:
         self.target: str | None = target
 
     @classmethod
-    def from_environ(cls, environ=None, target: str | None = None) -> Context:
+    def from_environ(cls, environ=None, target: str | None = None, tool: Path | None = None) -> Context:
+        """The context of this run; tool only for specs, which give a made-up checkout."""
         env = dict(os.environ if environ is None else environ)
         user_home = Path(env.get('HOME') or os.path.expanduser('~'))
         config_home = Path(env.get('XDG_CONFIG_HOME') or user_home / '.config')
@@ -40,7 +42,7 @@ class Context:
         return cls(
             home=Path(env.get('WS_HOME') or user_home / 'ws'),
             user_home=user_home,
-            tool=Path(env['WS_TOOL']) if env.get('WS_TOOL') else TOOL,
+            tool=tool or TOOL,
             data=Path(env.get('WS_DATA') or data_home / 'ws'),
             state=state_home / 'ws',
             global_config=Path(env.get('WS_GLOBAL_CONFIG') or config_home / 'ws/config'),

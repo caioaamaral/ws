@@ -29,9 +29,9 @@ class Instance:
     home: Path
     ws: Path
 
-    def context(self, target: str | None = None, **environ: str) -> Context:
+    def context(self, target: str | None = None, tool: Path | None = None, **environ: str) -> Context:
         env = {'HOME': str(self.home), 'PATH': '/usr/bin:/bin', **environ}
-        return Context.from_environ(env, target=target)
+        return Context.from_environ(env, target=target, tool=tool)
 
     @property
     def robots_sim(self) -> Path:

@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-tool=${WS_TOOL:-$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")}
+tool=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
 # shellcheck source=common.sh
 WS_TOOL=$tool . "$tool/lib/ws/common.sh"
 home=$WS_HOME
