@@ -130,8 +130,49 @@ def describe_ide():
         (instance.renderer / 'renderer.code-workspace').write_text('{}\n')
         assert ws('ide', 'renderer', WS_IDE_DRY_RUN='1')[1] == 'code <home>/ws/renderer/renderer.code-workspace\n'
 
-    def it_falls_back_to_the_root_and_to_the_active_workspace(ws, instance):
-        assert ws('ide', WS_IDE_DRY_RUN='1', WS_ACTIVE=str(instance.robots_sim))[1] == 'code <home>/ws/robots/robots-sim\n'
+    def it_opens_the_active_workspace_without_a_name(ws, instance):
+        (instance.robots_sim / 'robots-sim.code-workspace').write_text('{}\n')
+        assert ws('ide', WS_IDE_DRY_RUN='1', WS_ACTIVE=str(instance.robots_sim))[1] == \
+            'code <home>/ws/robots/robots-sim/robots-sim.code-workspace\n'
+
+    def it_opens_nothing_without_the_file_and_names_its_template(ws, instance):
+        template = instance.ws / 'templates' / 'workspace'
+        template.mkdir(parents=True)
+        (template / '{{name}}.code-workspace@autoproj').write_text('{}\n')
+        (template / '{{name}}.code-workspace@packages').write_text('{}\n')
+        assert ws('ide', 'renderer', WS_IDE_DRY_RUN='1') == (
+            2, '', 'ws ide: no ~/ws/renderer/renderer.code-workspace: `ws workspace new` copies it from '
+                   '~/ws/templates/workspace/{{name}}.code-workspace@packages; copy that file there by hand, '
+                   'its {{...}} placeholders filled in\n')
+
+    def it_says_when_no_template_has_the_file(ws, instance):
+        code, out, err = ws('-C', str(instance.ws), 'ide', WS_IDE_DRY_RUN='1')
+        assert (code, out) == (2, '')
+        assert err.startswith("ws ide: no ~/ws/hub-1.code-workspace, and no template has one for the kind 'instance'")
+
+    def it_names_the_file_the_root_has_under_another_name(ws, instance):
+        (instance.ws / 'ws.code-workspace').write_text('{}\n')
+        assert ws('-C', str(instance.ws), 'ide', WS_IDE_DRY_RUN='1') == (
+            2, '', 'ws ide: no ~/ws/hub-1.code-workspace; its root has ws.code-workspace: open it with '
+                   '`code ~/ws/ws.code-workspace`\n')
+
+    def it_names_the_template_ws_workspace_new_reads(ws, instance):
+        """The instance's, even for an isolated workspace or one with a templates/workspace/ of its own."""
+        template = instance.ws / 'templates' / 'workspace'
+        template.mkdir(parents=True)
+        (template / '{{name}}.code-workspace').write_text('{}\n')
+        (template / '{{name}}.code-workspace.bak').write_text('{}\n')
+        own = instance.renderer / 'templates' / 'workspace'
+        own.mkdir(parents=True)
+        (own / 'README.md').write_text('# own\n')
+        write_config(instance.renderer / '.ws' / 'config',
+                     '[workspace]\n\tname = renderer\n\tkind = packages\n\tisolated = true\n')
+        code, _, err = ws('ide', 'renderer', WS_IDE_DRY_RUN='1')
+        assert code == 2 and 'copies it from ~/ws/templates/workspace/{{name}}.code-workspace;' in err
+
+    def it_names_a_missing_file_before_a_missing_code(ws, instance):
+        code, _, err = ws('ide', 'renderer')
+        assert code == 2 and err.startswith('ws ide: no ~/ws/renderer/renderer.code-workspace')
 
     def it_names_an_unknown_workspace(ws):
         assert ws('ide', 'nope', WS_IDE_DRY_RUN='1') == (2, '', "ws ide: no workspace 'nope' (see: ws ls)\n")

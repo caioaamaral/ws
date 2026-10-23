@@ -151,7 +151,7 @@ Anywhere:
 | `ws exec <name> <command> [args...]` | One command in the workspace's environment, from any shell; the folder stays and the exit status is the command's. |
 | `ws workspace new <name> --kind <kind>` | A workspace from the template `workspace/` ([the built-in](templates/workspace/README.md), unless the instance has its own), or an instance (`--kind instance`, the template `instance/`): a git repository with nothing committed, listed in the instance, the plugins installed (`--group`, `--path`, `--source`, `--branch`, `--url`, `--dry-run`). |
 | `ws bootstrap [<url> [<path>]]` | This machine (the links of [Quick start](#quick-start)), then a workspace: cloned from `<url>` first, its upstream cloned, its housekeeping run, its build steps printed; on an instance, every workspace it lists. |
-| `ws ide [<name>]` | Opens the workspace in VS Code, through its `<name>.code-workspace` when it has one. |
+| `ws ide [<name>]` | Opens the workspace's `<name>.code-workspace` in VS Code; without that file it opens nothing and names the template it comes from. |
 | `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
 | `ws document write <role> <name>` | A new document in the active workspace, placed as its role says (`--kind`, `--package`, `--title`, `-n`) ([Writing and moving documents](#writing-and-moving-documents)). |
 | `ws document mv [-n] <old> <new>` | Moves a document, file or folder, and rewrites every link to it in every workspace and the instance. |

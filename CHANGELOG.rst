@@ -19,6 +19,10 @@ Changed
 Fixed
 -----
 
+- ``ws ide`` opened the workspace's root folder when its ``<name>.code-workspace`` was missing, which left out the
+  file's settings (VS Code then watched every folder, ``files.watcherExclude`` not applied). It now opens nothing,
+  exits 2, and names the file and a ``.code-workspace`` its root has under another name, or else the template
+  ``ws workspace new`` copies it from.
 - ``claude-metrics`` received no OpenTelemetry event: Claude Code ignores the variables that turn telemetry on in a
   project's ``.claude/settings.json``, where ``ws bootstrap`` wrote them. ``ws bootstrap`` now adds them to the
   user's Claude Code settings, once per machine (``metrics.telemetry`` in the global config), says each one in yellow,
