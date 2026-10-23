@@ -156,6 +156,7 @@ Anywhere:
 | `ws config --global ...` | The settings of `ws` itself, `~/.config/ws/config` (where to search for workspaces). |
 | `ws document write <role> <name>` | A new document in the active workspace, placed as its role says (`--kind`, `--package`, `--title`, `-n`) ([Writing and moving documents](#writing-and-moving-documents)). |
 | `ws document mv [-n] <old> <new>` | Moves a document, file or folder, and rewrites every link to it in every workspace and the instance. |
+| `ws document roles [<role>]` | The roles of the active workspace, each with its kind and whether a document can be written from it; with a role, its fields, and exit 1 with the reason when it has no kind. |
 
 In a workspace (active, or named with `-C`):
 
@@ -199,7 +200,10 @@ config replaces that list.
 it holds the others, so its sessions, its checks (`ws ci`) and its housekeeping leave the workspaces nested in it
 out. A workspace with `workspace.isolated = true` ignores the instance: `ws` reads nothing of it for that workspace,
 and `ws housekeeping` lists the instance's `CLAUDE.md` and rules in the workspace's
-`.claude/settings.local.json` (`claudeMdExcludes`), so its sessions load none of them.
+`.claude/settings.local.json` (`claudeMdExcludes`), so its sessions load none of them. Such a workspace, like one
+cloned alone outside any instance, sees none of the instance's document kinds either: its plan, report and handoff
+skills are off, and a session that starts there is told so
+([A workspace with no instance around it](doc/workspace-content.md#a-workspace-with-no-instance-around-it)).
 
 **Kinds:** `autoproj` and `unreal-dev` workspaces have a buildconf and an `env.sh`; in a `packages` workspace each
 package in `src/<package>/` builds on its own, with no shared environment; `instance` is the folder that holds them

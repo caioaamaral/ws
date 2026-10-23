@@ -1,5 +1,6 @@
 Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--branch <b>] [--title "<t>"]
        ws document mv [-n] <old> <new>
+       ws document roles [<role>]
 
 write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
 instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
@@ -8,7 +9,8 @@ kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's o
 must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
 a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its row in the workspace's table of
 documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before anything is made. mdquill's
-guidelines for the kinds written are printed at the end.
+guidelines for the kinds written are printed at the end. A kind no scope defines, or one turned off (mdquill kinds
+<kind> off), is refused.
 
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
@@ -22,5 +24,10 @@ mdquill's table follows it in the table that holds it (`mdquill retrack`); when 
 place, the row moves to the new workspace's table, with a new id. mv exits 1 when a row could not follow; without
 mdquill installed, the rows are left as they are. Not searched: the packages (<workspace>/src/), which never link
 to workspace documents, and the scratchpads.
+
+roles lists the roles of the active workspace, each with its kind and whether a document can be written from it:
+on, off (the kind turned off in a scope) or missing (no scope defines it). With <role>, it prints that role's
+fields (kind, path, shape, template, trackable, the index its documents are listed in) and exits 1, with the one
+line saying why, when the role has no kind to write from: a role's skill runs it first and stops there.
 
 -n, --dry-run: print what would change, change nothing.

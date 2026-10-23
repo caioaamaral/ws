@@ -1,5 +1,5 @@
 {
-  "description": "git/gh steering before Bash calls (git-gh.py); peers, refresh requests and the requests left for the session (ws claude); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
+  "description": "git/gh steering before Bash calls (git-gh.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
   "hooks": {
     "PreToolUse": [
       {
@@ -26,6 +26,10 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh ws -C \"$CLAUDE_PROJECT_DIR\" claude request --hook"
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh ws -C \"$CLAUDE_PROJECT_DIR\" document --session-hook"
           },
           {
             "type": "command",

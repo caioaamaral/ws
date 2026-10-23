@@ -2,6 +2,7 @@
 
 Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--branch <b>] [--title "<t>"]
        ws document mv [-n] <old> <new>
+       ws document roles [<role>]
 
 write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
 instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
@@ -10,7 +11,8 @@ kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's o
 must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
 a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its row in the workspace's table of
 documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before anything is made. mdquill's
-guidelines for the kinds written are printed at the end.
+guidelines for the kinds written are printed at the end. A kind no scope defines, or one turned off (mdquill kinds
+<kind> off), is refused.
 
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
@@ -25,16 +27,24 @@ place, the row moves to the new workspace's table, with a new id. mv exits 1 whe
 mdquill installed, the rows are left as they are. Not searched: the packages (<workspace>/src/), which never link
 to workspace documents, and the scratchpads.
 
+roles lists the roles of the active workspace, each with its kind and whether a document can be written from it:
+on, off (the kind turned off in a scope) or missing (no scope defines it). With <role>, it prints that role's
+fields (kind, path, shape, template, trackable, the index its documents are listed in) and exits 1, with the one
+line saying why, when the role has no kind to write from: a role's skill runs it first and stops there.
+
 -n, --dry-run: print what would change, change nothing.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import shutil
 
 from .. import console
 from ..context import Context
-from ..documents import DocumentError, move, setup, write
+from ..documents import INSTALL, DocumentError, kinds, move, setup, write
+from ..roles import Roles
 from ..workspace import NoWorkspace, Workspaces
 
 log = logging.getLogger('ws.commands.document')
@@ -88,6 +98,48 @@ def write_document(context: Context, args: list[str]) -> int:
     return 0
 
 
+def roles(context: Context, args: list[str]) -> int:
+    if len(args) > 1:
+        raise DocumentError('usage: ws document roles [<role>]')
+    try:
+        workspace = Workspaces(context).require('document')
+    except NoWorkspace:
+        raise DocumentError('no active workspace (ws activate <name>, or ws -C <name> document roles ...)')
+    if not shutil.which('mdquill', path=context.environ.get('PATH')):
+        raise DocumentError(f'mdquill is not installed: {INSTALL.get("mdquill", "install mdquill")}')
+    mdquill = write.Mdquill(context, workspace, Roles(context, workspace))
+    if args:
+        state = kinds.role_state(context, workspace, args[0], mdquill)
+        rows = [('role', state.role), ('kind', f'{state.kind or "-"} ({state.state})'), ('path', state.path),
+                ('shape', state.shape), ('trackable', 'yes' if state.track else 'no')]
+        if state.template is not None:
+            rows.append(('template', context.shown(state.template)))
+        if state.index is not None:
+            rows.append(('index', context.shown(state.index)))
+        console.out(*(f'{key}: {value}' for key, value in rows))
+        if not state.usable:
+            log.error('%s', state.reason)
+            return 1
+        return 0
+    names = Roles(context, workspace).names()
+    states = [kinds.role_state(context, workspace, name, mdquill) for name in names]
+    width = max([len(name) for name in names] + [4])
+    kind_width = max([len(s.kind or '-') for s in states] + [4])
+    console.out(f'{"role":<{width}}  {"kind":<{kind_width}}  {"state":<7}  path',
+                *(f'{s.role:<{width}}  {s.kind or "-":<{kind_width}}  {s.state:<7}  {s.path}' for s in states))
+    return 0
+
+
+def session_hook(context: Context) -> int:
+    """SessionStart (run by the plugin's hook, not a public command): warn when the role skills find no kinds."""
+    resolved = Workspaces(context).resolve()
+    text = kinds.missing(context, resolved.workspace) if resolved else None
+    if text:
+        console.out(json.dumps({'systemMessage': text,
+                                'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}))
+    return 0
+
+
 def main(context: Context, argv: list[str]) -> int:
     if not argv or argv[0] in ('-h', '--help', 'help'):
         console.out(HELP)
@@ -98,11 +150,15 @@ def main(context: Context, argv: list[str]) -> int:
             return mv(context, rest)
         if command == 'write':
             return write_document(context, rest)
+        if command == 'roles':
+            return roles(context, rest)
+        if command == '--session-hook' and not rest:  # run by the plugin's SessionStart hook only
+            return session_hook(context)
         if command == '--setup' and not rest:  # run by ws bootstrap only
             setup.git_setup(context, console.out)
             setup.mdquill_setup(context, console.out)
             return 0
-        raise DocumentError(f'unknown command {command!r} (write, mv)')
+        raise DocumentError(f'unknown command {command!r} (write, mv, roles)')
     except DocumentError as error:
         log.error('%s', error)
         return 1

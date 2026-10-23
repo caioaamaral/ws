@@ -13,6 +13,18 @@ Unreleased
 Added
 -----
 
+- A skill per document role in the ``ws`` plugin, ``ws:plan``, ``ws:report``, ``ws:handoff``, ``ws:issue`` and
+  ``ws:pr``: each checks its role with ``ws document roles``, stops on its reason, writes with ``ws document write``
+  and adds what the tool knows (the index row, the run script, the fork that takes a handoff); none holds a
+  template or a voice.
+- ``ws document roles [<role>]``: the roles of the active workspace, each with its kind and whether a document can
+  be written from it (on, off, missing), checking the role's kind and every kind its template's files name in the
+  scopes ``ws document write`` uses; with a role, its fields, its template and the index its documents are listed
+  in, and exit 1 with the one line saying why when the role has no kind to write from.
+- A ``SessionStart`` hook of the ``ws`` plugin (``ws document --session-hook``) tells the session and the user when no
+  ``.ws/mdquill/kinds/`` is where ``ws document write`` looks (a workspace cloned alone, or isolated without kinds of
+  its own), so the role skills whose kind the instance defines are off, or when mdquill does not look for
+  ``.ws/mdquill`` folders and has to.
 - ``session-eval.py``: a case with ``document = <path>`` grades the file the session wrote there, relative to the
   workspace copy, instead of its final reply; the file is kept as ``document.md`` next to ``reply.txt``. A run that
   wrote no file fails every check and is marked ``"document": "missing"``.
@@ -35,6 +47,8 @@ Changed
 - The skills' reports: ``ws:sanity`` writes ``~/ws/reports/sanity-<date>.md``; ``ws:remaining`` writes into the
   session's whiteboard and puts each piece left on its work list; ``ws:overview`` reads them there.
 
+- ``doc/workspace-content.md`` describes the roles, how an instance defines their kinds and what each role's skill
+  adds, instead of the formats of issues, plans, ADRs and PR drafts, which are now the kinds of each instance.
 - The skill ``ws:bench``: every report's ``run.sh`` starts under ``capsule``, in the background and watched, and runs
   in phases, a smoke phase first, printing capsule's progress lines.
 
@@ -44,6 +58,8 @@ Fixed
 - ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
   instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
   leaves what they point to out.
+- ``ws document write`` wrote from a kind a scope had turned off (``mdquill kinds <kind> off``); it now refuses
+  before making anything, as for a kind no scope defines.
 - ``ws document mv`` of a tracked document (a file or a folder) to a place its repository ignores (the instance's
   whiteboards) staged it there through ``git mv``; each moved file ignored where it lands now leaves the index
   (``git rm --cached``), its deletion staged. A path is read as itself, never as a pattern (``n[1].md``), and
