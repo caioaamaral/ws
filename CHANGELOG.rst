@@ -13,6 +13,10 @@ Unreleased
 Added
 -----
 
+- A skill per document role in the ``ws`` plugin, ``ws:plan``, ``ws:report``, ``ws:handoff``, ``ws:issue`` and
+  ``ws:pr``: each checks its role with ``ws document roles``, stops on its reason, writes with ``ws document write``
+  and adds what the tool knows (the index row, the run script, the fork that takes a handoff); none holds a
+  template or a voice.
 - ``ws document roles [<role>]``: the roles of the active workspace, each with its kind and whether a document can
   be written from it (on, off, missing), checking the role's kind and every kind its template's files name in the
   scopes ``ws document write`` uses; with a role, its fields, its template and the index its documents are listed
