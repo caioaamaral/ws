@@ -33,12 +33,33 @@ Fixed
 - The session name's export: on a line of its own when another hook's last line has no newline, and none for a
   fork without a name.
 
+Changed
+-------
+
+- ``ws`` is a Python package (``pyproject.toml``, ``lib/ws/``), installed by ``ws bootstrap`` with
+  ``uv tool install --editable`` so that ``ws`` and ``claude-metrics`` on ``PATH`` run the clone itself (links to
+  ``bin/`` without uv). The entry point, ``ls``, ``config``, ``ide``, ``exec`` and ``ci`` are Python; the other
+  commands still run as ``lib/ws/ws-<command>``, unchanged.
+- ``ws config`` reads and writes ``.ws/config`` and the global config itself, without git. The options it keeps
+  (``--get``, ``--get-all`` and ``--get-regexp`` with a value pattern, ``--list`` with ``--name-only``, ``-z``,
+  ``--show-origin``, ``--add``, ``--unset``, ``--unset-all``, ``--edit``) print what ``git config`` printed and
+  exit with its status; the others (``--type``, ``--bool``, ``--default``, ``--replace-all``, ``--get-urlmatch``...)
+  are refused, as is a file with ``[include]``. A write through a link changes the file it points at.
+- A workspace whose ``.ws/config`` cannot be read is still listed by ``ws ls`` with empty fields, now with a
+  warning that says why; ``ws config`` on it fails with the reason.
+- The ``ws`` plugin's hooks run ``ws`` and ``claude-metrics`` from ``PATH``, else from ``$XDG_BIN_HOME`` or
+  ``~/.local/bin``, instead of ``~/ws/bin``, through the plugin's ``hooks/run.sh``. When neither program is found, the
+  session starts with a message saying the hooks are off, instead of failing silently.
+
 Added
 -----
 
 - The skill ``ws:overview``: one page, ``~/ws/whiteboards/README.md``, on what is going on across every workspace:
   the running sessions and where each stopped (asked to each session), the decisions waiting for the user, the work
   not started and what changed lately.
+- ``-q`` and ``-v`` before the command: errors only, or debug lines too.
+- Specifications of the package (pytest with pytest-describe, the ``test`` extra): the jobs ``unit`` and
+  ``integration``, which ``ws ci`` runs first, and ``smoke``, read-only on the machine's own ``~/ws``.
 - ``claude-metrics usage`` and the dataset ``plan_usage``: each session's share of the plan's 5-hour and 7-day
   windows, estimated from its tokens priced by kind and points per USD fitted from the account's readings; the skill
   ``ws:wrap-up`` prints it.

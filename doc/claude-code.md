@@ -292,7 +292,8 @@ marks its goal done (`ws claude scope --done`); archive by hand a handoff no for
 
 ## The ws claude command
 
-`ws` is the CLI of this package, on `PATH` through the link `~/.local/bin/ws` that `ws bootstrap` makes
+`ws` is the CLI of this package, on `PATH` in `~/.local/bin` once `ws bootstrap` installs it (`uv tool install
+--editable`)
 ([README](../README.md#commands)). `ws claude` acts on the active workspace (`ws activate`), else
 `$CLAUDE_PROJECT_DIR` when it holds a `.ws/config` (a session and its hooks); `ws -C <workspace> claude ...` names
 another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
@@ -407,14 +408,18 @@ project's `.claude/skills/` is not found, nor are skills in subfolders (`.claude
 ### Hooks
 
 The hooks ship in the `ws` plugin (`ws/hooks/hooks.json`), so every workspace that enables it gets the same ones and
-its `settings.json` holds none:
+its `settings.json` holds none. Each but `git-gh.py` goes through `ws/hooks/run.sh <program> ...`, which does nothing
+outside a workspace and runs `ws` or `claude-metrics` from `PATH`, else from `$XDG_BIN_HOME` or `~/.local/bin`, where
+`ws bootstrap` installs them (Claude Code runs the plugin from a copy in its cache, where no path relative to the
+plugin reaches the package). A program found in none of them turns its hooks off; the first `SessionStart` hook of
+each (`run.sh --warn`) says so to the user, and the program's own failure never fails the session:
 
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
-| `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `~/ws/bin/claude-metrics hook` (the package's `bin/`, like the hooks above: Claude Code runs the plugin from a copy in its cache, where no path relative to the plugin reaches `bin/`) | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
+| `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
 ## For tools: the JSON list, requests and handoffs
 

@@ -27,8 +27,11 @@ layout, the same commands and the same Claude Code setup.
 
 ## Requirements
 
-- **Linux with bash**, `git` (it reads every config through `git config -f`) and Python 3
-  (`ws claude`, the linters, the hooks).
+- **Linux with bash**, `git` and Python 3.12 or newer: `ws` is a Python package with no dependency outside the
+  standard library.
+- **[uv](https://docs.astral.sh/uv/)** to install it (`curl -LsSf https://astral.sh/uv/install.sh | sh`): `ws
+  bootstrap` runs `uv tool install --editable`, which puts `ws` and `claude-metrics` on `PATH`, running the clone
+  itself. Without uv, `ws bootstrap` links them to the clone's `bin/` instead. The specs also run through uv.
 - **Claude Code** for `ws claude` and the plugins; the rest of the tool works without it. On Linux, Claude Code
   pastes images from the clipboard through `xclip` (X11) or `wl-paste` (Wayland, package `wl-clipboard`); without
   one, a pasted screenshot reads "No image found in clipboard" (`sudo apt install xclip`).
@@ -49,8 +52,8 @@ Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 ```sh
 for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
-~/ws/bin/ws bootstrap    # links ws, its completion and the lint-* commands; installs the built-in templates;
-                         # sets up trackable files and mdquill; adds the allow rules
+~/ws/bin/ws bootstrap    # installs ws with uv, links its completion and the lint-* commands; installs the
+                         # built-in templates; sets up trackable files and mdquill; adds the allow rules
 ws ls                    # the workspaces it finds
 ```
 
@@ -61,9 +64,11 @@ On a new machine, one command clones an instance and every workspace it lists, t
 ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
 ```
 
-`ws bootstrap` says what it linked, and a second run changes nothing:
+`ws bootstrap` says what it installed and linked, and a second run changes nothing:
 
-- **`~/.local/bin/ws`:** `ws` on `PATH` (Ubuntu's `~/.profile` adds `~/.local/bin`).
+- **`~/.local/bin/ws` and `claude-metrics`:** the commands on `PATH` (Ubuntu's `~/.profile` adds `~/.local/bin`),
+  installed by `uv tool install --editable <clone>`, so an edit in the clone is live at once; links to the clone's
+  `bin/` when uv is missing. The hooks and the VS Code extension find `ws` on `PATH`.
 - **`~/.local/share/bash-completion/completions/ws` and `wcd`:** the completion, loaded the first time `ws <TAB>` is
   pressed.
 - **`~/.local/bin/lint-markdown`, `lint-mermaid`, `render-mermaid`:** the [scripts](scripts/README.md) the checks and
@@ -102,11 +107,14 @@ always has it.
 ws/
 ├── README.md               # what it is, how to use it, layout
 ├── CHANGELOG.rst           # notable changes per version
-├── bin/ws                  # the command: options, then one executable per command
+├── pyproject.toml          # the Python package: ws and claude_metrics, their commands, the test extra
+├── bin/ws                  # ws from this clone with nothing installed (the checks run it)
 ├── bin/claude-metrics      # the record of the Claude Code sessions (doc/claude-metrics.md)
-├── lib/ws/                 # the commands (ws-claude, ws-ls, ws-workspace...), common.sh, the bash completion
+├── lib/ws/                 # the package ws: cli, config, workspace, roles, console, commands/; the commands not
+│                           # ported yet (ws-claude, ws-workspace...), common.sh, the bash completion
 ├── lib/claude_metrics/     # claude-metrics: the hook, the receiver, the copies, the tables, its tests
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
+├── tests/                  # the specs: unit/, integration/, smoke/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
 ├── templates/              # the built-in templates (workspace/, instance/, package/), installed by ws bootstrap
 ├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
@@ -154,7 +162,7 @@ In a workspace (active, or named with `-C`):
 | --- | --- |
 | `wcd [<name>] [<folder>]` | A shell function: `cd` to a workspace's root or a folder in it. |
 | `ws deactivate` | Leaves the activated shell. |
-| `ws config [--local] ...` | The workspace's `.ws/config`, through `git config -f`; `workspace.root` and `workspace.active` are computed. |
+| `ws config [--local] ...` | The workspace's `.ws/config`, with `git config`'s options (`--get`, `--list`, `--add`, `--unset`...); `workspace.root` and `workspace.active` are computed. |
 | `ws manifest ...` | The packages linked in `packages/`, the workspace's working set (`list`, `available`, `add`, `remove`, `sync`). |
 | `ws package new <name> [--kind <kind>]` | A package in `src/<name>` from the template `package/` (or `package-<kind>/`): a git repository with nothing committed, linked in `packages/`, added to the VS Code file. Only a `packages` workspace has one without `--kind`. |
 | `ws status [--short]` | The workspace's repository: what is not committed or not pushed; on the instance, every workspace's too. |
@@ -340,9 +348,13 @@ A prompt formats them, for example `robots-sim:plans$`. `ws` leaves `PS1` alone,
 
 ## Development
 
-The tool has no build. Its tests are the checks of `ws ci`; with the links of [Quick start](#quick-start) in place:
+The tool has no build step: `uv tool install --editable` runs the clone as it is. Its tests are the checks of
+`ws ci`: the package's specs first (pytest with pytest-describe, `describe_<subject>` / `it_<does_something>`, from
+the `test` extra uv puts in the clone's `.venv`), then the end-to-end jobs. With the links of
+[Quick start](#quick-start) in place:
 
 ```sh
+uv run --extra test pytest                     # the unit and integration specs, alone
 ci/run --tooling --all                         # every check of this package, without a workspace
 ws -C <workspace> ci --all                     # the same plus the checks of one workspace
 claude plugin validate --strict plugins/ws     # a plugin, after editing a skill or a hook

@@ -38,7 +38,7 @@ The tool and the workspaces live in different places, and the code keeps them ap
   own data next to them (the skills' reports in `experiments/`) goes there.
 
 `~/ws` holds links into the package (`bin`, `lib`, `scripts`, `ci`, `templates`, `doc`, `.claude/plugins`). They exist for
-the paths written down elsewhere: `~/.local/bin/ws`, the marketplace path in every workspace's
+the paths written down elsewhere: the marketplace path in every workspace's
 `.claude/settings.json`, and the `~/ws/...` paths in skills and documents all keep working whichever clone they lead
 to. The code itself never relies on them: deriving `WS_HOME` from the code's own place would make a clone outside
 `~/ws` look for workspaces inside itself.
@@ -47,11 +47,20 @@ to. The code itself never relies on them: deriving `WS_HOME` from the code's own
 
 ```text
 ws/
-├── bin/ws                  # parses -C, dispatches to lib/ws/ws-<command>, makes the setup links
-├── lib/ws/
-│   ├── common.sh           # shared helpers: finding and resolving workspaces, reading .ws/config
-│   ├── ws-<command>        # one executable per command (bash, or Python for ws-claude)
+├── pyproject.toml          # the Python package ws (lib/ws) and claude_metrics, their console scripts, the test extra
+├── bin/ws                  # runs ws.cli from this checkout, nothing installed (the ci jobs use it)
+├── lib/ws/                 # the Python package ws
+│   ├── cli.py              # the options before the command, help, the removed commands, the dispatch
+│   ├── context.py          # what one run knows from its environment
+│   ├── config.py           # git's config format, read and written without git
+│   ├── workspace.py        # what a workspace is, the search, which one a command acts on
+│   ├── roles.py            # roles, the lookup policy, templates
+│   ├── console.py          # the one place that writes to the terminal
+│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci)
+│   ├── common.sh           # the same rules for the commands still in bash
+│   ├── ws-<command>        # one executable per command not ported yet (bash, or the scripts ws-claude, ws-document)
 │   └── completion.bash     # bash completion of ws and wcd
+├── tests/                  # unit/, integration/ (recorded/: outputs from before the port), smoke/
 ├── ci/
 │   ├── run                 # picks the jobs from what changed, runs them, writes the stamp
 │   ├── triggers            # which paths trigger which jobs
@@ -66,19 +75,26 @@ ws/
 
 ### The command: bin/ws and lib/ws/
 
-`bin/ws` is a small dispatcher. It reads the options that come before the command (`-C <workspace>`), then runs
-`lib/ws/ws-<command>`, the way git runs `git-<command>`. Adding a command is adding an executable whose second line is
-`# ws: <summary>`, which `ws help` shows. `ws help` is the only command inside `bin/ws`; `ws bootstrap`, which installs
-`ws` for the machine, runs from a clone of the package as well as from the link it makes.
+`ws` is the Python package `lib/ws/`, installed by `uv tool install --editable` so that `ws` on `PATH` runs the
+checkout itself; `bin/ws` runs the same code from a checkout with nothing installed, which the checks use.
+`ws.cli` reads the options that come before the command (`-C <workspace>`, `-q`, `-v`), then runs the command: a
+module of `ws.commands` in the same process, else the executable `lib/ws/ws-<command>`, the way git runs
+`git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported as before. A Python script among
+them (`ws-claude`, `ws-document`) runs in the same interpreter, since the hooks run `ws claude` on every prompt and a
+second interpreter would cost each prompt its start. The port moves the bash commands into `ws.commands` one phase
+at a time.
 
-`common.sh` holds the rules every command shares, so they are written once:
+The rules every command shares are written once, in `ws.workspace` and `ws.config` (and, for the commands still in
+bash, in `common.sh`):
 
-- **A workspace** is a folder holding `.ws/config`, read only through `git config -f`.
-- **The target workspace** is `-C` (exported as `WS_TARGET`), else `WS_ACTIVE` (an activated shell), else
+- **A workspace** is a folder holding `.ws/config`, a file in git's config format that `ws.config` reads itself.
+- **The target workspace** is `-C`, else `WS_TARGET`, else `WS_ACTIVE` (an activated shell), else
   `$CLAUDE_PROJECT_DIR` when it holds `.ws/config` (a Claude Code session and its hooks). Never the current folder:
   a command run from the wrong place fails instead of acting on the wrong workspace.
 - **The search** lists `ws.search` of the global config, or by default `$WS_HOME/`, `$WS_HOME/*/` and
   `$WS_HOME/*/*/`.
+- **The console:** library code logs through `logging` and returns data; only the CLI writes to the terminal, warnings
+  in yellow and errors in red on a terminal unless `NO_COLOR` is set.
 
 `ws-document` is Python, like `ws-claude`. `write` reads the roles and templates through `common.sh`'s helpers, so
 the lookup policy is written once, and checks every kind with `mdquill kinds` before it makes anything. `mv`

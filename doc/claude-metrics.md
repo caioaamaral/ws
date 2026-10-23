@@ -22,7 +22,7 @@ this.
 
 | Source | Set by | What it gives |
 | --- | --- | --- |
-| The hook | the `ws` plugin's `hooks.json`, which every workspace enables: `~/ws/bin/claude-metrics hook` on `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification` and `SessionEnd` | each event with its time; a copy of the transcript at `SessionEnd` and `PreCompact`; the status cache's readings |
+| The hook | the `ws` plugin's `hooks.json`, which every workspace enables: `claude-metrics hook` (from `PATH`) on `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification` and `SessionEnd` | each event with its time; a copy of the transcript at `SessionEnd` and `PreCompact`; the status cache's readings |
 | The status cache | a status line command that saves its input as `$XDG_RUNTIME_DIR/claude-statusline/<session>.json` (written whole, then renamed); none comes with `ws` | the plan's 5-hour and 7-day usage, the context's fill, the cost: Claude Code gives the plan's usage to no program but the status line |
 | The receiver | the OpenTelemetry variables `ws bootstrap` adds to Claude Code's user settings (`ws_user_telemetry`), and the user service `claude-metrics-otel.service` it links and starts, once per machine | every API request's cost and tokens, including the requests no transcript holds |
 | The copies | the hook at a session's end, `claude-metrics copy`, and the skill `ws:wrap-up` | the transcripts, and the files with a trailer (`*.trailer.md`) at each change |
