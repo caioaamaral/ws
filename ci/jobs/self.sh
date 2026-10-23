@@ -136,11 +136,16 @@ else
   echo "   runner: a file edited while a job runs counts at the next run"
 fi
 
+# --tooling: a tool's line that is not ~ws/ (here one that would match ~ws/ci/run) is not read, nor the workspace.
+printf '?ws/ci/*  wide\n' >>"$sandbox/tool/ci/triggers"
+printf '#!/usr/bin/env bash\n' >"$sandbox/tool/ci/jobs/wide.sh"
+chmod +x "$sandbox/tool/ci/jobs/wide.sh"
 touch "$w2/notes/a.md"
 out=$(w2_run --tooling -C "$w2")
 if [[ $out != *'nothing changed since the last passing run'* ]]; then
-  echo "   runner: --tooling read the workspace's triggers:"; sed 's/^/     /' <<<"$out"; status=1
+  echo "   runner: --tooling read a line that is not ~ws/, or the workspace's triggers:"; sed 's/^/     /' <<<"$out"
+  status=1
 else
-  echo "   runner: --tooling reads neither the workspace's triggers nor its packages"
+  echo "   runner: --tooling reads only the tool's ~ws/ lines, neither the workspace's triggers nor its packages"
 fi
 exit $status
