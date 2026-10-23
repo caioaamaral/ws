@@ -44,6 +44,8 @@ Fixed
 - ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
   instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
   leaves what they point to out.
+- ``ws document write`` wrote from a kind a scope had turned off (``mdquill kinds <kind> off``); it now refuses
+  before making anything, as for a kind no scope defines.
 - ``ws document mv`` of a tracked document (a file or a folder) to a place its repository ignores (the instance's
   whiteboards) staged it there through ``git mv``; each moved file ignored where it lands now leaves the index
   (``git rm --cached``), its deletion staged. A path is read as itself, never as a pattern (``n[1].md``), and

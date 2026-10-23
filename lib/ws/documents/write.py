@@ -37,10 +37,10 @@ class Mdquill:
     def __init__(self, context: Context, workspace: Workspace, roles: Roles):
         self.environ = dict(context.environ, MDQUILL_VIA=VIA)
         self.table = table.scope(workspace.root)
-        self.scopes = self._scopes(context, workspace, roles)
+        self.scopes = self.scopes_for(context, workspace, roles)
 
     @staticmethod
-    def _scopes(context: Context, workspace: Workspace, roles: Roles) -> list[Path] | None:
+    def scopes_for(context: Context, workspace: Workspace, roles: Roles) -> list[Path] | None:
         """None to let mdquill walk up from the document (inner-first, the instance read: the walk finds the
         workspace's .ws/mdquill, then the instance's); else the scopes in the lookup order, each that exists, and the
         workspace's own, which `apply` makes before its first row."""
@@ -188,10 +188,14 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
     if kind and kind != role_kind and not mdquill.extends(kind, role_kind, cwd):
         raise DocumentError(f'kind {kind!r} does not extend {role_kind!r}, the kind of role {role!r}')
     for item in items:
-        if item.kind and mdquill.known(item.kind, cwd) is None:
+        found = mdquill.known(item.kind, cwd) if item.kind else {}
+        if found is None:
             have = ', '.join(mdquill.kinds(cwd)) or 'none'
             raise DocumentError(f'mdquill has no kind {item.kind!r} here (it has: {have}); add it to a scope, such '
                                 f'as {root / ".ws" / "mdquill" / "kinds" / item.kind}/')
+        if found.get('enabled') is False:
+            raise DocumentError(f'the kind {item.kind!r} is turned off here (mdquill kinds {item.kind} on turns it '
+                                'back on)')
     return Written(dest, values, items, mdquill)
 
 

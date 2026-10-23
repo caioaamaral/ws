@@ -11,7 +11,8 @@ from ws.workspace import Workspace
 ROLES = ('[role "plan"]\n\tpath = plans/<package>/<name>/\n\tkind = plan\n\tshape = folder\n'
          '[role "issue"]\n\tpath = issues/<package>/<number>-<name>.md\n\tkind = issue\n'
          '[role "note"]\n\tpath = notes/<name>.md\n\tkind = note\n\ttrack = true\n')
-KINDS = {'plan': [], 'worklist': [], 'issue': [], 'bug': ['issue'], 'note': []}
+KINDS = {'plan': [], 'worklist': [], 'issue': [], 'bug': ['issue'], 'note': [], 'memo': []}
+OFF = ['memo']  # kinds turned off in a scope
 FAKE_MDQUILL = f'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 kinds = {json.dumps(KINDS)}
@@ -29,7 +30,7 @@ if '--scope' in args:
 if args[0] == 'kinds' and len(args) > 1:
     if args[1] not in kinds:
         sys.exit(1)
-    print(json.dumps({{'name': args[1], 'extends': kinds[args[1]]}}))
+    print(json.dumps({{'name': args[1], 'extends': kinds[args[1]], 'enabled': args[1] not in {json.dumps(OFF)}}}))
 elif args[0] == 'kinds':
     print('KIND'); print('\\n'.join(kinds))
 elif args[0] == 'write':
@@ -145,10 +146,13 @@ def describe_plan():
         with pytest.raises(DocumentError, match="kind 'note' does not extend 'issue'"):
             plan(context, workspace, 'issue', 'x', kind='note', package='ws')
 
-    def it_refuses_before_making_anything_when_mdquill_lacks_a_kind(instance, workspace, tools):
+    def it_refuses_before_making_anything_when_a_kind_is_off_or_missing(instance, workspace, tools):
         config = instance.ws / '.ws' / 'config'
         config.write_text(config.read_text().replace('kind = note', 'kind = memo'))
-        with pytest.raises(DocumentError, match="mdquill has no kind 'memo' here \\(it has: plan, worklist"):
+        with pytest.raises(DocumentError, match="kind 'memo' is turned off here"):
+            plan(instance.context(PATH=tools), workspace, 'note', 'x')
+        config.write_text(config.read_text().replace('kind = memo', 'kind = memoir'))
+        with pytest.raises(DocumentError, match="mdquill has no kind 'memoir' here \\(it has: plan, worklist"):
             plan(instance.context(PATH=tools), workspace, 'note', 'x')
         assert not (instance.renderer / 'notes').exists()
 
