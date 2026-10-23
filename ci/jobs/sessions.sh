@@ -5,8 +5,8 @@
 # --list, --done, --decline, --back, --take with concurrent takers, the SessionStart hook `request --hook`, old closed
 # ones deleted, a fork whose goal is done told to decide); `fork --prompt`, `--print`, and the handoff written instead
 # of starting Claude from inside a session, whole at once (`ws claude handoff`, `--start`, setups, `fork --handoff`
-# marking it started); `rm` of a fork never started; the events for claude-metrics in <ws>/metrics/raw/ws/ (fork with
-# the lines it inherits, scope, done, rename, resume, rm); the ws inbox (fork and resume start sessions with it, unless
+# marking it started, the goal and paths of its frontmatter as defaults); `rm` of a fork never started; the events
+# for claude-metrics in <ws>/metrics/raw/ws/ (fork with the lines it inherits, scope, done, rename, resume, rm); the ws inbox (fork and resume start sessions with it, unless
 # claude.channel is off; `inbox` pushes every pending request once, goes on after a broken pass, ignores what is not
 # an object; a request reaches a running session whose inbox is alive).
 set -uo pipefail
@@ -286,6 +286,29 @@ in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p10 --hand
 [[ $(field "$one/.claude/handoffs/map.md" for) == robots-sim:p10 && $(field "$one/.claude/handoffs/map.md" state) == pending ]] ||
   fail 'fork inside a session with --handoff adds the fork to that handoff'
 grep -qx '# Handoff: build the map' "$one/.claude/handoffs/map.md" || fail 'the handoff given keeps its body'
+printf -- '---\ngoal: survey the yard\npaths: [src/yard/**, docs/yard/**]\n---\n\n# Handoff: the yard\n' >"$one/.claude/handoffs/yard.md"
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p13 --handoff .claude/handoffs/yard.md </dev/null >/dev/null ||
+  fail 'fork inside a session with a handoff that has its own goal and paths'
+[[ $(field "$one/.claude/handoffs/yard.md" goal) == 'survey the yard' && $(field "$one/.claude/handoffs/yard.md" paths) == "['src/yard/**', 'docs/yard/**']" ]] ||
+  fail "fork --handoff without --goal or --paths keeps the handoff's own (a YAML flow list of plain globs)"
+mc handoff --decline yard --reason 'reused' >/dev/null
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p14 --handoff .claude/handoffs/yard.md --goal 'only the gate' --paths 'src/gate/**' </dev/null >/dev/null ||
+  fail 'fork inside a session with --handoff, --goal and --paths'
+[[ $(field "$one/.claude/handoffs/yard.md" goal) == 'only the gate' && $(field "$one/.claude/handoffs/yard.md" paths) == "['src/gate/**']" ]] ||
+  fail "fork --handoff: --goal and --paths win over the handoff's own"
+mc handoff --decline yard --reason 'checked' >/dev/null
+printf -- '---\ngoal: walk the fence\npaths:\n  - src/fence/**\n  - docs/fence/**\n---\n\n# Handoff: the fence\n' >"$one/.claude/handoffs/fence.md"
+[[ $(mc fork robots-sim p15 --handoff .claude/handoffs/fence.md --print) != *--paths* ]] ||
+  fail "fork --handoff --print leaves the handoff's paths to the handoff, read when the command runs"
+mc fork robots-sim p15 --handoff .claude/handoffs/fence.md </dev/null >/dev/null || fail 'fork --handoff from outside a session'
+[[ $(fork_field robots-sim:p15 goal) == 'walk the fence' && $(fork_field robots-sim:p15 paths) == "['src/fence/**', 'docs/fence/**']" ]] ||
+  fail "fork --handoff from outside a session: the handoff's goal and its block list of paths"
+printf -- '---\ngoal: true\npaths: src/odd/**\n---\n\n# Handoff: the odd one\n' >"$one/.claude/handoffs/odd.md"
+out=$(mc fork robots-sim p16 --handoff .claude/handoffs/odd.md 2>&1 </dev/null) || fail 'fork --handoff with odd frontmatter values'
+grep -q 'its goal is not one line of text' <<<"$out" && grep -q 'its paths are not a list of globs' <<<"$out" ||
+  fail "fork --handoff warns about odd frontmatter values ($out)"
+[[ $(fork_field robots-sim:p16 goal) == 'the odd one' && -z $(fork_field robots-sim:p16 paths) ]] ||
+  fail "fork --handoff: odd values give way to the title and the entrypoint's bounds"
 mc handoff --decline map --reason 'not now' >/dev/null && [[ $(field "$one/.claude/handoffs/map.md" state) == declined && -n $(field "$one/.claude/handoffs/map.md" declined) ]] ||
   fail 'handoff --decline: its time'
 mc handoff --take map >/dev/null 2>&1 && fail 'handoff --take of a declined handoff fails'

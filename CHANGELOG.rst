@@ -19,6 +19,12 @@ Changed
 Fixed
 -----
 
+- ``ws claude fork --handoff <file>`` without ``--goal`` or ``--paths`` wrote an empty goal and no paths over the
+  ones the handoff's frontmatter holds, so the fork started without them. The handoff's ``goal`` and ``paths`` are
+  now the defaults of the missing arguments, inside a session and out; an argument given still wins. ``paths`` is
+  read as a JSON list, a YAML flow list of plain globs (``[src/a/**, docs/**]``) or a block list; a value of another
+  shape is left out with a warning. A handoff reused after a decline carries the goal and paths its last fork was
+  given.
 - ``ws document`` keeps mdquill's table of documents: ``write`` gives each document its row in the workspace's own
   table (``<workspace>/.ws/mdquill/documents.tsv``, the folder made when missing) instead of the user's, and keeps a
   trackable file's row through ``mdtrack init``; ``mv`` takes a document's row along in the table that holds it

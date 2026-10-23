@@ -118,8 +118,9 @@ Names follow Docker's: `<workspace>[/<package>][:<topic>]`, the workspace from `
 Several forks often run at once, all started in the workspace root. Each fork has a **goal** (one line: what it is
 for) and **bounds** (the paths it works in, as globs). By default a fork gets its entrypoint's bounds: the whole
 workspace (`**`) for the workspace entrypoint, the `paths:` of the package's rule for a package entrypoint. Declare
-them when forking (`--goal`, `--paths`, or `--handoff <file>`, which takes the goal from the handoff's title and sends
-"Read <file> and follow it" as the first message), or later from inside the session with `ws claude scope`.
+them when forking (`--goal`, `--paths`, or `--handoff <file>`, which takes the goal and bounds its frontmatter gives,
+else the goal from its title, and sends "Read <file> and follow it" as the first message), or later from inside the
+session with `ws claude scope`.
 
 Two sessions are **peers** when both run and their bounds overlap (one glob's fixed prefix contains the other's, so
 a workspace fork is a peer of every fork). They can be in any two workspaces `ws ls` finds, whatever their groups:
@@ -173,7 +174,9 @@ instead.
   `CLAUDE_CODE_SESSION_ID`) does not start Claude: a session cannot open an interactive Claude Code in its own place.
   It writes a handoff for the fork where the instance's handoff role says (`role.handoff.path`,
   `.ws/agents/handoffs/<package>-<topic>.md`; `<topic>.md` for the workspace's own entrypoint), with the fork's name,
-  entrypoint, topic, goal and bounds in its frontmatter, or adds them to the one given with `--handoff`; it prints the
+  entrypoint, topic, goal and bounds in its frontmatter, or adds them to the one given with `--handoff` (keeping the
+  goal and bounds it already has unless `--goal` or `--paths` is given, so a handoff reused after a decline carries
+  those its last fork was given); it prints the
   command that starts it and records nothing else. A window offers the handoff as soon as it is written, so it is
   whole then: the brief comes in the same call, with `--prompt` (`--prompt -` reads it from stdin) or in a file
   written first and passed with `--handoff`, and a fork asked with neither is refused. The handoff is never filled in
