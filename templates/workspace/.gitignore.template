@@ -48,8 +48,9 @@
 **/results/**/*.gif
 **/results/**/*.webp
 **/results/**/*.csv
-# Session transcripts hold whole prompts: they live in metrics/raw/eval/<same path> (ignored, synced with the raw
-# metrics), and results/ keeps a link to each, tracked once added. A transcript a run leaves here stays out.
+# Session transcripts hold whole prompts: they live in metrics/raw/transcripts/<results path, dashed>/<path in
+# results/> (ignored, synced with the raw metrics), and results/ keeps a link to each, tracked once added. A
+# transcript a run leaves here stays out.
 **/results/**/stream.jsonl
 sandbox/
 .cache/

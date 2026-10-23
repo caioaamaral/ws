@@ -2,7 +2,8 @@
 
 Every table is dropped and built again, so a second build from the same raw/ gives the same tables. A reply is
 written as several transcript lines repeating its usage, one per content block: its tokens are counted once per
-message id. The eval runs (`raw/eval/`) go into tables of their own and are never counted among the sessions.
+message id. The eval runs (`raw/transcripts/**/stream.jsonl`, and `raw/eval/` where earlier versions put them) go
+into tables of their own and are never counted among the sessions.
 """
 import json
 import os
@@ -215,7 +216,8 @@ class Builder:
                     'duration_ms': num('duration_ms'), 'event': rec.get('event.name', 'api_request')})
 
     def load_eval(self, metrics):
-        for path in sorted((metrics / 'raw' / 'eval').rglob('stream.jsonl')):
+        found = (p for folder in ('transcripts', 'eval') for p in (metrics / 'raw' / folder).rglob('stream.jsonl'))
+        for path in sorted(found):
             run = {'path': str(path), 'replies': 0}
             usage, replies = {}, {}
             for number, rec in common.read_jsonl(path):
