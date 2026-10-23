@@ -19,7 +19,7 @@ claude-metrics = "claude_metrics.cli:run"
 
 [tool.setuptools]
 package-dir = { "" = "lib" }
-packages = ["ws", "claude_metrics"]
+packages = ["ws", "ws.commands", "claude_metrics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]
