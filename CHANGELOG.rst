@@ -13,6 +13,12 @@ Unreleased
 Fixed
 -----
 
+- ``claude-metrics`` received no OpenTelemetry event: Claude Code ignores the variables that turn telemetry on in a
+  project's ``.claude/settings.json``, where ``ws bootstrap`` wrote them. ``ws bootstrap`` now adds them to the
+  user's Claude Code settings, once per machine (``metrics.telemetry`` in the global config), says each one in yellow,
+  links and starts the receiver's user service, and takes them out of the workspaces' settings. The receiver keeps
+  only the events of the sessions the ``ws`` plugin's hook ran in, and none of a workspace whose ``.ws/config`` sets
+  ``metrics.telemetry`` to false.
 - ``ws claude`` events: ``prune`` and a fork that replaces one never started write their ``rm`` events;
   ``relocate --rename-sessions`` writes its ``rename`` events in the workspace relocated to; a rename is an event
   once it is saved, and only once across sessions (every change to the registry is made under a lock on

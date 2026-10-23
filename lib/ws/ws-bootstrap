@@ -12,9 +12,11 @@
 # housekeeping (packages/, COLCON_IGNORE, isolated workspaces); prints the kind's build steps, to run by hand. On an
 # instance, also every workspace it lists ([workspace "<name>"] path, url): cloned when missing, then prepared the
 # same way. Last, git's drivers for trackable files in every repository that holds one (mdtrack, mdtrailer),
-# .ws/mdquill in mdquill's [lookup] dirs, and the settings every workspace holds (ws_settings: the allow rules, the
-# OpenTelemetry variables claude-metrics' receiver reads). It says how to turn that receiver on, a systemd user
-# service it does not install. ws bootstrap never commits, never pushes, and installs nothing outside ~/.local.
+# .ws/mdquill in mdquill's [lookup] dirs, and the settings every workspace holds (ws_settings: the allow rules).
+# With a workspace, once per machine (metrics.telemetry unset in the global config): claude-metrics' telemetry, the
+# OpenTelemetry variables added to Claude Code's user settings, said in yellow on stderr, and the receiver's systemd
+# user service linked and started; `ws config --global metrics.telemetry false` before turns it off. ws bootstrap
+# never commits, never pushes, and installs nothing outside ~/.local but that user service.
 
 set -euo pipefail
 
@@ -23,7 +25,7 @@ lib=$(dirname "$(readlink -f "$0")")
 . "$lib/common.sh"
 PROG="ws bootstrap"
 
-usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "$PROG: $*" >&2; exit 2; }
 shown() { echo "${1/#$HOME/\~}"; }
 
@@ -110,17 +112,63 @@ requirements() {  # requirements [<kind>...]: the commands missing, with how to 
   done
 }
 
-receiver() {  # the receiver of the OpenTelemetry events: running, or how to turn it on (the user's choice)
-  local unit=claude-metrics-otel.service
+warn() {  # warn <line>...: on stderr, in yellow when stderr is a terminal and NO_COLOR is unset
+  if [[ -t 2 && -z ${NO_COLOR:-} ]]; then printf '\033[33m%s\033[0m\n' "$@" >&2; else printf '%s\n' "$@" >&2; fi
+}
+
+telemetry() {  # claude-metrics' telemetry, set up once per machine: the variables in the user's Claude Code settings
+  # and the receiver's user service; metrics.telemetry in the global config says it was done (true) or refused
+  # (false). It is off when that key is false or the user's Claude Code settings turn telemetry off; then nothing is
+  # set up, and what an earlier setup left (the variables, the running service) is for ws upgrade to take away
+  local unit=claude-metrics-otel.service systemctl=${WS_SYSTEMCTL:-systemctl} state added off=
   echo
-  echo "$PROG: claude-metrics' receiver ($unit)"
-  if command -v systemctl >/dev/null && systemctl --user is-active --quiet "$unit" 2>/dev/null; then
-    echo "  ok      running"
+  echo "$PROG: claude-metrics' telemetry (metrics.telemetry in $(shown "$WS_GLOBAL_CONFIG"))"
+  state=$(git config -f "$WS_GLOBAL_CONFIG" --get metrics.telemetry 2>/dev/null || true)
+  case ${state,,} in  # read as git reads a boolean: any of its false words is off
+    false|no|off|0) state=false ;;
+  esac
+  if [[ $state == false ]]; then
+    off="metrics.telemetry is false"
+  elif ws_claude_telemetry_off; then
+    off="CLAUDE_CODE_ENABLE_TELEMETRY is off in $(shown "$WS_CLAUDE_SETTINGS")"
+  fi
+  if [[ -n $off ]]; then
+    echo "  ok      off ($off)"
+    if command -v "$systemctl" >/dev/null && "$systemctl" --user is-active --quiet "$unit" 2>/dev/null; then
+      echo "  note    the receiver still runs: systemctl --user disable --now $unit"
+    fi
+    return 0
+  elif [[ -n $state ]]; then
+    if command -v "$systemctl" >/dev/null && "$systemctl" --user is-active --quiet "$unit" 2>/dev/null; then
+      echo "  ok      on, the receiver running"
+    else
+      echo "  note    on, but the receiver is not running: systemctl --user enable --now $unit"
+    fi
+    return 0
+  fi
+  if ! added=$(ws_user_telemetry); then
+    echo "  note    $(shown "$WS_CLAUDE_SETTINGS") is not a JSON object with an env object: nothing set up; fix it, then"
+    echo "            run ws bootstrap again"
+    return 0
+  fi
+  if [[ -n $added ]]; then
+    warn "$PROG: added to $(shown "$WS_CLAUDE_SETTINGS"), Claude Code's settings for every session of yours:" \
+      "$(sed 's/^/  env.  /' <<<"$added")" \
+      "so that claude-metrics records each API request's tokens and cost; its receiver keeps only the ws sessions'." \
+      "To turn it off: ws config --global metrics.telemetry false, then take these lines out of that file."
+  fi
+  if command -v "$systemctl" >/dev/null &&
+    "$systemctl" --user link "$WS_TOOL/lib/claude_metrics/$unit" >/dev/null 2>&1 &&
+    "$systemctl" --user enable "$unit" >/dev/null 2>&1 &&
+    "$systemctl" --user restart "$unit" >/dev/null 2>&1; then  # restart: a receiver already running gets this code
+    echo "  add     the user service $unit, running"
   else
-    echo "  note    not running: the API requests' cost and tokens are not recorded; to turn it on:"
+    echo "  note    the receiver's user service could not be started; by hand:"
     echo "            systemctl --user link $(shown "$WS_TOOL")/lib/claude_metrics/$unit"
     echo "            systemctl --user enable --now $unit"
   fi
+  mkdir -p "$(dirname "$WS_GLOBAL_CONFIG")"
+  git config -f "$WS_GLOBAL_CONFIG" metrics.telemetry true
 }
 
 # --- a workspace ---------------------------------------------------------------------------------------------------
@@ -250,9 +298,9 @@ else
   echo "$out" | sed 's/^/  /'
 fi
 echo
-echo "$PROG: workspace settings (${WS_ALLOW_RULES[*]}; OpenTelemetry for claude-metrics)"
+echo "$PROG: workspace settings (${WS_ALLOW_RULES[*]})"
 while IFS= read -r root; do ws_settings "$root"; done < <(ws_list)
-receiver
+[[ -n $target ]] && telemetry
 echo
 requirements "${kinds[@]}"
 [[ -n $target ]] || echo "$PROG: the machine only (no workspace: give a URL, -C <workspace>, or run it in an activated shell)"

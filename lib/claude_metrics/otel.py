@@ -1,7 +1,10 @@
 """A local OpenTelemetry receiver: OTLP over HTTP, JSON, Python's standard library.
 
-Keeps every `api_request` and `api_error` event Claude Code sends, with all its attributes but the account's ids
-(`user.*`, `organization.*`), in the instance's `raw/otel/<day>.jsonl`. Claude Code sends the logs to
+Keeps every `api_request` and `api_error` event of a `ws` session, with all its attributes but the account's ids
+(`user.*`, `organization.*`), in the instance's `raw/otel/<day>.jsonl`. A `ws` session is one the `ws` plugin's hook
+ran in (`common.mark_session`): the telemetry variables are in the user's settings, so every session of the machine
+sends its events here, and the others are dropped unwritten. The hook runs at `SessionStart`, before a session's
+first API request, and events are sent in batches after that. Claude Code sends the logs to
 `<endpoint>/v1/logs`; any other path is answered and dropped.
 """
 import json
@@ -34,7 +37,7 @@ def events_of(body):
         for scope in res.get('scopeLogs', []):
             for rec in scope.get('logRecords', []):
                 attrs = {a['key']: value_of(a.get('value')) for a in rec.get('attributes', [])}
-                if attrs.get('event.name') not in EVENTS:
+                if attrs.get('event.name') not in EVENTS or not common.is_marked(attrs.get('session.id')):
                     continue
                 kept = {k: v for k, v in attrs.items() if not k.startswith(DROP_PREFIXES)}
                 kept['service.version'] = resource.get('service.version')

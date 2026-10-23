@@ -3,23 +3,31 @@
 # an instance (local bare repositories, no network), on a new machine (another HOME), it clones the instance into ~/ws,
 # then each workspace it lists into its path, then a workspace's [source] into its folder, and gives the same tree as
 # the original, minus the packages and what each repository ignores; it prints the kind's build steps and the
-# packages to clone; run again, it clones nothing; it adds the allow rules and the OpenTelemetry variables to every
-# workspace found, once, keeping the rules and the values already there, and none of the variables where
-# CLAUDE_CODE_ENABLE_TELEMETRY is 0; it links claude-metrics. A workspace's URL alone goes to ~/ws/<group>/<name>,
-# read from its .ws/config; a URL with no workspace in it is refused.
+# packages to clone; run again, it clones nothing; it adds the allow rules to every workspace found, once, keeping
+# the rules already there, and takes out the OpenTelemetry variables an older ws wrote there, but where
+# CLAUDE_CODE_ENABLE_TELEMETRY is 0; it links claude-metrics. Once per machine, with a workspace, it adds those
+# variables to Claude Code's user settings (said on stderr), links and starts the receiver's service (a fake
+# systemctl here) and sets metrics.telemetry; never with the machine only, nor once the key is false. A workspace's
+# URL alone goes to ~/ws/<group>/<name>, read from its .ws/config; a URL with no workspace in it is refused.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
 sandbox=$(mktemp -d)
 unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR XDG_DATA_HOME XDG_BIN_HOME XDG_STATE_HOME XDG_CONFIG_HOME WS_DATA \
-  BASH_COMPLETION_USER_DIR
+  BASH_COMPLETION_USER_DIR CLAUDE_CONFIG_DIR WS_GLOBAL_CONFIG
 trap 'rm -rf "$sandbox"' EXIT
 export GIT_CONFIG_GLOBAL=$sandbox/gitconfig
 git config --global user.name ci && git config --global user.email ci@example.com
 git config --global init.defaultBranch main
 remotes=$sandbox/remotes
 mkdir -p "$remotes"
+# never the user's systemd: a fake that records its calls, and says no unit is active
+export WS_SYSTEMCTL=$sandbox/systemctl
+# active while $sandbox/active exists
+printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$*" in *is-active*) [ -e "%s" ] || exit 3 ;; esac\n' \
+  "$sandbox/systemctl.log" "$sandbox/active" >"$WS_SYSTEMCTL"
+chmod +x "$WS_SYSTEMCTL"
 
 # --- the first machine: an instance, a packages workspace with a package, an autoproj workspace with a buildconf ---
 export HOME=$sandbox/one WS_HOME=$sandbox/one/ws
@@ -29,6 +37,7 @@ grep -q 'the machine only' <<<"$out" && [[ -L $HOME/.local/bin/ws && -d $HOME/.l
   fail "the machine only: the ws link and the templates ($out)"
 [[ $(readlink "$HOME/.local/bin/claude-metrics") == "$WS_TOOL/bin/claude-metrics" ]] ||
   fail "the machine only: the claude-metrics link ($out)"
+[[ -e $HOME/.claude/settings.json || -e $sandbox/systemctl.log ]] && fail "the machine only: telemetry set up ($out)"
 git init -q --bare "$remotes/conf.git"
 git clone -q "$remotes/conf.git" "$sandbox/conf" 2>/dev/null && echo manifest >"$sandbox/conf/manifest" &&
   git -C "$sandbox/conf" add -A && git -C "$sandbox/conf" commit -qm conf && git -C "$sandbox/conf" push -q origin main
@@ -47,7 +56,32 @@ tree() {  # tree <ws home>: the files each repository tracks, and the upstream's
   (cd "$1" && { git ls-files; for w in pk grp/sim; do git -C "$w" ls-files | sed "s|^|$w/|"; done
     git -C grp/sim/autoproj ls-files | sed 's|^|grp/sim/autoproj/|'; } | sort)
 }
-"$ws" -C sim bootstrap >/dev/null 2>&1 || fail 'ws -C sim bootstrap on the first machine'
+# the user's settings a link into their dotfiles, the receiver already running (as on a machine set up before)
+mkdir -p "$sandbox/dotfiles" "$HOME/.claude" && echo '{"theme": "dark"}' >"$sandbox/dotfiles/settings.json"
+ln -s "$sandbox/dotfiles/settings.json" "$HOME/.claude/settings.json" && touch "$sandbox/active"
+err=$("$ws" -C sim bootstrap 2>&1 >/dev/null) || fail 'ws -C sim bootstrap on the first machine'
+rm "$sandbox/active"
+[[ -L $HOME/.claude/settings.json ]] || fail 'telemetry: the settings link replaced by a file'
+telemetry=$(python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); e = s["env"]; print(e["CLAUDE_CODE_ENABLE_TELEMETRY"],
+  e["OTEL_EXPORTER_OTLP_ENDPOINT"], len(e), s["theme"])' "$sandbox/dotfiles/settings.json" 2>&1)
+[[ $telemetry == "1 http://127.0.0.1:4318 5 dark" ]] || fail "telemetry: the variables in the user's settings ($telemetry)"
+grep -q 'added to ~/.claude/settings.json' <<<"$err" && grep -q 'env.  OTEL_LOGS_EXPORTER=otlp' <<<"$err" ||
+  fail "telemetry: each variable said on stderr ($err)"
+grep -q "^--user link $WS_TOOL/lib/claude_metrics/claude-metrics-otel.service" "$sandbox/systemctl.log" &&
+  grep -q '^--user enable claude-metrics-otel.service' "$sandbox/systemctl.log" &&
+  grep -q '^--user restart claude-metrics-otel.service' "$sandbox/systemctl.log" ||
+  fail "telemetry: the service linked, enabled and restarted ($(cat "$sandbox/systemctl.log"))"
+if command -v script >/dev/null; then  # on a terminal, the lines are yellow
+  rm "$HOME/.config/ws/config" && echo '{}' >"$sandbox/dotfiles/settings.json"
+  tty=$(script -qec "$ws -C sim bootstrap" /dev/null 2>&1)
+  grep -q $'\033\[33mws bootstrap: added to' <<<"$tty" || fail "telemetry: yellow on a terminal ($tty)"
+fi
+[[ $(git config -f "$HOME/.config/ws/config" metrics.telemetry) == true ]] || fail 'telemetry: metrics.telemetry set'
+printf '{"env": {"OTEL_LOGS_EXPORTER": "console"}}\n' >"$HOME/.claude/settings.json"
+out=$("$ws" -C sim bootstrap 2>&1)
+[[ $(cat "$HOME/.claude/settings.json") == '{"env": {"OTEL_LOGS_EXPORTER": "console"}}' ]] && ! grep -q 'added to' <<<"$out" ||
+  fail "telemetry: set up again once metrics.telemetry is set ($out)"
+grep -q 'on, but the receiver is not running' <<<"$out" || fail "telemetry: the receiver's state ($out)"
 expected=$(tree "$WS_HOME")
 
 # --- a new machine: one command from the instance's URL ---------------------------------------------------------------
@@ -66,27 +100,48 @@ grep -q 'clone the packages into src/ (tool-a)' <<<"$out" || fail "packages: the
 out=$("$ws" -C hub-9 bootstrap 2>&1) || fail "ws bootstrap again: $out"
 grep -q '  clone ' <<<"$out" && fail "run again, it clones ($out)"
 
-# --- the settings: added to each workspace found, once, keeping the rules and the values already there ------------
-printf '{"permissions": {"allow": ["Bash(make:*)"]}, "env": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://h:1"}}\n' \
-  >"$WS_HOME/pk/.claude/settings.json"
+# --- the settings: the rules added to each workspace found, once, keeping those there; an older ws's variables out --
+printf '{"permissions": {"allow": ["Bash(make:*)"]}, "env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://h:1"}}\n' >"$WS_HOME/pk/.claude/settings.json"
 out=$("$ws" bootstrap 2>&1)
 grep -q "add .*pk/.claude/settings.json" <<<"$out" || fail "ws bootstrap does not add the allow rules ($out)"
+grep -q "remove .*pk/.claude/settings.json: CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER" <<<"$out" ||
+  fail "ws bootstrap: an older ws's variables taken out ($out)"
 allow=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["permissions"]["allow"])' \
   "$WS_HOME/pk/.claude/settings.json")
 [[ $allow == "['Bash(make:*)', 'Bash(ws claude:*)']" ]] || fail "ws bootstrap drops the rules already there ($allow)"
-env=$(python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(e["OTEL_EXPORTER_OTLP_ENDPOINT"],
-  e["CLAUDE_CODE_ENABLE_TELEMETRY"], e["OTEL_LOGS_EXPORTER"])' "$WS_HOME/pk/.claude/settings.json")
-[[ $env == "http://h:1 1 otlp" ]] || fail "ws bootstrap: the OpenTelemetry variables, keeping the value there ($env)"
-grep -q 'add ' <<<"$("$ws" bootstrap 2>&1)" && fail 'a second ws bootstrap adds the rules again'
-printf '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}\n' >"$WS_HOME/pk/.claude/settings.json"
+env=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["env"])' "$WS_HOME/pk/.claude/settings.json")
+[[ $env == "{'OTEL_EXPORTER_OTLP_ENDPOINT': 'http://h:1'}" ]] || fail "ws bootstrap: a value of its own kept ($env)"
+grep -qE '(add|remove) ' <<<"$("$ws" bootstrap 2>&1)" && fail 'a second ws bootstrap changes the settings again'
+printf '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0", "OTEL_METRICS_EXPORTER": "none"}}\n' \
+  >"$WS_HOME/pk/.claude/settings.json"
 "$ws" bootstrap >/dev/null 2>&1
 env=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["env"])' "$WS_HOME/pk/.claude/settings.json")
-[[ $env == "{'CLAUDE_CODE_ENABLE_TELEMETRY': '0'}" ]] || fail "ws bootstrap: telemetry turned off, kept off ($env)"
+[[ $env == "{'CLAUDE_CODE_ENABLE_TELEMETRY': '0', 'OTEL_METRICS_EXPORTER': 'none'}" ]] ||
+  fail "ws bootstrap: a workspace's opt-out kept ($env)"
 
 # --- a workspace's URL alone, and a URL with no workspace ---------------------------------------------------------
 export HOME=$sandbox/three WS_HOME=$sandbox/three/ws
 mkdir -p "$HOME"
-out=$("$ws" bootstrap "$remotes/ws-sim.git" 2>&1) || fail "ws bootstrap <workspace url>: $out"
+mkdir -p "$HOME/.claude" && echo '{"env": null}' >"$HOME/.claude/settings.json"
+out=$("$ws" bootstrap "$remotes/ws-sim.git" 2>&1) || fail "a bad user settings file ends ws bootstrap ($out)"
+grep -q 'is not a JSON object with an env object: nothing set up' <<<"$out" ||
+  fail "a bad user settings file: said, and the rest goes on ($out)"
+[[ -z $(git config -f "$HOME/.config/ws/config" --get metrics.telemetry 2>/dev/null) ]] ||
+  fail 'a bad user settings file: metrics.telemetry written'
+printf '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}\n' >"$HOME/.claude/settings.json"
+: >"$sandbox/systemctl.log"
+out=$("$ws" -C sim bootstrap 2>&1) || fail "ws -C sim bootstrap: $out"
+[[ $(cat "$HOME/.claude/settings.json") == '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}' ]] &&
+  ! grep -q -- '--user link\|enable' "$sandbox/systemctl.log" && grep -q 'ok      off (CLAUDE_CODE_ENABLE_TELEMETRY' <<<"$out" ||
+  fail "telemetry set up although Claude Code's settings turn it off ($out)"
+[[ -z $(git config -f "$HOME/.config/ws/config" --get metrics.telemetry 2>/dev/null) ]] ||
+  fail 'telemetry off in Claude Code: metrics.telemetry written'
+rm "$HOME/.claude/settings.json"
+"$ws" config --global metrics.telemetry no
+out=$("$ws" -C sim bootstrap 2>&1)
+[[ -e $HOME/.claude/settings.json ]] && fail "telemetry set up although metrics.telemetry is false ($out)"
+grep -q 'ok      off (metrics.telemetry is false)' <<<"$out" || fail "telemetry: off said ($out)"
 [[ -f $WS_HOME/grp/sim/.ws/config && -f $WS_HOME/grp/sim/autoproj/manifest ]] ||
   fail "a workspace into ~/ws/<group>/<name>, with its source ($out)"
 "$ws" bootstrap "$remotes/conf.git" >/dev/null 2>&1 && fail 'a URL with no workspace accepted'

@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,7 +21,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 
-from claude_metrics import build, copy, datasets, otel, record, timeline, usage  # noqa: E402
+from claude_metrics import build, common, copy, datasets, otel, record, timeline, usage  # noqa: E402
 
 FORK = 'f0000000-0000-0000-0000-000000000001'
 
@@ -464,17 +465,76 @@ class RecordTest(Fixture):
                                                                'value': {'stringValue': '2.1.301'}}]},
                                   'scopeLogs': [{'logRecords': [{'attributes': [
                                       {'key': 'event.name', 'value': {'stringValue': 'api_request'}},
+                                      {'key': 'session.id', 'value': {'stringValue': 's-ws'}},
                                       {'key': 'user.account_uuid', 'value': {'stringValue': 'secret'}},
                                       {'key': 'organization.id', 'value': {'stringValue': 'secret'}},
                                       {'key': 'query_source', 'value': {'stringValue': 'compact'}},
                                       {'key': 'input_tokens', 'value': {'intValue': '12'}}]},
                                       {'attributes': [{'key': 'event.name', 'value': {'stringValue': 'tool_result'}}]}]}]}]}
+        common.mark_session('s-ws')
         events = list(otel.events_of(body))
         self.assertEqual(len(events), 1)
         self.assertNotIn('secret', json.dumps(events))
         self.assertEqual((events[0]['query_source'], events[0]['input_tokens'], events[0]['service.version']),
                          ('compact', 12, '2.1.301'))
 
+    def test_otel_keeps_only_ws_sessions(self):
+        def body(session):
+            return {'resourceLogs': [{'scopeLogs': [{'logRecords': [{'attributes': [
+                {'key': 'event.name', 'value': {'stringValue': 'api_request'}},
+                {'key': 'session.id', 'value': {'stringValue': session}}]}]}]}]}
+        self.assertEqual(list(otel.events_of(body('s-other'))), [], 'no ws hook ran in it: dropped')
+        record.hook(io.StringIO(json.dumps({'hook_event_name': 'SessionStart', 'session_id': 's-ws'})))
+        self.assertEqual([e['session.id'] for e in otel.events_of(body('s-ws'))], ['s-ws'])
+        self.assertEqual(list(otel.events_of(body('../s-ws'))), [], 'a session id is a name, never a path')
+
+    def _body(self, session):
+        return {'resourceLogs': [{'scopeLogs': [{'logRecords': [{'attributes': [
+            {'key': 'event.name', 'value': {'stringValue': 'api_request'}},
+            {'key': 'session.id', 'value': {'stringValue': session}}]}]}]}]}
+
+    def _workspace(self, name, **config):
+        ws = self.tmp / 'ws' / name
+        (ws / '.ws').mkdir(parents=True, exist_ok=True)
+        for key, value in {'workspace.name': name, **config}.items():
+            subprocess.run(['git', 'config', '-f', str(ws / '.ws' / 'config'), key, value], check=True)
+        return ws
+
+    def _start(self, ws, session, event='SessionStart'):
+        os.environ['CLAUDE_PROJECT_DIR'] = str(ws)
+        record.hook(io.StringIO(json.dumps({'hook_event_name': event, 'session_id': session})))
+        return len(list(otel.events_of(self._body(session))))
+
+    def test_otel_drops_a_workspace_that_opted_out(self):
+        ws = self._workspace('w1')
+        self.assertEqual(self._start(ws, 's1'), 1, 'on by default')
+        subprocess.run(['git', 'config', '-f', str(ws / '.ws' / 'config'), 'metrics.telemetry', 'false'], check=True)
+        self.assertEqual(self._start(ws, 's1', 'UserPromptSubmit'), 1, 'a running session keeps its choice')
+        self.assertEqual(self._start(ws, 's1'), 0, 'metrics.telemetry = false, at the next start: dropped')
+        subprocess.run(['git', 'config', '-f', str(ws / '.ws' / 'config'), 'metrics.telemetry', 'true'], check=True)
+        self.assertEqual(self._start(ws, 's1', 'Stop'), 0, 'on again: only from the next start')
+        self.assertEqual(self._start(ws, 's1'), 1)
+
+    def test_otel_opt_out_layers(self):
+        instance = self.tmp / 'ws'
+        (instance / '.ws').mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', 'config', '-f', str(instance / '.ws' / 'config'), 'metrics.telemetry', 'no'], check=True)
+        self.assertEqual(self._start(self._workspace('plain'), 's2'), 0, "the instance's key, for a workspace without one")
+        self.assertEqual(self._start(self._workspace('own', **{'metrics.telemetry': 'true'}), 's3'), 1,
+                         "the workspace's own key wins")
+        self.assertEqual(self._start(self._workspace('alone', **{'workspace.isolated': 'true'}), 's4'), 1,
+                         'an isolated workspace reads nothing of the instance')
+
+    def test_mark_kept_when_the_record_cannot_be_written(self):
+        blocked = self.tmp / 'not-a-folder'
+        blocked.write_text('')
+        os.environ['CLAUDE_METRICS_ROOT'] = str(blocked)
+        self.assertEqual(self._start(self._workspace('w5'), 's5'), 1)
+
+    def test_runtime_dir_without_xdg(self):
+        os.environ.pop('XDG_RUNTIME_DIR')
+        run = Path('/run/user') / str(os.getuid())
+        self.assertEqual(common.runtime_dir(), run if run.is_dir() else Path('/tmp'))
 
 if __name__ == '__main__':
     unittest.main()
