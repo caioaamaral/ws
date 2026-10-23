@@ -17,19 +17,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh --warn ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook"
           },
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude refresh --hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh ws -C \"$CLAUDE_PROJECT_DIR\" claude refresh --hook"
           },
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude request --hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh ws -C \"$CLAUDE_PROJECT_DIR\" claude request --hook"
           },
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh --warn claude-metrics hook"
           }
         ]
       }
@@ -39,11 +39,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh ws -C \"$CLAUDE_PROJECT_DIR\" claude peers --hook"
           },
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -53,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -83,7 +83,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -93,7 +93,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -103,7 +103,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -113,7 +113,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }
@@ -123,7 +123,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.ws/config\" ] || exit 0; \"$HOME\"/ws/bin/claude-metrics hook || true"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
       }

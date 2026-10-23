@@ -53,17 +53,39 @@ link() {  # link <target> <link>: make or fix a symlink, saying what it did
   fi
 }
 
+install_commands() {  # install_commands <bin>: ws and claude-metrics, by uv when it is there, else links to bin/
+  local bin=$1 command uv=${WS_UV:-uv}  # WS_UV: the checks' fake uv
+  if ! command -v "$uv" >/dev/null; then
+    for command in ws claude-metrics; do link "$WS_TOOL/bin/$command" "$bin/$command"; done
+    return 0
+  fi
+  for command in ws claude-metrics; do  # the links an older ws bootstrap made would stop uv
+    if [[ -L $bin/$command && $(readlink -f "$bin/$command") == "$(readlink -f "$WS_TOOL/bin/$command")" ]]; then
+      rm "$bin/$command"
+    fi
+  done
+  local log
+  log=$(mktemp)
+  mkdir -p "$bin"
+  if UV_TOOL_BIN_DIR=$bin env -u PYTHONPATH "$uv" tool install --quiet --editable "$WS_TOOL" 2>"$log"; then
+    echo "  install ws, claude-metrics in $(shown "$bin") (uv tool install --editable $(shown "$WS_TOOL"))"
+  else
+    echo "  fail    uv tool install --editable $(shown "$WS_TOOL"): $(tail -1 "$log")" >&2
+    for command in ws claude-metrics; do link "$WS_TOOL/bin/$command" "$bin/$command"; done
+  fi
+  rm -f "$log"
+}
+
 install_links() {
   local bin=${XDG_BIN_HOME:-$HOME/.local/bin}
   local completions=${BASH_COMPLETION_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion}/completions
   local command
   echo "$PROG: links"
-  link "$WS_TOOL/bin/ws" "$bin/ws"
+  install_commands "$bin"
   for command in ws wcd; do link "$WS_TOOL/lib/ws/completion.bash" "$completions/$command"; done
   link "$WS_TOOL/scripts/linters/markdown.py" "$bin/lint-markdown"
   link "$WS_TOOL/scripts/linters/mermaid.sh" "$bin/lint-mermaid"
   link "$WS_TOOL/scripts/render/mermaid.sh" "$bin/render-mermaid"
-  link "$WS_TOOL/bin/claude-metrics" "$bin/claude-metrics"
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "  note    $(shown "$bin") is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)" ;;
@@ -95,11 +117,15 @@ requirements() {  # requirements [<kind>...]: the commands missing, with how to 
     [python3]='sudo apt install python3'
     [claude]='curl -fsSL https://claude.ai/install.sh | bash'
     [gh]='sudo apt install gh, then: gh auth login'
+    [uv]='curl -LsSf https://astral.sh/uv/install.sh | sh (without it, ws is a link to the checkout)'
     [ruby]='sudo apt install ruby (autoproj)'
   )
-  local needed=(git python3 claude gh)
+  local needed=(git python3 claude gh uv)
   [[ " $* " == *" autoproj "* ]] && needed+=(ruby)
-  for command in "${needed[@]}"; do command -v "$command" >/dev/null || missing+=("$command"); done
+  for command in "${needed[@]}"; do
+    [[ $command == uv ]] && { command -v "${WS_UV:-uv}" >/dev/null || missing+=(uv); continue; }
+    command -v "$command" >/dev/null || missing+=("$command")
+  done
   [[ " $* " == *" unreal-dev "* && ! -d /opt/UnrealEngine/current ]] && missing+=(unreal)
   ((${#missing[@]})) || return 0
   echo "$PROG: not installed (install them, then run ws bootstrap again)"
