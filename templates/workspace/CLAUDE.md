@@ -64,8 +64,8 @@ Every session starts in this folder and is a fork of an entrypoint (`ws claude l
 - Package context (fixed facts, architecture map, pitfalls, where to look): `.claude/rules/<package>.md`. Branch,
   PR and commit state are not written down: read them from git and `gh`. When a task changes a package's lasting
   facts, update its rule before finishing (skill `ws:wrap-up`).
-- Procedures: skills of the `ws` marketplace: `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`,
-  `linter:markdown`, `linter:mermaid`.
+- Procedures: skills of the `ws` marketplace: `ws:wrap-up`, `ws:amend`, `ws:pr-review`, `ws:presentation`,
+  `ws:bench`, `linter:markdown`, `linter:mermaid`.
 {{#autoproj}}
   And `autoproj:build`, `autoproj:test`, `autoproj:import`: a user-level plugin from the dotfiles.
 {{/autoproj}}

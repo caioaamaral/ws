@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "ws",
-      "description": "Workspace workflow: end-of-task wrap-up, amending past commits, slide decks, the sanity check of ~/ws, and the session hooks (git/gh steering, peers, refresh requests)",
+      "description": "Workspace workflow: end-of-task wrap-up, amending past commits, pull request reviews, slide decks, the sanity check of ~/ws, and the session hooks (git/gh steering, peers, refresh requests)",
       "source": "./ws"
     },
     {

@@ -10,6 +10,12 @@ and the project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.
 Unreleased
 ==========
 
+Added
+-----
+
+- The skill ``ws:pr-review``: the review cycle of a pull request, tracked on it (an independent review, the findings
+  checked and posted, each fixed and folded into its commit, then a comment mapping each finding to its fix).
+
 Fixed
 -----
 

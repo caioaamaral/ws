@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "ws",
   "version": "0.3.0",
-  "description": "Workspace workflow: end-of-task wrap-up, amending past commits, slide decks, benchmarks, the sanity check of ~/ws (ws:<skill>), and the session hooks",
+  "description": "Workspace workflow: end-of-task wrap-up, amending past commits, pull request reviews, slide decks, benchmarks, the sanity check of ~/ws (ws:<skill>), and the session hooks",
   "author": {
     "name": "caioaamaral",
     "email": "caioaamaral@gmail.com"

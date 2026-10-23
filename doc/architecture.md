@@ -139,8 +139,8 @@ template a user put there must not land in the package's repository.
 
 `plugins/` is a Claude Code marketplace of type `directory`, named `ws`, with two plugins:
 
-- **`ws`:** the skills of the workspaces' workflow (`ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`,
-  `ws:sanity`, `ws:remaining`) and the hooks (the git command guard, peers, refresh requests).
+- **`ws`:** the skills of the workspaces' workflow (`ws:wrap-up`, `ws:amend`, `ws:pr-review`, `ws:presentation`,
+  `ws:bench`, `ws:sanity`, `ws:remaining`) and the hooks (the git command guard, peers, refresh requests).
 - **`linter`:** `linter:markdown` and `linter:mermaid`, which run the scripts' linters.
 
 Each workspace declares the marketplace by the path `~/ws/.claude/plugins` and enables the plugins in its
