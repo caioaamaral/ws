@@ -1,0 +1,21 @@
+Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--branch <b>] [--title "<t>"]
+       ws document mv [-n] <old> <new>
+
+write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
+instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
+and <branch> filled in; one file, or a folder copied from the role's template. Each file whose frontmatter names a
+kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own kind replaced by --kind, which
+must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
+a trackable file role) gets `mdtrack init`. Every kind is checked before anything is made. mdquill's guidelines
+for the kinds written are printed at the end.
+
+
+mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
+the instance (WS_HOME), and the links of the moved files themselves. Paths are resolved to their real place first,
+since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside
+it. A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file
+git tracks moves with `git mv`. Links in a trackable file's trailer are left alone, and a trackable file whose
+links changed needs a round (`mdtrack commit`), listed at the end. Not searched: the packages (<workspace>/src/),
+which never link to workspace documents, and the scratchpads.
+
+-n, --dry-run: print what would change, change nothing.

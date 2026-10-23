@@ -11,4 +11,6 @@ COMMANDS = {
     'ide': ('ws.commands.ide', 'open a workspace in VS Code'),
     'exec': ('ws.commands.exec', "run a command in a workspace's environment"),
     'ci': ('ws.commands.ci', 'run the checks of the workspace and of the ws package'),
+    'document': ('ws.commands.document', 'place a new document as its role says, or move one with every link to it '
+                                         'rewritten'),
 }
