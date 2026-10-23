@@ -79,5 +79,19 @@ chmod +x "$sandbox/bin/gh"
 out=$(env -i HOME="$sandbox" PATH="$sandbox/bin:/usr/bin:/bin" "$ws" -C "$p" housekeeping --check 2>&1)
 grep -q 'prs/tool/feat-a.md: its PR is posted (https://github.com/someone/tool/pull/7): archive the draft' <<<"$out" ||
   fail "a posted draft without branch: in its frontmatter is found by its file name, and archived ($out)"
-((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE, claudeMdExcludes), the reported problems, a clean workspace, kind packages, isolated and a posted draft checked'
+# The closed requests past the kept days go, the open and the recent ones stay; --check only counts them.
+requests=$p/.ws/agents/requests/kp-topic
+mkdir -p "$requests"
+git config -f "$p/.ws/config" claude.requests-kept-days 2
+request() { printf -- '---\nfor: kp:topic\nstate: %s\n%s\n---\nwork\n' "$2" "$3" >"$requests/$1.md"; }
+request 20200101T000000Z-aaaa done 'done: 2020-01-02T00:00:00Z'
+request 20200101T000000Z-bbbb pending ''
+request "$(date -u +%Y%m%dT%H%M%SZ)-cccc" declined "declined: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+out=$(hkp --check)
+grep -q '1 closed request(s) past 2 day(s) to delete' <<<"$out" || fail "--check counts the old closed request ($out)"
+[[ -f $requests/20200101T000000Z-aaaa.md ]] || fail '--check deleted a request'
+hkp >/dev/null
+[[ -f $requests/20200101T000000Z-aaaa.md ]] && fail 'the old closed request is deleted'
+[[ $(find "$requests" -name '*.md' | wc -l) == 2 ]] || fail 'the open and the recent closed requests stay'
+((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE, claudeMdExcludes, old closed requests), the reported problems, a clean workspace, kind packages, isolated and a posted draft checked'
 exit $status

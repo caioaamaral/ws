@@ -111,6 +111,8 @@ out=$("$ws" bootstrap "$remotes/ws-hub-9.git" 2>&1) || fail "ws bootstrap <insta
 grep -q 'ruby autoproj_install' <<<"$out" || fail "autoproj: the build steps ($out)"
 grep -q 'clone the packages into src/ (tool-a)' <<<"$out" || fail "packages: the packages to clone ($out)"
 [[ -z $(find "$WS_HOME" -maxdepth 1 -name '.bootstrap.*') ]] || fail 'the staging folder left behind'
+[[ $(readlink "$WS_HOME/plans/grp/sim") == ../../grp/sim/plans && $(readlink "$WS_HOME/plans/pk") == ../pk/plans ]] ||
+  fail "the instance's links made ($(ls -R "$WS_HOME/plans" 2>&1 | head -5))"
 out=$("$ws" -C hub-9 bootstrap 2>&1) || fail "ws bootstrap again: $out"
 grep -q '  clone ' <<<"$out" && fail "run again, it clones ($out)"
 
