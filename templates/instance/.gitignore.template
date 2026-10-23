@@ -18,8 +18,17 @@
 !/.claude/README.md
 !/.claude/settings.json
 !/.claude/rules/
+/.claude/rules/tools/
 !/.claude/skills/
 
 !/templates/
 !/tools/
 __pycache__/
+
+# The instance's own reports: those that run no experiment in reports/ (ws:sanity's, a night of sessions), and its
+# experiments as real folders in experiments/, whose other entries are links to the workspaces' reports, made from the
+# [link "experiments"] section of .ws/config, never tracked (git sees a link as a file, so */ leaves them out).
+!/reports/
+!/experiments/
+/experiments/*
+!/experiments/*/

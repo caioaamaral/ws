@@ -25,6 +25,7 @@
 /.claude/settings.local.json
 /.claude/briefs/
 /.claude/requests/
+/.claude/rules/tools/
 
 !/plans/
 !/issues/
