@@ -49,6 +49,10 @@ Changed
   ``uv tool install --editable`` so that ``ws`` and ``claude-metrics`` on ``PATH`` run the clone itself (links to
   ``bin/`` without uv). The entry point, ``ls``, ``config``, ``ide``, ``exec`` and ``ci`` are Python; the other
   commands still run as ``lib/ws/ws-<command>``, unchanged.
+- ``ws document`` is part of the package (``ws.documents``): the same commands, output and exit statuses, the roles
+  read through ``ws.roles`` instead of ``common.sh`` and mdquill's config written without git. Its search is every
+  other command's: ``~/ws`` itself is a workspace there, so ``~/ws/src/`` is left out like any workspace's
+  packages. A trackable file role's ``write`` prints the path the file ends at (it showed ``<name>.md/.trailer.md``).
 - ``ws config`` reads and writes ``.ws/config`` and the global config itself, without git. The options it keeps
   (``--get``, ``--get-all`` and ``--get-regexp`` with a value pattern, ``--list`` with ``--name-only``, ``-z``,
   ``--show-origin``, ``--add``, ``--unset``, ``--unset-all``, ``--edit``) print what ``git config`` printed and
