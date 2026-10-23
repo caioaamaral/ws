@@ -36,6 +36,9 @@ Fixed
 Added
 -----
 
+- The skill ``ws:overview``: one page, ``~/ws/whiteboards/README.md``, on what is going on across every workspace:
+  the running sessions and where each stopped (asked to each session), the decisions waiting for the user, the work
+  not started and what changed lately.
 - ``claude-metrics usage`` and the dataset ``plan_usage``: each session's share of the plan's 5-hour and 7-day
   windows, estimated from its tokens priced by kind and points per USD fitted from the account's readings; the skill
   ``ws:wrap-up`` prints it.

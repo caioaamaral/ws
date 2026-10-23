@@ -1,6 +1,6 @@
 ---
 name: remaining
-description: Write a report of what is really left of a task, plan phase or handoff in a workspace under ~/ws, after syncing with the sessions that share it, into `~/ws/log/<workspace>/repports/`, and turn each remaining piece that touches a package into its own fork. Use whenever the user asks "what is missing", "what is left", "what remains", "where are we", "sync with <session>", or wants a status of a plan, phase or handoff before deciding the next steps, even if they do not say "report".
+description: Write a report of what is really left of a task, plan phase or handoff in a workspace under ~/ws, after syncing with the sessions that share it, into `~/ws/experiments/`, and turn each remaining piece that touches a package into its own fork. Use whenever the user asks "what is missing", "what is left", "what remains", "where are we", "sync with <session>", or wants a status of a plan, phase or handoff before deciding the next steps, even if they do not say "report".
 ---
 
 # What is left: a report and its forks
@@ -30,9 +30,9 @@ would overwrite files) is listed with why, and what would settle it.
 
 ## 4. Write the report
 
-`~/ws/log/<workspace>/repports/<YYYY-MM-DD>-<session topic>-remaining.md`, outside the workspace
-(`<workspace>` is `ws config workspace.name`). Never in the
-workspace: its `log/` holds the build logs. A second report on the same day gets a suffix (`-2`). Shape:
+`~/ws/experiments/remaining-<YYYY-MM-DD>.<workspace>.<session topic>.md`, outside the workspace (`<workspace>` is
+`ws config workspace.name`). Never in the workspace: its `log/` holds the build logs. A second report on the same day
+gets a suffix (`-2`). Shape:
 
 ```markdown
 # What is left: <reference, in a few words>
