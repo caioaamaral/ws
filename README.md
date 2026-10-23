@@ -318,8 +318,8 @@ ws document write report grip --package arm --kind check   # experiments/arm/gri
 ws document write issue slow-grip --package arm            # issues/arm/0003-slow-grip.md, the next number
 ```
 
-- **The place:** the role's `path`, with `<package>`, `<name>`, `<branch>` and `<number>` (the next free one)
-  filled in. A document that exists is never written over.
+- **The place:** the role's `path`, with `<package>`, `<name>`, `<branch>` and `<number>` (the next free one,
+  counting the same folder under `archived/`) filled in. A document that exists is never written over.
 - **The files:** a file role is one file; a folder role copies its template, `{{name}}` filled in.
 - **The content:** each file whose frontmatter names a kind is written by `mdquill write`, which prints the
   guidelines to write it in; `ws` shows them once, at the end. `--kind` replaces the role's own kind with one that

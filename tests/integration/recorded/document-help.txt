@@ -2,15 +2,15 @@ Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--b
        ws document mv [-n] <old> <new>
        ws document roles [<role>]
 
-write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
-instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
-and <branch> filled in; one file, or a folder copied from the role's template. Each file whose frontmatter names a
-kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own kind replaced by --kind, which
-must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
-a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its row in the workspace's table of
-documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before anything is made. mdquill's
-guidelines for the kinds written are printed at the end. A kind no scope defines, or one turned off (mdquill kinds
-<kind> off), is refused.
+write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the instance's
+and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one, counting the
+same folder under archived/) and <branch> filled in; one file, or a folder copied from the role's template. Each
+file whose frontmatter names a kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own
+kind replaced by --kind, which must extend it; the others are copied, {{name}} filled in. A trackable file
+(<name>.trailer.md in the template, or a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its
+row in the workspace's table of documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before
+anything is made. mdquill's guidelines for the kinds written are printed at the end. A kind no scope defines, or one
+turned off (mdquill kinds <kind> off), is refused.
 
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of

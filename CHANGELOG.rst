@@ -59,6 +59,10 @@ Fixed
   ``claude-metrics`` keeps in ``metrics/raw/docs/`` and failed on their relative links, which point nowhere from
   there. ``metrics/raw/`` and ``metrics/derived/`` are now left out of the change list, like ``scratchpads/`` and
   ``archived/``; ``metrics/README.md`` still counts.
+- ``ws claude scope --done`` archived a fork's handoff without its row in mdquill's table of documents, so
+  ``mdquill check`` reported the row as lost; the row now follows the file to ``archived/``, as with ``ws document mv``.
+- ``ws document write`` gave a ``<number>`` already taken by a document archived from the same folder (an issue
+  ``0011`` while ``archived/issues/<package>/0011-...`` existed); it now counts that folder under ``archived/`` too.
 - ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
   instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
   leaves what they point to out.

@@ -2246,6 +2246,22 @@ def scope_locked(args, registry):
 ARCHIVE_HEADER = '| Document | Kind | Retired | Why |\n| --- | --- | --- | --- |\n'
 
 
+def follow_row(old, new):
+    """Moves the row of mdquill's table of documents that names old to new, as `ws document mv` does; what went
+    wrong, even an mdquill that cannot run, is said on stderr, and the move stands."""
+    lib = str(Path(__file__).resolve().parents[1])   # lib/, which holds the package ws
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    from ws.context import Context
+    from ws.documents import table
+    try:
+        problem = table.follow(Context.from_environ(), old, new)
+    except Exception as error:  # noqa: BLE001 - the handoff is archived already
+        problem = f'{old}: its row in mdquill\'s table did not follow it: {error}'
+    if problem:
+        print(f'ws claude: {problem}', file=sys.stderr)
+
+
 def archive_handoff(fork):
     """Archives the handoff a fork was started from (`fork --handoff`), now that its goal is done: a done document is
     never deleted (`doc/workspace-content.md`, "Done documents are archived"). It moves to `archived/` under the path
@@ -2285,6 +2301,7 @@ def archive_handoff(fork):
             end += 1
         lines.insert(end, row)
     index.write_text(''.join(lines))
+    follow_row(path, dest)   # last: whatever mdquill does, the archive is whole
     return dest.relative_to(root).as_posix()
 
 
