@@ -4,9 +4,10 @@
 # permissions hook). The ws plugin's hooks/hooks.json: valid JSON, every hook command exists and is executable.
 set -uo pipefail
 python3 - "$WS_ROOT" "$WS_TOOL/plugins/ws" "$WS_TOOL" <<'PY'
-import json, os, re, shlex, sys
+import json, os, re, shlex, shutil, sys
 root, plugin, tool = sys.argv[1:]
 status = 0
+TOOL_COMMANDS = ('ws', 'claude-metrics')  # the hooks run them from PATH, which uv's install fills
 
 
 def check_hooks(hooks, where, env):
@@ -16,12 +17,22 @@ def check_hooks(hooks, where, env):
         for entry in entries:
             for hook in entry.get('hooks', []):
                 count += 1
-                # `~/ws/bin` links to the tool's bin/: check the tool under test, not the one installed.
-                command = hook.get('command', '').replace('"$HOME"/ws/bin/', tool + '/bin/')
+                command = hook.get('command', '')
                 for name, value in env.items():
                     command = command.replace('${%s}' % name, value).replace('$' + name, value)
-                # A guard before the program (`[ -f ... ] || exit 0; program ...`): check the program.
-                program = shlex.split(command.split('; ')[-1])[0]
+                # A guard before the program (`[ -f ... ] || exit 0; program ...`), and variables set for it
+                # (`PATH=... ws ...`): check the program.
+                words = shlex.split(command.split('; ')[-1])
+                program = next(word for word in words if not re.match(r'[A-Za-z_][A-Za-z0-9_]*=', word))
+                if os.path.basename(program) == 'run.sh':  # the plugin's launcher: check it, then what it runs
+                    if not os.access(program, os.X_OK):
+                        print(f'   {where}: {event} hook: {program} is missing or not executable')
+                        status = 1
+                    program = next(word for word in words[words.index(program) + 1:] if not word.startswith('--'))
+                if program in TOOL_COMMANDS:  # ws and claude-metrics on PATH: check the tool under test
+                    program = os.path.join(tool, 'bin', program)
+                elif '/' not in program:
+                    program = shutil.which(program) or program
                 if not (os.path.isfile(program) and os.access(program, os.X_OK)):
                     print(f'   {where}: {event} hook: {program} is missing or not executable')
                     status = 1

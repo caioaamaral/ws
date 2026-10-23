@@ -1,0 +1,15 @@
+usage: ws [-C <workspace>] [-q|-v] <command> [args...]
+
+commands:
+  ls            list the workspaces (found through ws.search, default ~/ws/ itself, ~/ws/*/ and ~/ws/*/*/)
+  activate      open a shell in a workspace (its env.sh loaded, if it has one); from an activated shell, replace it
+  exec          run a command in a workspace's environment
+  workspace     make a workspace: ws workspace new <name> --kind <kind>
+  bootstrap     make this machine and a workspace ready: ws, its completion and templates, then the workspace (cloned first from a URL)
+  config        --global: the settings of ws itself (~/.config/ws/config)
+  ide <name>    open a workspace in VS Code
+  help          this help
+
+in a workspace (ws activate <name>, or -C <name>): deactivate, claude, manifest, package, status, config, housekeeping, ci, ide
+
+Run 'ws <command> --help' for a command's options.

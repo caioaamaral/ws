@@ -57,6 +57,9 @@ what the details say, then rerun that job alone (`ws ci markdown`) until it pass
 
 | Job | Triggered by | Checks |
 | --- | --- | --- |
+| `unit` | `~ws/lib/ws/`, `~ws/bin/`, `~ws/tests/`, `pyproject.toml` | the package's unit specs (`tests/unit`, pytest with pytest-describe, from the `test` extra uv keeps in the checkout's `.venv`): config files, workspaces and their search, roles and templates, the console, the CLI's options; runs first |
+| `integration` | the same | the integration specs (`tests/integration`): the ported commands end to end through `ws.cli.main` on a made-up instance, against the outputs recorded before the port; the config parser against `git config -f` itself; runs second |
+| `smoke` | `--all` or by name | the checkout's `ws` on this machine's own `~/ws`, read-only: `ws ls`, each workspace's root, `ws claude list --json`, `ws claude peers --hook` within 0.08 s; skipped without `~/ws` |
 | `markdown` | any `.md`, `~ws/scripts/linters/` | links, anchors, structure; mermaid diagrams when the Mermaid CLI is installed |
 | `claude-md` | `CLAUDE.md`, the plugins | every skill a `CLAUDE.md` names exists |
 | `settings` | `.claude/settings.json`, hooks | valid JSON; hook commands of the settings and of the `ws` plugin's `hooks.json` exist and are executable; no allow rule with a wildcard before the rest of the command |

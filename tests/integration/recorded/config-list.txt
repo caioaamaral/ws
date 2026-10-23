@@ -1,0 +1,4 @@
+workspace.name=renderer
+workspace.kind=packages
+workspace.root=<home>/ws/renderer
+workspace.active=false

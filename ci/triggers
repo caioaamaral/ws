@@ -22,8 +22,11 @@ ci/*                        self
 
 # The tooling shared by every workspace (the ws package)
 ~ws/*.md                    markdown
-~ws/bin/*                   cli completion scripts templates document bootstrap
-~ws/lib/ws/*                cli completion peers briefs sessions
+~ws/bin/*                   cli completion scripts templates document bootstrap unit integration
+~ws/lib/ws/*                cli completion peers briefs sessions unit integration
+~ws/tests/*                 unit integration
+~ws/pyproject.toml          unit integration scripts bootstrap
+~ws/ci/lib/specs.sh         unit integration
 ~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates claude-metrics
 ~ws/lib/ws/ws-housekeeping  housekeeping bootstrap
 ~ws/lib/ws/ws-claude        relocate

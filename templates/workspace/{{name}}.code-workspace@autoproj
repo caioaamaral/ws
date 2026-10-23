@@ -42,7 +42,7 @@
 		"terminal.integrated.tabs.description": "${process}",
 		"terminal.integrated.profiles.linux": {
 			"{{name}}": {
-				"path": "${env:HOME}/ws/bin/ws",
+				"path": "${env:HOME}/.local/bin/ws",
 				"args": ["activate", "{{name}}"],
 				"icon": "terminal"
 			}

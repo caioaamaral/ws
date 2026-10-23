@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ws"
+version = "0.1.0"
+description = "A command line tool for a set of workspaces kept side by side under one folder, and their Claude Code sessions."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-describe>=2"]
+
+[project.scripts]
+ws = "ws.cli:run"
+claude-metrics = "claude_metrics.cli:run"
+
+[tool.setuptools]
+package-dir = { "" = "lib" }
+packages = ["ws", "ws.commands", "claude_metrics"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/integration"]
+pythonpath = ["lib"]
+markers = ["smoke: reads this machine's own ~/ws (tests/smoke, run by the job smoke)"]
