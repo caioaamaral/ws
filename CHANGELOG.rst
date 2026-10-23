@@ -49,11 +49,16 @@ Changed
   ``uv tool install --editable`` so that ``ws`` and ``claude-metrics`` on ``PATH`` run the clone itself (links to
   ``bin/`` without uv). The entry point, ``ls``, ``config``, ``ide``, ``exec`` and ``ci`` are Python; the other
   commands still run as ``lib/ws/ws-<command>``, unchanged.
+- ``ws document`` is part of the package (``ws.documents``): the same commands, output and exit statuses, the roles
+  read through ``ws.roles`` instead of ``common.sh`` and mdquill's config written without git. Its search is every
+  other command's: ``~/ws`` itself is a workspace there, so ``~/ws/src/`` is left out like any workspace's
+  packages. A trackable file role's ``write`` prints the path the file ends at (it showed ``<name>.md/.trailer.md``).
 - ``ws config`` reads and writes ``.ws/config`` and the global config itself, without git. The options it keeps
   (``--get``, ``--get-all`` and ``--get-regexp`` with a value pattern, ``--list`` with ``--name-only``, ``-z``,
   ``--show-origin``, ``--add``, ``--unset``, ``--unset-all``, ``--edit``) print what ``git config`` printed and
   exit with its status; the others (``--type``, ``--bool``, ``--default``, ``--replace-all``, ``--get-urlmatch``...)
-  are refused, as is a file with ``[include]``. A write through a link changes the file it points at.
+  are refused. An ``[include]`` is read as a section and never followed, as ``git config -f`` read it. A write
+  through a link changes the file it points at.
 - A workspace whose ``.ws/config`` cannot be read is still listed by ``ws ls`` with empty fields, now with a
   warning that says why; ``ws config`` on it fails with the reason.
 - The ``ws`` plugin's hooks run ``ws`` and ``claude-metrics`` from ``PATH``, else from ``$XDG_BIN_HOME`` or

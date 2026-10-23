@@ -27,6 +27,7 @@ SAMPLES = {
     'subsection-escapes': '[a "with \\"quote\\" and \\\\"]\n\tb = 1\n',
     'no-final-newline': '[a]\n\tb = 1',
     'whitespace': '[a]\n\tb = x\ty  z\n\tc = "" x\n\td = "\tq" r\n',
+    'include': '[a]\n\tb = 1\n[include]\n\tpath = other\n[includeIf "gitdir:~/w/"]\n\tpath = other\n',
     'key-on-header-line': '[a] b = 1\n\tc = 2\n[d "e"] f = 3 ; why\n',
 }
 

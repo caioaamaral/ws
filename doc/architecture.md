@@ -56,9 +56,10 @@ ws/
 │   ├── workspace.py        # what a workspace is, the search, which one a command acts on
 │   ├── roles.py            # roles, the lookup policy, templates
 │   ├── console.py          # the one place that writes to the terminal
-│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci)
+│   ├── documents/          # markdown (search, links, trailers), write, move, setup: ws document's work
+│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci, document)
 │   ├── common.sh           # the same rules for the commands still in bash
-│   ├── ws-<command>        # one executable per command not ported yet (bash, or the scripts ws-claude, ws-document)
+│   ├── ws-<command>        # one executable per command not ported yet (bash, or the script ws-claude)
 │   └── completion.bash     # bash completion of ws and wcd
 ├── tests/                  # unit/, integration/ (recorded/: outputs from before the port), smoke/
 ├── ci/
@@ -80,7 +81,7 @@ checkout itself; `bin/ws` runs the same code from a checkout with nothing instal
 `ws.cli` reads the options that come before the command (`-C <workspace>`, `-q`, `-v`), then runs the command: a
 module of `ws.commands` in the same process, else the executable `lib/ws/ws-<command>`, the way git runs
 `git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported as before. A Python script among
-them (`ws-claude`, `ws-document`) runs in the same interpreter, since the hooks run `ws claude` on every prompt and a
+them (`ws-claude`) runs in the same interpreter, since the hooks run `ws claude` on every prompt and a
 second interpreter would cost each prompt its start. The port moves the bash commands into `ws.commands` one phase
 at a time.
 
@@ -96,10 +97,11 @@ bash, in `common.sh`):
 - **The console:** library code logs through `logging` and returns data; only the CLI writes to the terminal, warnings
   in yellow and errors in red on a terminal unless `NO_COLOR` is set.
 
-`ws-document` is Python, like `ws-claude`. `write` reads the roles and templates through `common.sh`'s helpers, so
-the lookup policy is written once, and checks every kind with `mdquill kinds` before it makes anything. `mv`
-rewrites links, which needs a real parser of markdown targets, and it reads every
-markdown file of the instance (found through `grep` first, so a large workspace costs little). It plans every
+`ws document` is `ws.documents`. `write` reads the roles and templates through `ws.roles`, which follows the same
+lookup policy as `common.sh`'s helpers for the commands still in bash, and checks every kind with `mdquill kinds`
+before it makes anything. `mv` rewrites links, which needs a real parser of markdown targets
+(`ws.documents.markdown`), and it reads every markdown file of the instance (found through `grep` first, so a large
+workspace costs little). It plans every
 change against the files' present places, then moves, then writes, so a link is always resolved before its target
 moves.
 
@@ -145,10 +147,11 @@ this package.
 them from there, unless the instance or the workspace has its own `templates/<role>/`. The reason: `~/ws/templates/` belongs to the instance, and a
 template a user put there must not land in the package's repository.
 
-**The lookup:** the helpers of `lib/ws/common.sh` resolve a role and its template for every command
-(`ws_roles`, `ws_role_get`, `ws_template_dirs`, `ws_template`). They read the roles and the policy (`lookup.scope`,
-`lookup.order`) from the instance's `~/ws/.ws/config`, a workspace's additions from its own `.ws/config`, and look for
-`templates/<role>/` in the workspace, the instance and the built-ins, in the policy's order. What the keys mean:
+**The lookup:** `ws.roles` resolves a role and its template for the Python commands, and the helpers of
+`lib/ws/common.sh` (`ws_roles`, `ws_role_get`, `ws_template_dirs`, `ws_template`) for those still in bash. Both read
+the roles and the policy (`lookup.scope`, `lookup.order`) from the instance's `~/ws/.ws/config`, a workspace's
+additions from its own `.ws/config`, and look for `templates/<role>/` in the workspace, the instance and the
+built-ins, in the policy's order. What the keys mean:
 [Roles and templates](../README.md#roles-and-templates).
 
 ### The plugins: plugins/

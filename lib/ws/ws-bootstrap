@@ -318,7 +318,7 @@ fi
 
 echo
 echo "$PROG: trackable files and mdquill"
-if out=$("$lib/ws-document" --setup); then
+if out=$("$WS_TOOL/bin/ws" document --setup); then
   if [[ -n $out ]]; then echo "$out" | sed 's/^/  /'; else echo "  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs"; fi
 else
   echo "$out" | sed 's/^/  /'

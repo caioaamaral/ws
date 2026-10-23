@@ -1,0 +1,101 @@
+"""ws document: place a new document as its role says, or move one with every link to it rewritten
+
+Usage: ws document write [-n] <role> <name> [--kind <kind>] [--package <p>] [--branch <b>] [--title "<t>"]
+       ws document mv [-n] <old> <new>
+
+write places a new document in the active workspace as its role says (the roles: `[role "<name>"]` in the
+instance's and the workspace's .ws/config): at the role's path, <package>, <name>, <number> (the next free one)
+and <branch> filled in; one file, or a folder copied from the role's template. Each file whose frontmatter names a
+kind is written by `mdquill write` (MDQUILL_VIA=ws document write), the role's own kind replaced by --kind, which
+must extend it; the others are copied, {{name}} filled in. A trackable file (<name>.trailer.md in the template, or
+a trackable file role) gets `mdtrack init`. Every kind is checked before anything is made. mdquill's guidelines
+for the kinds written are printed at the end.
+
+
+mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
+the instance (WS_HOME), and the links of the moved files themselves. Paths are resolved to their real place first,
+since ~/ws shows workspace documents through links. <new> ending in / (or an existing folder) puts <old> inside
+it. A <new> named <name>.trailer.md for a plain .md also runs `mdtrack init`, which makes it trackable. A file
+git tracks moves with `git mv`. Links in a trackable file's trailer are left alone, and a trackable file whose
+links changed needs a round (`mdtrack commit`), listed at the end. Not searched: the packages (<workspace>/src/),
+which never link to workspace documents, and the scratchpads.
+
+-n, --dry-run: print what would change, change nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+
+from .. import console
+from ..context import Context
+from ..documents import DocumentError, move, setup, write
+from ..workspace import NoWorkspace, Workspaces
+
+log = logging.getLogger('ws.commands.document')
+HELP = __doc__.split('\n', 2)[2].strip()
+
+
+def mv(context: Context, args: list[str]) -> int:
+    dry = args[:1] in (['-n'], ['--dry-run'])
+    args = args[1:] if dry else args
+    if len(args) != 2:
+        raise DocumentError('usage: ws document mv [-n] <old> <new>')
+    planned = move.plan(context, *args)
+    console.out(f'{"would move" if dry else "moved"} {context.shown(planned.old)} -> {context.shown(planned.new)}')
+    console.out(*(f'  links: {context.shown(path)}' for path in planned.others))
+    if dry:
+        if planned.init:
+            console.out(f'  then: mdtrack init {context.shown(planned.step)}')
+        return 0
+    move.apply(planned)
+    if planned.rounds:
+        console.out('trackable files whose links changed, to record with mdtrack commit:',
+                    *(f'  {context.shown(path)}' for path in planned.rounds))
+    return 0
+
+
+def write_document(context: Context, args: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog='ws document write', add_help=True)
+    parser.add_argument('role')
+    parser.add_argument('name')
+    parser.add_argument('--kind', help="a kind that extends the role's own")
+    parser.add_argument('--package')
+    parser.add_argument('--branch')
+    parser.add_argument('--title')
+    parser.add_argument('-n', '--dry-run', action='store_true')
+    a = parser.parse_args(args)
+    try:
+        workspace = Workspaces(context).require('document')
+    except NoWorkspace:
+        raise DocumentError('no active workspace (ws activate <name>, or ws -C <name> document write ...)')
+    planned = write.plan(context, workspace, a.role, a.name, kind=a.kind, package=a.package, branch=a.branch,
+                         title=a.title)
+    for item in planned.items:
+        what = f'{item.kind}' + (', trackable' if item.trailer else '') if item.kind else 'from the template'
+        console.out(f'{"would write" if a.dry_run else "write"} {context.shown(planned.final(item))} ({what})')
+    if a.dry_run:
+        return 0
+    for voice in write.apply(planned, shown=context.shown):
+        console.out('', voice)
+    return 0
+
+
+def main(context: Context, argv: list[str]) -> int:
+    if not argv or argv[0] in ('-h', '--help', 'help'):
+        console.out(HELP)
+        return 0 if argv else 2
+    command, rest = argv[0], argv[1:]
+    try:
+        if command == 'mv':
+            return mv(context, rest)
+        if command == 'write':
+            return write_document(context, rest)
+        if command == '--setup' and not rest:  # run by ws bootstrap only
+            setup.git_setup(context, console.out)
+            setup.mdquill_setup(context, console.out)
+            return 0
+        raise DocumentError(f'unknown command {command!r} (write, mv)')
+    except DocumentError as error:
+        log.error('%s', error)
+        return 1

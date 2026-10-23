@@ -79,9 +79,10 @@ def describe_reading():
             with pytest.raises(ConfigError, match='bad section header'):
                 read(tmp_path, text)
 
-    def it_refuses_an_include_with_the_file_and_line(tmp_path):
-        with pytest.raises(ConfigError, match=r'config:2: \[include\] is not supported'):
-            read(tmp_path, '[a]\n[include]\n\tpath = other\n')
+    def it_reads_an_include_as_a_plain_section_and_never_follows_it(tmp_path):
+        (tmp_path / 'other').write_text('[x]\n\ty = 1\n')
+        config = read(tmp_path, '[a]\n[include]\n\tpath = other\n[includeIf "gitdir:~/w/"]\n\tpath = other\n')
+        assert config.items() == [('include.path', 'other'), ('includeif.gitdir:~/w/.path', 'other')]
 
     def it_refuses_a_key_outside_any_section(tmp_path):
         with pytest.raises(ConfigError, match='bad config line 1'):
@@ -93,12 +94,12 @@ def describe_reading():
 
     def it_reads_a_broken_file_as_empty_when_not_strict_and_refuses_to_write_it(tmp_path):
         path = tmp_path / 'config'
-        path.write_text('[include]\n\tpath = x\n')
+        path.write_text('[a\n\tb = 1\n')
         config = ConfigFile(path, strict=False)
-        assert config.items() == [] and 'is not supported' in str(config.error)
-        with pytest.raises(ConfigError, match='is not supported'):
+        assert config.items() == [] and 'bad section header' in str(config.error)
+        with pytest.raises(ConfigError, match='bad section header'):
             config.set('a.b', '1')
-        assert path.read_text() == '[include]\n\tpath = x\n'
+        assert path.read_text() == '[a\n\tb = 1\n'
 
     def it_reads_an_unreadable_file_as_empty_when_not_strict(tmp_path):
         path = tmp_path / 'config'

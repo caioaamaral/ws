@@ -51,10 +51,10 @@ def describe_ls():
         assert ws('ls', WS_ACTIVE=str(instance.renderer)) == (0, recorded('ls-active.txt'), '')
 
     def it_lists_the_others_and_warns_when_a_workspaces_config_cannot_be_read(ws, instance):
-        config = write_config(instance.ws / 'broken' / '.ws' / 'config', '[include]\n\tpath = x\n')
+        config = write_config(instance.ws / 'broken' / '.ws' / 'config', '[workspace\n\tname = broken\n')
         code, out, err = ws('ls')
         assert code == 0 and 'renderer' in out and 'robots-sim' in out
-        assert err.startswith(f'ws ls: {config}:1: [include] is not supported') and err.endswith('(read as empty)\n')
+        assert err == f'ws ls: bad section header at {config}:1 (read as empty)\n'
         assert ws('-C', 'renderer', 'config', 'workspace.name')[:2] == (0, 'renderer\n')
 
 
@@ -118,9 +118,9 @@ def describe_config():
             6, '', 'ws config: invalid key pattern: [\n')
 
     def it_says_what_is_wrong_with_the_workspaces_config(ws, instance):
-        write_config(instance.renderer / '.ws' / 'config', '[workspace]\n\tname = renderer\n[include]\n\tpath = x\n')
+        write_config(instance.renderer / '.ws' / 'config', '[workspace]\n\tname = renderer\n[a\n')
         code, _, err = ws('-C', str(instance.renderer), 'config', '--list')
-        assert code == 1 and err.startswith('ws config: ') and 'is not supported' in err
+        assert code == 1 and err.startswith('ws config: ') and 'bad section header' in err
 
     def it_finds_the_workspace_from_claude_project_dir(ws, instance):
         assert ws('config', 'workspace.name', CLAUDE_PROJECT_DIR=str(instance.robots_sim))[1] == 'robots-sim\n'

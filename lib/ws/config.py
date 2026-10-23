@@ -6,8 +6,8 @@ the lines of the key it sets.
 
 What it reads: sections and subsections (`[role "plan"]`, and the old `[section.sub]`), names matched without case
 (a subsection's with), values with quotes, backslash escapes and line continuations, `;` and `#` comments, a key given
-several times, and git's booleans. An `[include]` or `[includeIf ...]` section is refused with the file and line,
-since git would read more than this module does.
+several times, and git's booleans. An `[include]` or `[includeIf ...]` section is read as any other and never
+followed, as `git config -f` reads a file (without `--includes`), which is how ws read its config files before.
 
 What it writes: a key's new line with the name's case as given, a write through a link lands in the file it points
 at, and a section left with no key and nothing else in it goes, as git does.
@@ -101,9 +101,6 @@ def _parse_header(text: str, where: str) -> tuple[str, int]:
         prefix = section.lower()
     else:
         prefix = section.lower()
-    base = prefix.split('.', 1)[0]
-    if base in ('include', 'includeif'):
-        raise ConfigError(f'{where}: [{section}] is not supported: ws reads no included files')
     return prefix, match.end()
 
 
