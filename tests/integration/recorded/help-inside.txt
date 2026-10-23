@@ -1,0 +1,22 @@
+renderer (packages) at ~/ws/renderer
+
+usage: ws [-C <workspace>] [-q|-v] <command> [args...]
+
+commands:
+  ls            list the workspaces (found through ws.search, default ~/ws/ itself, ~/ws/*/ and ~/ws/*/*/)
+  activate      open a shell in a workspace (its env.sh loaded, if it has one); from an activated shell, replace it
+  exec          run a command in a workspace's environment
+  workspace     make a workspace: ws workspace new <name> --kind <kind>
+  bootstrap     make this machine and a workspace ready: ws, its completion and templates, then the workspace (cloned first from a URL)
+  deactivate    leave the activated shell (exit, Ctrl-D)
+  claude        manage the workspace's Claude Code sessions (entrypoints, forks, context)
+  manifest      choose the packages of the workspace (.ws/manifest); packages/ follows it
+  package       make a package in the workspace's src/: ws package new <name> [--kind <kind>]
+  status        what is not committed or not pushed in the workspace's repository; on the instance, in every workspace's too
+  config        read or change settings: the workspace's (.ws/config) or, with --global, those of ws itself
+  housekeeping  check the active workspace's layout; fix what is mechanical, list the rest
+  ci            run the checks of the workspace and of the ws package
+  ide           open a workspace in VS Code
+  help          this help
+
+Run 'ws <command> --help' for a command's options.

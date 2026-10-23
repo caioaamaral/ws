@@ -1,0 +1,4 @@
+NAME        KIND      GROUP   PATH                    ACTIVE
+hub-1       instance  -       ~/ws                    
+renderer    packages  -       ~/ws/renderer           yes
+robots-sim  autoproj  robots  ~/ws/robots/robots-sim  
