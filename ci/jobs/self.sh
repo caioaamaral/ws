@@ -85,6 +85,13 @@ if [[ $out != *'all passed: note probe' ]]; then
 else
   echo "   runner: a line of the workspace's ci/triggers runs its job, next to the tool's"
 fi
+out=$(cd "$sandbox" && XDG_STATE_HOME=$sandbox/state tool/ci/run -C w2 --since since 2>&1)
+if [[ $out != *'all passed: note probe' ]]; then
+  echo "   runner: a --since relative to the caller's folder did not find notes/a.md:"; sed 's/^/     /' <<<"$out"
+  status=1
+else
+  echo "   runner: a --since relative to the caller's folder is read from there"
+fi
 
 touch -d '2 hours ago' "$w2/notes/a.md"
 touch "$w2/src/pkg/lib/a.txt" "$w2/src/pkg/lib/README.md" "$w2/src/pkg/.git/HEAD" "$w2/src/pkg/node_modules/x.js" \

@@ -19,7 +19,7 @@ ws ci --tooling --all    # the ws package alone, without a workspace
 ```
 
 `ws ci` runs [`run`](run); `ci/run` takes the same options without the CLI. `--since <file>` compares
-against a file of your choosing instead of the last pass.
+against a file of your choosing instead of the last pass (a relative path is read from the current folder).
 
 It checks one workspace at a time, plus the ws package it runs from. The workspace is resolved like every workspace command
 of `ws`: `-C <name|path>`, else the active one (`WS_ACTIVE`, exported by `ws activate`), else `$CLAUDE_PROJECT_DIR`

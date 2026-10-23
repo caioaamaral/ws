@@ -62,6 +62,7 @@ export WS_ROOT=$root WS_HOME=$WS_HOME WS_TOOL=$tool CI_DIR=$here TESTS_DIR=$here
 state=${XDG_STATE_HOME:-$HOME/.local/state}/ws/ci
 stamp=$state/$name
 since=${since:-$stamp}
+[[ $since == /* ]] || since=$PWD/$since   # the searches run from the workspace's and the tool's folders
 
 # The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash. A ci/
 # holding a runner is a ws package's (the instance's link into the tool), not the workspace's own jobs.
