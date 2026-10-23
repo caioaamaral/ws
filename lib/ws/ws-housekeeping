@@ -154,6 +154,19 @@ PY
   esac
 fi
 
+# --- closed requests ----------------------------------------------------------------------------------------------
+# Writing a request prunes the old closed ones; this pass does it for a session that gets no new request.
+if [[ -d $root/.ws/agents/requests ]]; then
+  section 'closed requests (.ws/agents/requests/)'
+  pruned=$("${ws_cmd[@]}" claude request --prune $( ((check)) && echo --check) 2>&1) || pruned="failed: $pruned"
+  case $pruned in
+    0\ *) ok "none past the kept days" ;;
+    *'to delete') note "$pruned (ws housekeeping deletes them)" ;;
+    failed:*) problem "ws claude request --prune ${pruned}" ;;
+    *) fixed "$pruned" ;;
+  esac
+fi
+
 # --- kind indexes -------------------------------------------------------------------------------------------------
 section 'kind indexes (issues/, prs/, plans/, docs/adr/)'
 index_report=$(python3 - "$root" <<'PY'
