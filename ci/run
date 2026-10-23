@@ -135,9 +135,9 @@ changed_files() {
    done | sed 's|^\./||')
   (cd "$tool" && {
      find . -maxdepth 1 -type f -newer "$since"
-     for dir in bin lib scripts ci templates plugins doc; do
+     for dir in bin lib scripts ci templates plugins doc tests; do
        if [[ -d $dir ]]; then
-         find "$dir" \( -name .git -o -name out -o -name node_modules -o -name __pycache__ \) -prune \
+         find "$dir" \( -name .git -o -name out -o -name node_modules -o -name __pycache__ -o -name '*.egg-info' \) -prune \
            -o -type f -newer "$since" -print
        fi
      done
@@ -188,7 +188,10 @@ guard() {
 guard_before=$(guard)
 
 # Fail closed: a selection that cannot be listed is a failure, never an empty run that "passed".
-mapfile -t order < <(printf '%s\n' "${!selected[@]}" | sort)
+# The package's specs first, fastest first, so a broken function fails before any end-to-end job starts; the rest
+# in name order.
+mapfile -t order < <(printf '%s\n' "${!selected[@]}" |
+  awk '{ rank = ($0 == "unit") ? 0 : ($0 == "integration") ? 1 : 2; print rank "\t" $0 }' | sort | cut -f2)
 if ((${#order[@]} != ${#selected[@]})); then
   echo "ws ci: could not list the ${#selected[@]} selected jobs" >&2
   exit 1

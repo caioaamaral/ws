@@ -5,7 +5,7 @@
 # the original, minus the packages and what each repository ignores; it prints the kind's build steps and the
 # packages to clone; run again, it clones nothing; it adds the allow rules to every workspace found, once, keeping
 # the rules already there, and takes out the OpenTelemetry variables an older ws wrote there, but where
-# CLAUDE_CODE_ENABLE_TELEMETRY is 0; it links claude-metrics. Once per machine, with a workspace, it adds those
+# CLAUDE_CODE_ENABLE_TELEMETRY is 0; it installs ws and claude-metrics with uv (a fake uv here), else links them. Once per machine, with a workspace, it adds those
 # variables to Claude Code's user settings (said on stderr), links and starts the receiver's service (a fake
 # systemctl here) and sets metrics.telemetry; never with the machine only, nor once the key is false. A workspace's
 # URL alone goes to ~/ws/<group>/<name>, read from its .ws/config; a URL with no workspace in it is refused.
@@ -28,6 +28,11 @@ export WS_SYSTEMCTL=$sandbox/systemctl
 printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$*" in *is-active*) [ -e "%s" ] || exit 3 ;; esac\n' \
   "$sandbox/systemctl.log" "$sandbox/active" >"$WS_SYSTEMCTL"
 chmod +x "$WS_SYSTEMCTL"
+# never the user's uv tools: a fake uv that records its calls and makes the two commands uv's install would
+export WS_UV=$sandbox/uv
+printf '#!/bin/sh\necho "$*" >>"%s"\nfor c in ws claude-metrics; do ln -sfn "%s/bin/$c" "$UV_TOOL_BIN_DIR/$c"; done\n' \
+  "$sandbox/uv.log" "$WS_TOOL" >"$WS_UV"
+chmod +x "$WS_UV"
 
 # --- the first machine: an instance, a packages workspace with a package, an autoproj workspace with a buildconf ---
 export HOME=$sandbox/one WS_HOME=$sandbox/one/ws
@@ -36,7 +41,16 @@ out=$("$ws" bootstrap 2>&1) || fail "ws bootstrap, the machine only: $out"
 grep -q 'the machine only' <<<"$out" && [[ -L $HOME/.local/bin/ws && -d $HOME/.local/share/ws/templates ]] ||
   fail "the machine only: the ws link and the templates ($out)"
 [[ $(readlink "$HOME/.local/bin/claude-metrics") == "$WS_TOOL/bin/claude-metrics" ]] ||
-  fail "the machine only: the claude-metrics link ($out)"
+  fail "the machine only: claude-metrics in ~/.local/bin ($out)"
+grep -qx "tool install --quiet --editable $WS_TOOL" "$sandbox/uv.log" ||
+  fail "the machine only: ws installed by uv tool install --editable ($(cat "$sandbox/uv.log" 2>/dev/null))"
+# without uv: links to the checkout's bin/, and an old link is what uv's install replaces
+out=$(HOME=$sandbox/nouv WS_UV=$sandbox/none "$ws" bootstrap 2>&1)
+[[ $(readlink "$sandbox/nouv/.local/bin/ws") == "$WS_TOOL/bin/ws" ]] || fail "without uv: the ws link ($out)"
+grep -q '^  missing uv: ' <<<"$out" || fail "without uv: says how to install it ($out)"
+out=$(HOME=$sandbox/nouv "$ws" bootstrap 2>&1)
+grep -q '^  install ws, claude-metrics in ~/.local/bin (uv tool install --editable' <<<"$out" ||
+  fail "uv over the links an older bootstrap made ($out)"
 [[ -e $HOME/.claude/settings.json || -e $sandbox/systemctl.log ]] && fail "the machine only: telemetry set up ($out)"
 git init -q --bare "$remotes/conf.git"
 git clone -q "$remotes/conf.git" "$sandbox/conf" 2>/dev/null && echo manifest >"$sandbox/conf/manifest" &&

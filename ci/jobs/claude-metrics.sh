@@ -15,8 +15,9 @@ grep -E '^(Ran |OK|FAILED)' <<<"$out" | sed 's/^/   /'
 
 sandbox=$(mktemp -d)
 trap 'chmod -R u+w "$sandbox"; rm -rf "$sandbox"' EXIT
-mkdir -p "$sandbox/w/.ws" "$sandbox/ro/.ws" "$sandbox/plain" "$sandbox/run" "$sandbox/user/ws"
-ln -s "$WS_TOOL/bin" "$sandbox/user/ws/bin"  # the hooks name "$HOME"/ws/bin, a link to the tool's bin/
+mkdir -p "$sandbox/w/.ws" "$sandbox/ro/.ws" "$sandbox/plain" "$sandbox/run" "$sandbox/user/.local/bin"
+# The hooks run claude-metrics from PATH, else ~/.local/bin: the tool under test, as uv's install would put it there.
+ln -s "$WS_TOOL/bin/claude-metrics" "$sandbox/user/.local/bin/claude-metrics"
 touch "$sandbox/w/.ws/config" "$sandbox/ro/.ws/config"
 chmod 555 "$sandbox/ro"
 hooks=$WS_TOOL/plugins/ws/hooks/hooks.json
@@ -35,7 +36,8 @@ while IFS=$'\t' read -r event command; do
     start=$(date +%s%N)
     stdout=$(printf '{"hook_event_name":"%s","session_id":"ci-%s",%s}' "$event" "$project" "$texts" |
       env -u WS_TARGET -u WS_ACTIVE CLAUDE_PROJECT_DIR="$sandbox/$project" CLAUDE_PLUGIN_ROOT="$WS_TOOL/plugins/ws" \
-        HOME="$sandbox/user" XDG_RUNTIME_DIR="$sandbox/run" WS_HOME="$sandbox/home" sh -c "$command" 2>/dev/null)
+        HOME="$sandbox/user" XDG_RUNTIME_DIR="$sandbox/run" WS_HOME="$sandbox/home" PATH=/usr/bin:/bin \
+        sh -c "$command" 2>/dev/null)
     code=$? ms=$((($(date +%s%N) - start) / 1000000))
     ((code == 0)) || fail "$event in $project: exit $code"
     [[ -z $stdout ]] || fail "$event in $project: printed on stdout ($stdout)"
