@@ -26,10 +26,10 @@ from .markdown import PRUNE, SUFFIX, roots
 from ..config import ConfigError, ConfigFile
 from ..context import Context
 from ..roles import Roles
+from .table import MDQUILL_DIR, user_config
 from .write import VIA
 
 ATTR_DIFF = '*.trailer.md diff=mdtrailer'
-MDQUILL_DIR = '.ws/mdquill'
 
 
 def _git(*args: str) -> str:
@@ -99,9 +99,7 @@ def _set(config: ConfigFile, name: str, value: str) -> None:
 def mdquill_setup(context: Context, say: Callable[[str], None]) -> None:
     if not shutil.which('mdquill', path=context.environ.get('PATH')):
         return
-    env = context.environ
-    home = Path(env.get('MDQUILL_HOME') or Path(env.get('XDG_CONFIG_HOME') or context.user_home / '.config') / 'mdquill')
-    config = ConfigFile(home / 'config')
+    config = ConfigFile(user_config(context))
     dirs = (config.get('lookup.dirs') or '').split()
     if MDQUILL_DIR not in dirs:
         _set(config, 'lookup.dirs', ' '.join((dirs or ['.mdquill']) + [MDQUILL_DIR]))

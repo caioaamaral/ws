@@ -1,8 +1,56 @@
-"""ws.documents.move: the links rewritten for a move, and the plan's refusals."""
+"""ws.documents.move: the links rewritten for a move, the plan's refusals, and the rows in mdquill's table."""
+import json
+
 import pytest
 
 from ws.documents import DocumentError
 from ws.documents.move import apply, moved, plan, rewrite
+
+# A table as mdquill keeps it, in a JSON file: path -> [kind, scope]. retrack refuses a file with no row, and one
+# that leaves its scope's workspace, naming the mark to run there.
+FAKE_MDQUILL = '''#!/usr/bin/env python3
+import json, os, sys
+store = os.environ['FAKE_ROWS']
+rows = json.load(open(store))
+command, args = sys.argv[1], sys.argv[2:]
+if command == 'retrack':
+    old, new = args
+    if old not in rows:
+        sys.exit(print(f"mdquill: {old} has no row in its scopes' tables", file=sys.stderr) or 1)
+    kind, scope = rows[old]
+    if not new.startswith(os.path.dirname(os.path.dirname(scope)) + '/'):
+        sys.exit(print(f"mdquill: {new} is outside {scope}'s folder: `mdquill drop {old}`, then "
+                       f"`mdquill mark {new} {kind}` in its new scope", file=sys.stderr) or 1)
+    rows[new] = rows.pop(old)
+elif command == 'mark':
+    assert args[2] == '--scope' and os.path.isdir(args[3])
+    rows[args[0]] = [args[1], args[3]]
+elif command == 'drop':
+    del rows[args[0]]
+json.dump(rows, open(store, 'w'))
+'''
+
+
+class Rows:
+    """The fake mdquill and the table it keeps: `env` for a context that finds it, `table` to set or read the rows."""
+
+    def __init__(self, tmp_path):
+        folder, self.store = tmp_path / 'tools', tmp_path / 'rows.json'
+        folder.mkdir()
+        (folder / 'mdquill').write_text(FAKE_MDQUILL)
+        (folder / 'mdquill').chmod(0o755)
+        self.store.write_text('{}')
+        self.env = {'PATH': f'{folder}:/usr/bin:/bin', 'FAKE_ROWS': str(self.store)}
+
+    def table(self, add: dict | None = None) -> dict:
+        if add:
+            self.store.write_text(json.dumps({str(path): [kind, str(scope)] for path, (kind, scope) in add.items()}))
+        return {path: tuple(row) for path, row in json.loads(self.store.read_text()).items()}
+
+
+@pytest.fixture
+def rows(tmp_path):
+    return Rows(tmp_path)
 
 
 def describe_moved():
@@ -72,8 +120,61 @@ def describe_plan():
         moving = plan(instance.context(), str(instance.renderer / 'plans' / 'p.md'),
                       str(instance.renderer / 'archived' / 'plans' / 'p.md'))
         assert moving.others == [instance.renderer / 'README.md', instance.robots_sim / 'notes.md']
-        apply(moving)
+        assert apply(instance.context(), moving) == []
         assert (instance.renderer / 'README.md').read_text() == '[plan](archived/plans/p.md)\n'
         assert (instance.robots_sim / 'notes.md').read_text() == '[theirs](../../renderer/archived/plans/p.md)\n'
         assert (instance.renderer / 'archived' / 'plans' / 'p.md').read_text() == '[back](../../README.md)\n'
         assert not (instance.renderer / 'plans' / 'p.md').exists()
+
+
+def describe_the_rows():
+    def it_takes_each_row_along_and_leaves_a_file_with_none(instance, rows):
+        scope = instance.renderer / '.ws' / 'mdquill'
+        (instance.renderer / 'plans').mkdir()
+        for name in ('p.md', 'q.md'):
+            (instance.renderer / 'plans' / name).write_text('')
+        rows.table({instance.renderer / 'plans' / 'p.md': ('plan', scope)})
+        context = instance.context(**rows.env)
+        moving = plan(context, str(instance.renderer / 'plans'), str(instance.renderer / 'archived') + '/')
+        assert apply(context, moving) == []
+        assert rows.table() == {str(instance.renderer / 'archived' / 'plans' / 'p.md'): ('plan', str(scope))}
+
+    def it_moves_a_row_into_the_new_workspaces_table(instance, rows):
+        (instance.renderer / 'p.md').write_text('')
+        rows.table({instance.renderer / 'p.md': ('plan', instance.renderer / '.ws' / 'mdquill')})
+        context = instance.context(**rows.env)
+        assert apply(context, plan(context, str(instance.renderer / 'p.md'), str(instance.robots_sim / 'p.md'))) == []
+        there = instance.robots_sim / '.ws' / 'mdquill'
+        assert there.is_dir() and rows.table() == {str(instance.robots_sim / 'p.md'): ('plan', str(there))}
+
+    def it_says_what_mdquill_could_not_do(instance, rows, tmp_path):
+        (instance.renderer / 'p.md').write_text('')
+        rows.table({instance.renderer / 'p.md': ('plan', instance.renderer / '.ws' / 'mdquill')})
+        outside = tmp_path / 'elsewhere'
+        outside.mkdir()
+        context = instance.context(**rows.env)
+        problems = apply(context, plan(context, str(instance.renderer / 'p.md'), str(outside) + '/'))
+        assert len(problems) == 1 and 'is outside' in problems[0]
+
+    def it_moves_without_mdquill(instance):
+        (instance.renderer / 'p.md').write_text('')
+        context = instance.context()
+        assert apply(context, plan(context, str(instance.renderer / 'p.md'), str(instance.renderer / 'q.md'))) == []
+
+    def it_says_once_when_mdquill_is_too_old_for_the_table(instance, rows):
+        (instance.renderer / 'plans').mkdir()
+        for name in ('p.md', 'q.md'):
+            (instance.renderer / 'plans' / name).write_text('')
+        mdquill = rows.store.parent / 'tools' / 'mdquill'
+        mdquill.write_text("#!/bin/sh\necho \"mdquill: error: argument command: invalid choice: 'retrack'\" >&2; exit 2\n")
+        context = instance.context(**rows.env)
+        moving = plan(context, str(instance.renderer / 'plans'), str(instance.renderer / 'archived') + '/')
+        assert apply(context, moving) == ['mdquill is older than ws needs (it has no table of documents): update it']
+
+    def it_names_the_document_whose_row_did_not_follow(instance, rows, tmp_path):
+        (instance.renderer / 'p.md').write_text('')
+        rows.table({instance.renderer / 'p.md': ('plan', instance.renderer / '.ws' / 'mdquill')})
+        (tmp_path / 'elsewhere').mkdir()
+        context = instance.context(**rows.env)
+        problems = apply(context, plan(context, str(instance.renderer / 'p.md'), str(tmp_path / 'elsewhere') + '/'))
+        assert len(problems) == 1 and problems[0].startswith(f"{context.shown(instance.renderer / 'p.md')}: its row")
