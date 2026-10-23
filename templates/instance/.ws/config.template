@@ -34,3 +34,32 @@
 	kind = pr
 	shape = file
 	track = false
+
+# The links the instance shows of its workspaces (ws housekeeping makes them, relative, where the target exists): at
+# is where a link goes here, to what it points at; each = workspace makes one per workspace, each = report one per
+# folder in the parent of to. <ws path> and <ws> are the workspace's path and name. What the keys mean: the ws
+# package's README, "The instance's links".
+[link "plans"]
+	at = plans/<ws path>
+	to = <ws path>/plans
+	each = workspace
+[link "issues"]
+	at = issues/<ws path>
+	to = <ws path>/issues
+	each = workspace
+[link "prs"]
+	at = prs/<ws path>
+	to = <ws path>/prs
+	each = workspace
+[link "scratchpads"]
+	at = scratchpads/<ws path>
+	to = <ws path>/scratchpads
+	each = workspace
+[link "experiments"]
+	at = experiments/<ws>.<report>
+	to = <ws path>/repports/<report>
+	each = report
+[link "metrics"]
+	at = metrics/<ws path>
+	to = <ws path>/metrics
+	each = workspace

@@ -11,12 +11,13 @@
 # none, the machine only. For it: clones the upstream it wraps ([source] url, branch, path) when missing; runs ws
 # housekeeping (packages/, COLCON_IGNORE, isolated workspaces); prints the kind's build steps, to run by hand. On an
 # instance, also every workspace it lists ([workspace "<name>"] path, url): cloned when missing, then prepared the
-# same way. Last, git's drivers for trackable files in every repository that holds one (mdtrack, mdtrailer),
-# .ws/mdquill in mdquill's [lookup] dirs, and the settings every workspace holds (ws_settings: the allow rules).
-# With a workspace, once per machine (metrics.telemetry unset in the global config): claude-metrics' telemetry, the
-# OpenTelemetry variables added to Claude Code's user settings, said in yellow on stderr, and the receiver's systemd
-# user service linked and started; `ws config --global metrics.telemetry false` before turns it off. ws bootstrap
-# never commits, never pushes, and installs nothing outside ~/.local but that user service.
+# same way, and the instance's links to their documents, reports and metrics made (lib/ws/links.py). Last, git's
+# drivers for trackable files in every repository that holds one (mdtrack, mdtrailer), .ws/mdquill in mdquill's
+# [lookup] dirs, and the settings every workspace holds (ws_settings: the allow rules). With a workspace, once per
+# machine (metrics.telemetry unset in the global config): claude-metrics' telemetry, the OpenTelemetry variables added
+# to Claude Code's user settings, said in yellow on stderr, and the receiver's systemd user service linked and
+# started; `ws config --global metrics.telemetry false` before turns it off. ws bootstrap never commits, never
+# pushes, and installs nothing outside ~/.local but that user service.
 
 set -euo pipefail
 
@@ -25,7 +26,7 @@ lib=$(dirname "$(readlink -f "$0")")
 . "$lib/common.sh"
 PROG="ws bootstrap"
 
-usage() { sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "$PROG: $*" >&2; exit 2; }
 shown() { echo "${1/#$HOME/\~}"; }
 
@@ -310,6 +311,17 @@ if [[ -n $target ]]; then
   kinds+=("$(ws_conf "$target" workspace.kind)")
   if [[ ${kinds[0]} == instance ]]; then
     instance_workspaces "$target"
+    echo
+    echo "$PROG: the instance's links"
+    # the step's failure is said, never the end of the run: the git drivers, mdquill and the allow rules follow
+    { python3 "$lib/links.py" --home "$target" "$target" 2>&1 || echo $'problem\tlib/ws/links.py failed'; } |
+      while IFS=$'\t' read -r tag text; do
+        case $tag in
+          made) echo "  link    $text" ;;
+          ok) echo "  ok      $text" ;;
+          problem|note) echo "  note    $text" ;;
+        esac
+      done
     while IFS=$'\t' read -r _ rel _; do
       [[ -n $rel ]] && kinds+=("$(ws_conf "$target/$rel" workspace.kind)")
     done < <(WS_HOME=$target ws_listed)
