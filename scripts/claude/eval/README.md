@@ -122,7 +122,8 @@ In `<out>/<stamp>/`:
 `~/snapshot/ws/` keeps saved states of `~/ws` and `~/.claude`:
 
 - **`<stamp>.tar.gz`:** saved when a run in today's state starts: the tooling (its folders' contents, even when they are
-  links into a package; `ws/links.txt` lists such links), each workspace's `CLAUDE.md`, `.ws/`,
+  links into a package; `ws/links.txt` lists such links, and the instance's links to the workspaces' documents, which
+  it does not follow), each workspace's `CLAUDE.md`, `.ws/`,
   `.claude/` and markdown documents, the user-level rules, skills and settings, every workspace's memory (no sources,
   build trees or files over 256 KiB). Its `context.md` names it.
 - **`current`:** a link to the live `~/ws`: today's state, the default reference.
