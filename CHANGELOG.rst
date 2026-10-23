@@ -47,6 +47,8 @@ Changed
 - The skills' reports: ``ws:sanity`` writes ``~/ws/reports/sanity-<date>.md``; ``ws:remaining`` writes into the
   session's whiteboard and puts each piece left on its work list; ``ws:overview`` reads them there.
 
+- ``doc/workspace-content.md`` describes the roles, how an instance defines their kinds and what each role's skill
+  adds, instead of the formats of issues, plans, ADRs and PR drafts, which are now the kinds of each instance.
 - The skill ``ws:bench``: every report's ``run.sh`` starts under ``capsule``, in the background and watched, and runs
   in phases, a smoke phase first, printing capsule's progress lines.
 

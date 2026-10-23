@@ -385,7 +385,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
@@ -420,7 +420,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken. |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
@@ -578,7 +578,7 @@ ws/                        # this package; ~/ws links bin, lib, scripts, ci, tem
 ├── doc/claude-code.md     # this page
 └── plugins/
     ├── .claude-plugin/marketplace.json   # the ws marketplace
-    ├── ws/                # skills/{wrap-up,amend,presentation,bench,sanity,remaining,overview}/, hooks/{hooks.json,git-gh.py,test-git-gh.sh}
+    ├── ws/                # skills/{wrap-up,amend,presentation,bench,sanity,remaining,overview,plan,report,handoff,issue,pr}/, hooks/{hooks.json,git-gh.py,test-git-gh.sh}
     └── linter/            # skills/{markdown,mermaid}/
 
 <workspace>/

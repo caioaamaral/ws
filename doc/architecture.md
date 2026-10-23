@@ -160,7 +160,9 @@ built-ins, in the policy's order. What the keys mean:
 `plugins/` is a Claude Code marketplace of type `directory`, named `ws`, with two plugins:
 
 - **`ws`:** the skills of the workspaces' workflow (`ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`,
-  `ws:sanity`, `ws:remaining`, `ws:overview`) and the hooks (the git command guard, peers, refresh requests).
+  `ws:sanity`, `ws:remaining`, `ws:overview`), a skill per document role (`ws:plan`, `ws:report`, `ws:handoff`,
+  `ws:issue`, `ws:pr`, see [the content guide](workspace-content.md#the-skill-of-each-role)) and the hooks (the git
+  command guard, peers, refresh requests, the warning when no document kinds are around).
 - **`linter`:** `linter:markdown` and `linter:mermaid`, which run the scripts' linters.
 
 Each workspace declares the marketplace by the path `~/ws/.claude/plugins` and enables the plugins in its
