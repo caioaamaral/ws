@@ -50,6 +50,12 @@ Added
   opens the report's folder to the other workspaces' sessions (their ``additionalDirectories``, the user's own entries
   kept, never removed).
 - ``ws housekeeping`` deletes the closed requests past the kept days (``ws claude request --prune [--check]``).
+- The ``ws ci`` job ``doc-links`` (``scripts/linters/doc-links.py``): the links of every document of the workspace
+  under test, every ``.md`` below it and every row of mdquill's document tables, nested workspaces and an ignore list
+  left out (``src/``, ``scratchpads/``, ``archived/``, ``templates/``, ``metrics/raw/``, run output, the ``[source]``
+  clone, and ``[lint "links"] ignore`` of the workspace's and the instance's ``.ws/config``). A document that is a
+  link to nothing is a problem, and so is a link to a missing file or anchor; in ``whiteboards/`` (``[lint "links"]
+  symlinks-only``) only the links that lead nowhere are.
 
 Changed
 -------

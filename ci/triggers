@@ -7,9 +7,9 @@
 # matches. `ws ci --list` prints this table; `ws ci --tooling` uses only the `~ws/` lines.
 
 # The workspace under test
-*.md                        markdown
+*.md                        markdown doc-links
 CLAUDE.md                   claude-md
-.ws/*                       cli housekeeping links
+.ws/*                       cli housekeeping links doc-links
 .claude/hooks/*             hooks settings
 .claude/settings.json       settings hooks
 .claude/plugins/*           plugins claude-md
@@ -40,10 +40,11 @@ ci/*                        self
 ~ws/lib/ws/@(roles|config|workspace).py document
 ~ws/lib/ws/commands/document.py document bootstrap
 ~ws/templates/*             workspace package bootstrap templates links
-~ws/scripts/linters/*       markdown document
+~ws/scripts/linters/*       markdown document doc-links
 ~ws/plugins/*               plugins claude-md
 ~ws/plugins/ws/hooks/*      hooks settings sessions claude-metrics
 ~ws/bin/claude-metrics      claude-metrics
 ~ws/lib/claude_metrics/*    claude-metrics
 ~ws/ci/*                    self
+~ws/ci/jobs/doc-links.sh    doc-links
 ~ws/scripts/*               scripts

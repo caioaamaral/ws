@@ -16,6 +16,7 @@ Each folder has its own README: [claude](claude/README.md) (its [eval](claude/ev
 | Script | Purpose | Run by |
 | --- | --- | --- |
 | `linters/markdown.py` | Links, images, anchors and structure of markdown files (`--external` also checks http links; a folder's `.lint-markdown` exempts fixtures and run outputs; a `.trailer.md` is read through `mdtrailer cat`) | `lint-markdown [<path>...]`, the `linter:markdown` skill, `ws ci` |
+| `linters/doc-links.py` | The links of every document of a workspace: every `.md` below its root and every row of mdquill's tables, nested workspaces and an ignore list left out (`[lint "links"]` in `.ws/config`); a document that is a link to nothing, a missing file or anchor; in `whiteboards/`, only the links that lead nowhere | `ws ci` (job `doc-links`) |
 | `linters/mermaid.sh` | Every mermaid diagram of `.md` and `.mmd` files parses (renders it with the Mermaid CLI) | `lint-mermaid [<path>...]`, the `linter:mermaid` skill, `ws ci` |
 | `render/mermaid.sh` | Renders diagrams to PNG to look at their layout: `<file>[:<fence line>]` | `render-mermaid --out <dir> <file>:<line>` |
 | `git/amend-commit.sh` | Folds a change into an older commit and rebuilds the commits after it; never pushes | the `ws:amend` skill |
