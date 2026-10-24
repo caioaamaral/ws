@@ -184,6 +184,9 @@ run $with "${document[@]}" mv "$w/issues/arm/0001-slow-grip.md" "$w/archived/iss
   fail 'mv a document with a row'
 grep -qxF "issue	$w/archived/issues/arm/0001-slow-grip.md" "$rows" && ! grep -qF '	'"$w/issues/arm/0001" "$rows" ||
   fail "mv takes the row along: $(cat "$rows")"
+run $with "${document[@]}" mv "$w/issues/arm/0002-loose-grip.md" "$w/archived/issues/arm/" >/dev/null &&
+  write issue worn-grip --package arm >/dev/null && [[ -f $w/issues/arm/0003-worn-grip.md ]] ||
+  fail "write: a number archived from the folder is not given again: $(ls "$w/issues/arm" 2>&1)"
 
 ((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds), the table checked"
 exit $status

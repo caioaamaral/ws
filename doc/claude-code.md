@@ -146,10 +146,10 @@ absolute globs.
 
 A fork whose goal is reached marks itself **done**: `ws claude scope --done` (the last step of `ws:wrap-up`) writes
 `status: done` and the date on the fork in `sessions.json`, and archives the handoff it was started from, if any
-(`archived/.claude/handoffs/`, with a row in `archived/README.md`). A
-done session holds no files, so it is no one's peer; on each prompt the hook tells it its goal is done. The user then
-gives it a new goal (`ws claude scope --goal ...`, which clears the done state) or closes it, and
-`ws claude prune --done` removes the done forks once they have exited. Entrypoints are never done.
+(`archived/.claude/handoffs/`, with a row in `archived/README.md`, and its row in mdquill's table of documents moved
+along, as `ws document mv` does). A done session holds no files, so it is no one's peer; on each prompt the hook tells
+it its goal is done. The user then gives it a new goal (`ws claude scope --goal ...`, which clears the done state) or
+closes it, and `ws claude prune --done` removes the done forks once they have exited. Entrypoints are never done.
 
 ### Requests between sessions
 

@@ -91,6 +91,16 @@ def describe_placeholders():
             (tmp_path / name).write_text('')
         assert next_number(tmp_path) == '0008'
 
+    def it_counts_the_numbers_archived_from_the_same_folder(tmp_path):
+        (tmp_path / 'issues' / 'arm').mkdir(parents=True)
+        (tmp_path / 'issues' / 'arm' / '0002-a.md').write_text('')
+        (tmp_path / 'archived' / 'issues' / 'arm').mkdir(parents=True)
+        (tmp_path / 'archived' / 'issues' / 'arm' / '0005-b.md').write_text('')
+        (tmp_path / 'archived' / 'issues' / 'other').mkdir(parents=True)
+        (tmp_path / 'archived' / 'issues' / 'other' / '0009-c.md').write_text('')
+        assert next_number(tmp_path / 'issues' / 'arm', tmp_path) == '0006'
+        assert next_number(tmp_path / 'issues' / 'arm') == '0003'
+
 
 def describe_mdquill_scopes():
     def scopes(instance, workspace, order=None, isolated=False):

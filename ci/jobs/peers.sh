@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sessions running alongside: bounds overlap, inherited vs declared bounds, the reminder while they are undeclared,
 # the peer list (running sessions faked), the hooks' change detection, `ws claude scope` and `fork --handoff`, the
-# done state (`scope --done`, left out of the peers, `prune --done`).
+# done state (`scope --done`, its handoff archived with its mdquill row, left out of the peers, `prune --done`).
 set -uo pipefail
 wc=$WS_TOOL/lib/ws/ws-claude
 [[ -f $wc ]] || { echo "   missing $wc"; exit 1; }
@@ -9,6 +9,9 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/.claude/rules" "$sandbox/.claude/handoffs" "$sandbox/bin" "$sandbox/state"
 cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
+# mdquill: retrack only, noted in retracked, so no real table of documents is ever read or written.
+printf '#!/bin/sh\n[ "$1" = retrack ] && echo "$2 $3" >>"${0%%/bin/*}/retracked"\n' >"$sandbox/bin/mdquill"
+chmod +x "$sandbox/bin/mdquill"
 mkdir -p "$sandbox/.ws" && git config -f "$sandbox/.ws/config" workspace.name ws
 # Every input ws-claude resolves a workspace from points at the sandbox; never at a real workspace.
 export PATH=$sandbox/bin:$PATH XDG_STATE_HOME=$sandbox/state WS_TARGET=$sandbox WS_ACTIVE=$sandbox WS_ROOT=$sandbox
@@ -265,12 +268,38 @@ grep -qF '](../../../plans/x.md)' "$sandbox/archived/.claude/handoffs/job.md" \
   || fail 'scope --done archives the handoff with its links one level deeper'
 grep -q '^| \[job\](.claude/handoffs/job.md): do the job | handoff | ' "$sandbox/archived/README.md" \
   || fail 'scope --done adds the handoff row to archived/README.md'
+grep -qx "$sandbox/.claude/handoffs/job.md $sandbox/archived/.claude/handoffs/job.md" "$sandbox/retracked" 2>/dev/null \
+  || fail "scope --done moves the handoff's row in mdquill's table (mdquill retrack)"
 mc scope ws --done >/dev/null 2>&1 && fail 'scope --done refuses an entrypoint'
 CLAUDE_CODE_SESSION_ID=$job mc scope --goal again | grep -q done && fail 'a new goal clears done'
 CLAUDE_CODE_SESSION_ID=$job mc scope --done >/dev/null
 mc prune --done -y | grep -q 'deleted 1 sessions' || fail 'prune --done deletes the done fork'
 python3 -c 'import json,sys; sys.exit(sys.argv[2] in json.load(open(sys.argv[1]))["forks"])' \
   "$sandbox/.claude/sessions.json" "$job" || fail 'prune --done drops it from the registry'
+# An mdquill that fails, or cannot run at all: the archive is whole (file, index row, done state), and the warning
+# says its sentence once.
+mv "$sandbox/bin/mdquill" "$sandbox/mdquill.ok"
+for broken in fails cannot-run; do
+  if [[ $broken == fails ]]; then
+    printf '#!/bin/sh\necho "mdquill: outside every scope" >&2\nexit 1\n' >"$sandbox/bin/mdquill"
+  else
+    printf '#!/nonexistent/sh\n' >"$sandbox/bin/mdquill"
+  fi
+  chmod +x "$sandbox/bin/mdquill"
+  printf '# Handoff: %s job\n' "$broken" >"$sandbox/.claude/handoffs/$broken.md"
+  mc fork ws "$broken" --handoff ".claude/handoffs/$broken.md" </dev/null >/dev/null
+  id=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(next(i for i, f in r["forks"].items() if f.get("handoff", "").endswith(sys.argv[2])))' \
+    "$sandbox/.claude/sessions.json" "/$broken.md")
+  # PATH without the user's folders: a script that cannot run sends the search on to the next mdquill on PATH.
+  err=$(PATH=$sandbox/bin:/usr/bin:/bin CLAUDE_CODE_SESSION_ID=$id mc scope --done 2>&1 >/dev/null) || fail "scope --done with an mdquill that $broken exits 0"
+  [[ -f $sandbox/archived/.claude/handoffs/$broken.md ]] && grep -q "^| \[$broken\](" "$sandbox/archived/README.md" ||
+    fail "scope --done with an mdquill that $broken still archives the handoff and adds its row"
+  [[ $(grep -c "did not follow it" <<<"$err") == 1 && $(grep -o "did not follow it" <<<"$err" | wc -l) == 1 ]] ||
+    fail "scope --done with an mdquill that $broken warns once: $err"
+  python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["forks"][sys.argv[2]].get("status") != "done")' \
+    "$sandbox/.claude/sessions.json" "$id" || fail "scope --done with an mdquill that $broken marks the fork done"
+done
+mv "$sandbox/mdquill.ok" "$sandbox/bin/mdquill"
 
 ((status)) || echo '   overlap, bounds, reminder, peers, hooks, scope, fork --handoff and done checked'
 exit $status

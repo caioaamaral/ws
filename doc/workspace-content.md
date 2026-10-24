@@ -26,7 +26,7 @@ workspace may add roles, or replace a role's keys, in its own `.ws/config`, unle
 
 ```ini
 [role "report"]
-    path = experiments/<package>/<name>/   ; <package>, <name>, <branch>, <number> (the next free one)
+    path = experiments/<package>/<name>/   ; <package>, <name>, <branch>, <number> (next free one, archived/ counted)
     kind = report                          ; the kind mdquill writes the document from
     shape = folder                         ; folder (copied from the template report/) or file
     track = true                           ; a trackable file, <name>.trailer.md, with its history in a trailer

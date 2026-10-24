@@ -1,13 +1,13 @@
 """Placing a new document as its role says.
 
 A role (`[role "<name>"]`, read through `ws.roles`) gives the path, with `<package>`, `<name>`, `<number>` (the next
-free one) and `<branch>` filled in, the kind, the shape (one file, or a folder copied from the role's template) and
-whether its document is trackable. Each file whose frontmatter names a kind is written by `mdquill write`
-(`MDQUILL_VIA=ws document write`), the role's own kind replaced by `--kind`, which must extend it; the others are
-copied, `{{name}}` filled in. Each file mdquill writes gets its row in the workspace's table of documents
-(`ws.documents.table`), and keeps it through `mdtrack init`, which makes a trackable file `<name>.trailer.md`. `plan`
-checks every kind before anything is made; `apply` makes the files and returns mdquill's guidelines for the kinds
-written.
+free one, counting the same folder under archived/) and `<branch>` filled in, the kind, the shape (one file, or a folder
+copied from the role's template) and whether its document is trackable. Each file whose frontmatter names a kind is
+written by `mdquill write` (`MDQUILL_VIA=ws document write`), the role's own kind replaced by `--kind`, which must
+extend it; the others are copied, `{{name}}` filled in. Each file mdquill writes gets its row in the workspace's table
+of documents (`ws.documents.table`), and keeps it through `mdtrack init`, which makes a trackable file
+`<name>.trailer.md`. `plan` checks every kind before anything is made; `apply` makes the files and returns mdquill's
+guidelines for the kinds written.
 """
 from __future__ import annotations
 
@@ -82,8 +82,13 @@ def fill(pattern: str, values: dict[str, str]) -> str:
     return pattern
 
 
-def next_number(folder: Path) -> str:
-    numbers = [int(m.group(1)) for path in (folder.iterdir() if folder.is_dir() else ())
+def next_number(folder: Path, root: Path | None = None) -> str:
+    """The number after the highest in folder and, given the workspace's root, in the same folder under archived/,
+    where done documents keep their numbers."""
+    folders = [folder]
+    if root is not None and folder.is_relative_to(root) and not folder.is_relative_to(root / 'archived'):
+        folders.append(root / 'archived' / folder.relative_to(root))
+    numbers = [int(m.group(1)) for each in folders for path in (each.iterdir() if each.is_dir() else ())
                for m in [re.match(r'(\d{4})-', path.name)] if m]
     return f'{max(numbers, default=0) + 1:04d}'
 
@@ -145,7 +150,7 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
         values['package'] = package
     root = workspace.root
     if '<number>' in pattern:
-        values['number'] = next_number((root / fill(pattern, dict(values, number='0000')).rstrip('/')).parent)
+        values['number'] = next_number((root / fill(pattern, dict(values, number='0000')).rstrip('/')).parent, root)
     dest = root / fill(pattern, values).rstrip('/')
     if dest.exists() or (dest.suffix == '.md' and dest.with_name(dest.name[:-3] + SUFFIX).exists()):
         raise DocumentError(f'{dest}: already exists')
