@@ -77,8 +77,10 @@ Fixed
   ``## Reports: `repports/<package>/` `` gave ``#reports-repports``, where GitHub gives
   ``#reports-repportspackage``. Tags and link targets are now stripped outside inline code only.
 - ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
-  instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
-  leaves what they point to out.
+  instance's links to them, and failed under capsule's fence, and on a broken link (rsync exit 23). It now follows
+  only the tooling's links (``bin``, ``lib``, ``scripts``, ``doc``, ``.claude/plugins``, and ``ci`` where an
+  instance still links it) and copies every other link as a link, a broken one too (an absolute one below the home folder made relative), all listed in
+  ``ws/links.txt``.
 - ``ws document write`` wrote from a kind a scope had turned off (``mdquill kinds <kind> off``); it now refuses
   before making anything, as for a kind no scope defines.
 - ``ws document mv`` of a tracked document (a file or a folder) to a place its repository ignores (the instance's

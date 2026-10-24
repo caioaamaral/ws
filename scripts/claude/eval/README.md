@@ -121,11 +121,14 @@ In `<out>/<stamp>/`:
 
 `~/snapshot/ws/` keeps saved states of `~/ws` and `~/.claude`:
 
-- **`<stamp>.tar.gz`:** saved when a run in today's state starts: the tooling (its folders' contents, even when they are
-  links into a package; `ws/links.txt` lists such links, and the instance's links to the workspaces' documents, which
-  it does not follow), each workspace's `CLAUDE.md`, `.ws/`,
+- **`<stamp>.tar.gz`:** saved when a run in today's state starts: the tooling (the contents of `bin`, `lib`,
+  `scripts`, `doc` and `.claude/plugins`, which are links into a package, and of `ci` where an older instance still
+  links it), each workspace's `CLAUDE.md`, `.ws/`,
   `.claude/` and markdown documents, the user-level rules, skills and settings, every workspace's memory (no sources,
-  build trees or files over 256 KiB). Its `context.md` names it.
+  build trees or files over 256 KiB). Every other link (the instance's links to the workspaces' documents, a
+  whiteboard's link to a plan) is copied as a link, even a broken one; an absolute one below the home folder becomes
+  the relative link to the same place, so it never leads into the live tree. `ws/links.txt` lists every link as it
+  was. Its `context.md` names it.
 - **`current`:** a link to the live `~/ws`: today's state, the default reference.
 
 With `--reference ~/snapshot/ws/<stamp>.tar.gz` the sessions run in that saved state: the workspace copy takes what
