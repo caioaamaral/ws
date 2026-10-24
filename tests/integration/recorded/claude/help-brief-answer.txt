@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+usage: ws claude brief answer [-h] --answers JSON [--session SESSION]
+
+options:
+  -h, --help         show this help message and exit
+  --answers JSON     {"<id>": {"text": "<question as shown>", "answer": "<text>"}}
+  --session SESSION  name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+--- stderr

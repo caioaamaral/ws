@@ -11,8 +11,7 @@
 # an object; a request reaches a running session whose inbox is alive).
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
-wc=$WS_TOOL/lib/ws/ws-claude
-for need in "$ws" "$wc" "$CI_DIR/lib/fake-claude"; do [[ -e $need ]] || { echo "   missing $need"; exit 1; }; done
+for need in "$ws" "$CI_DIR/lib/fake-claude"; do [[ -e $need ]] || { echo "   missing $need"; exit 1; }; done
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
 sandbox=$(mktemp -d)
@@ -30,7 +29,7 @@ done
 # A clean environment: the sandbox HOME and WS_HOME, no workspace and no session from the caller.
 sb() { env -i HOME="$home" WS_HOME="$home/ws" PATH="$sandbox/bin:/usr/bin:/bin" TERM=dumb "$@"; }
 in_one() { sb WS_TARGET="$one" "$@"; }
-mc() { in_one python3 "$wc" "$@"; }
+mc() { in_one python3 "$ws" claude "$@"; }
 
 # Made-up sessions of robots-sim: an entrypoint, a fork with a transcript (running, waiting), a fork without one, and
 # a session of renderer. The running file names this script's own pid, so it is alive, with its real start time.
@@ -61,16 +60,9 @@ start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 print(ep, fk, unstarted, other)
 PY
 )
-# Only the sandbox: stop before anything writes if ws-claude resolves another workspace.
-resolved=$(in_one python3 - "$wc" <<'PY'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-module = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader))
-loader.exec_module(module)
-print(module.ROOT)
-PY
-)
-[[ $resolved == "$one" ]] || { echo "   FAIL: ws-claude resolved $resolved, not the sandbox: stopping before it writes anything"; exit 1; }
+# Only the sandbox: stop before anything writes if ws resolves another workspace.
+resolved=$(in_one python3 "$ws" config workspace.root)
+[[ $resolved == "$(readlink -f "$one")" ]] || { echo "   FAIL: ws resolved $resolved, not the sandbox: stopping before it writes anything"; exit 1; }
 
 # --- list --json ---------------------------------------------------------------------------------------------------
 check_json() {  # check_json <what> <python expression on d, the parsed output>  (stdin: the JSON)
@@ -89,25 +81,34 @@ check_json 'list --json: a fork without a transcript, not running, with its regi
   '(f := {s["id"]: s for s in d["workspaces"][0]["entrypoints"][0]["forks"]}["'"$unstarted"'"])["state"] == "not-running" and not f["transcript"] and f["sizeBytes"] == 0 and f["lastActivity"].endswith("Z") and f["pid"] is None' <<<"$out"
 check_json 'list --json: every session object has the contract fields' \
   'all(set(s) >= {"id","name","kind","entrypoint","goal","paths","handoff","done","state","waitingFor","pid","statusUpdatedAt","lastActivity","sizeBytes","pending","peers"} for e in d["workspaces"][0]["entrypoints"] for s in e["forks"] + [e["session"]])' <<<"$out"
-out=$(cd / && sb python3 "$wc" list --json --all) || fail 'list --json --all runs without a workspace'
+out=$(cd / && sb python3 "$ws" claude list --json --all) || fail 'list --json --all runs without a workspace'
 check_json 'list --json --all: both workspaces' \
   'sorted(w["name"] for w in d["workspaces"]) == ["renderer", "robots-sim"]' <<<"$out"
 check_json 'list --json --all: a session of no entrypoint goes to sessions' \
   '[s["name"] for w in d["workspaces"] if w["name"] == "renderer" for s in w["sessions"]] == ["renderer:shadows"]' <<<"$out"
-(cd / && sb python3 "$wc" list --json) >/dev/null 2>&1 && fail 'list --json without --all needs a workspace'
+(cd / && sb python3 "$ws" claude list --json) >/dev/null 2>&1 && fail 'list --json without --all needs a workspace'
 mc list | head -1 | grep -q '^NAME' || fail 'list: the text table stays'
-out=$(cd / && sb python3 "$wc" list --all) || fail 'list --all (text) runs without a workspace'
+out=$(cd / && sb python3 "$ws" claude list --all) || fail 'list --all (text) runs without a workspace'
 grep -q '== renderer' <<<"$out" && grep -q '== robots-sim' <<<"$out" || fail "list --all: a table per workspace ($out)"
 
 # --- requests ------------------------------------------------------------------------------------------------------
 reqs=$one/.ws/agents/requests/robots-sim--fresh
 only_request() { ls "$reqs"/*.md 2>/dev/null | sort | tail -1; }  # the newest: ids sort by time
-field() { python3 - "$wc" "$1" "$2" <<'PY'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
-fields, body = m.read_frontmatter(open(sys.argv[2]).read())
-print(body.strip() if sys.argv[3] == 'body' else fields.get(sys.argv[3]))
+# A field of a request or handoff file, read here as the format says (not through the package): the frontmatter's
+# `key: value` lines, null, true and false, JSON for quoted strings and lists; `body` for the text after it.
+field() { python3 - "$1" "$2" <<'PY'
+import json, sys
+lines = open(sys.argv[1]).read().split('\n')
+fields, body = {}, ''
+if lines[0] == '---':
+    end = lines.index('---', 1)
+    for line in lines[1:end]:
+        key, _, value = line.partition(':')
+        value = value.strip()
+        fields[key] = (None if value in ('', 'null') else value == 'true' if value in ('true', 'false')
+                       else json.loads(value) if value[0] in '"[{' else value)
+    body = '\n'.join(lines[end + 1:])
+print(body.strip() if sys.argv[2] == 'body' else fields.get(sys.argv[2]))
 PY
 }
 out=$(mc request robots-sim:fresh $'rename the lidar topic\nand its launch file: both') || fail "request to a fork not running ($out)"
@@ -131,7 +132,7 @@ mc list --json | check_json 'list --json: pending count and open requests' \
 sleep 1
 out=$(mc request robots-sim:fresh 'second' --now) && second=$(basename "$(only_request)" .md)
 sleep 1
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" request robots-sim:fresh 'third: # not a comment' >/dev/null
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude request robots-sim:fresh 'third: # not a comment' >/dev/null
 third=$(basename "$(only_request)" .md)
 [[ $(field "$reqs/$third.md" from) == robots-sim:lidar ]] || fail 'request from inside a session: from is its name'
 [[ $(field "$reqs/$third.md" title) == 'third: # not a comment' ]] || fail 'request: a title with ": " and " #" reads back'
@@ -146,7 +147,7 @@ python3 -c 'import json, sys; c = json.loads(sys.argv[1])["hookSpecificOutput"][
   fail 'request --hook marks the request taken, by the session, with the time'
 echo "$event" | mc request --hook | grep -q 'rename the lidar topic' || fail 'request --hook: a taken request is shown again at the next start'
 [[ -z $(echo "{\"session_id\": \"$fk\"}" | mc request --hook) ]] || fail 'request --hook: nothing for a session without requests'
-[[ -z $(echo "$event" | in_one env WS_SETUP=1 python3 "$wc" request --hook) ]] || fail 'request --hook quiet in setup'
+[[ -z $(echo "$event" | in_one env WS_SETUP=1 python3 "$ws" claude request --hook) ]] || fail 'request --hook quiet in setup'
 hook=$(echo "$event" | sb CLAUDE_PROJECT_DIR="$one" "$ws" -C "$one" claude request --hook)
 grep -q additionalContext <<<"$hook" || fail 'the hooks.json form: ws -C "$CLAUDE_PROJECT_DIR" claude request --hook'
 grep -q 'claude request --hook' "$WS_TOOL/plugins/ws/hooks/hooks.json" || fail 'hooks.json runs request --hook at SessionStart'
@@ -176,13 +177,13 @@ ls -A "$reqs" | grep -q 'tmp-' && fail 'request --take leaves no temporary file'
 mc request --done "$second" robots-sim:fresh >/dev/null 2>&1 && fail 'request --done takes no session'
 # closed requests live as long as Claude Code keeps transcripts (cleanupPeriodDays, 30 by default), or less with
 # the workspace's claude.requests-kept-days, never more; counted from the time they were closed
-set_closed() { python3 - "$wc" "$1" "$2" <<'PY'
-import importlib.machinery, importlib.util, sys, time
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
-fields, body = m.read_frontmatter(open(sys.argv[2]).read())
-fields[fields['state']] = m.iso(time.time() - int(sys.argv[3]) * 86400)
-m.atomic_write(sys.argv[2], m.write_frontmatter(fields, body, m.REQUEST_FIELDS))
+set_closed() { python3 - "$1" "$2" <<'PY'
+import re, sys, time
+path, days = sys.argv[1], int(sys.argv[2])
+text = open(path).read()
+state = re.search(r'^state: (\S+)$', text, re.M).group(1)
+when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
+open(path, 'w').write(re.sub(rf'^{state}: .*$', f'{state}: {when}', text, count=1, flags=re.M))
 PY
 }
 set_closed "$reqs/$id.md" 10
@@ -257,7 +258,7 @@ out=$(mc fork robots-sim p6 --prompt 'it is "quoted"' --paths 'src/a/**' --print
 [[ $(md5sum <"$registry") == "$before" ]] || fail 'fork --print records nothing'
 python3 -c 'import shlex, sys; w = shlex.split(sys.argv[1]); sys.exit(not (w[:7] == ["ws", "-C", sys.argv[2], "claude", "fork", "robots-sim", "p6"] and w[w.index("--prompt") + 1] == "it is \"quoted\"" and w[-1] == "--start"))' "$out" "$one" ||
   fail "fork --print: the command parses back to the arguments ($out)"
-out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p7 --prompt 'map the yard' --paths 'src/yard/**' </dev/null)
+out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p7 --prompt 'map the yard' --paths 'src/yard/**' </dev/null)
 [[ $(md5sum <"$registry") == "$before" ]] || fail 'fork inside a session records nothing'
 [[ -z $(ev fork robots-sim:p7) ]] || fail 'fork inside a session: no fork event, nothing started'
 grep -q 'fake claude' <<<"$out" && fail 'fork inside a session does not start claude'
@@ -266,7 +267,7 @@ handoff=$one/.ws/agents/handoffs/p7.md
 [[ $(field "$handoff" from) == robots-sim:lidar && $(field "$handoff" for) == robots-sim:p7 && $(field "$handoff" entrypoint) == robots-sim && $(field "$handoff" topic) == p7 && $(field "$handoff" goal) == 'map the yard' && $(field "$handoff" paths) == "['src/yard/**']" && $(field "$handoff" state) == pending ]] ||
   fail 'the handoff: from, for, entrypoint, topic, goal, paths, state'
 grep -qx '# Handoff: map the yard' "$handoff" || fail 'the handoff has a title, its goal'
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p7 --prompt 'again' >/dev/null 2>&1 </dev/null &&
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p7 --prompt 'again' >/dev/null 2>&1 </dev/null &&
   fail 'fork inside a session refuses a handoff that exists'
 mc handoff --list --json | check_json 'handoff --list --json: the handoff with its command' \
   'len(d) == 1 and d[0]["name"] == "p7" and d[0]["path"] == ".ws/agents/handoffs/p7.md" and d[0]["for"] == "robots-sim:p7" and d[0]["command"].endswith("--start") and "--handoff .ws/agents/handoffs/p7.md" in d[0]["command"]'
@@ -281,18 +282,18 @@ out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" bash -c "${command/#ws /\"$ws\" }"
 grep -q 'fake claude .*--resume.* -n robots-sim:p7 ' <<<"$out" || fail "the handoff's command starts the fork, even inside a session ($out)"
 [[ $(field "$handoff" state) == started && -n $(field "$handoff" started) ]] || fail 'fork --handoff marks the handoff started'
 mc handoff --list | grep -q p7 && fail 'a started handoff is no longer open'
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p10 --handoff .claude/handoffs/map.md </dev/null >/dev/null ||
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p10 --handoff .claude/handoffs/map.md </dev/null >/dev/null ||
   fail 'fork inside a session with --handoff'
 [[ $(field "$one/.claude/handoffs/map.md" for) == robots-sim:p10 && $(field "$one/.claude/handoffs/map.md" state) == pending ]] ||
   fail 'fork inside a session with --handoff adds the fork to that handoff'
 grep -qx '# Handoff: build the map' "$one/.claude/handoffs/map.md" || fail 'the handoff given keeps its body'
 printf -- '---\ngoal: survey the yard\npaths: [src/yard/**, docs/yard/**]\n---\n\n# Handoff: the yard\n' >"$one/.claude/handoffs/yard.md"
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p13 --handoff .claude/handoffs/yard.md </dev/null >/dev/null ||
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p13 --handoff .claude/handoffs/yard.md </dev/null >/dev/null ||
   fail 'fork inside a session with a handoff that has its own goal and paths'
 [[ $(field "$one/.claude/handoffs/yard.md" goal) == 'survey the yard' && $(field "$one/.claude/handoffs/yard.md" paths) == "['src/yard/**', 'docs/yard/**']" ]] ||
   fail "fork --handoff without --goal or --paths keeps the handoff's own (a YAML flow list of plain globs)"
 mc handoff --decline yard --reason 'reused' >/dev/null
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p14 --handoff .claude/handoffs/yard.md --goal 'only the gate' --paths 'src/gate/**' </dev/null >/dev/null ||
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p14 --handoff .claude/handoffs/yard.md --goal 'only the gate' --paths 'src/gate/**' </dev/null >/dev/null ||
   fail 'fork inside a session with --handoff, --goal and --paths'
 [[ $(field "$one/.claude/handoffs/yard.md" goal) == 'only the gate' && $(field "$one/.claude/handoffs/yard.md" paths) == "['src/gate/**']" ]] ||
   fail "fork --handoff: --goal and --paths win over the handoff's own"
@@ -312,17 +313,17 @@ grep -q 'its goal is not one line of text' <<<"$out" && grep -q 'its paths are n
 mc handoff --decline map --reason 'not now' >/dev/null && [[ $(field "$one/.claude/handoffs/map.md" state) == declined && -n $(field "$one/.claude/handoffs/map.md" declined) ]] ||
   fail 'handoff --decline: its time'
 mc handoff --take map >/dev/null 2>&1 && fail 'handoff --take of a declined handoff fails'
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p8 --start </dev/null | grep -q 'fake claude' ||
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p8 --start </dev/null | grep -q 'fake claude' ||
   fail 'fork --start starts claude inside a session'
-in_one env CLAUDE_CODE_SESSION_ID="$fk" WS_SETUP=1 python3 "$wc" fork robots-sim p9 </dev/null | grep -q 'fake claude' ||
+in_one env CLAUDE_CODE_SESSION_ID="$fk" WS_SETUP=1 python3 "$ws" claude fork robots-sim p9 </dev/null | grep -q 'fake claude' ||
   fail 'fork during a setup starts claude as before'
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim lidar --prompt x >/dev/null 2>&1 </dev/null &&
+in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim lidar --prompt x >/dev/null 2>&1 </dev/null &&
   fail 'fork inside a session still refuses a name taken'
-out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p11 --goal 'a goal only' 2>&1 </dev/null) &&
+out=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p11 --goal 'a goal only' 2>&1 </dev/null) &&
   fail 'fork inside a session with neither --prompt nor --handoff is refused'
 grep -q -- '--prompt - reads stdin' <<<"$out" || fail "fork without a brief says how to give one (got $out)"
 [[ -e $one/.ws/agents/handoffs/p11.md ]] && fail 'fork without a brief writes no handoff'
-printf 'the whole brief\nin two lines\n' | in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$wc" fork robots-sim p12 --prompt - >/dev/null ||
+printf 'the whole brief\nin two lines\n' | in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude fork robots-sim p12 --prompt - >/dev/null ||
   fail 'fork --prompt - inside a session'
 grep -q '^in two lines$' "$one/.ws/agents/handoffs/p12.md" || fail 'fork --prompt - writes the whole brief as the handoff body'
 echo "$event" | mc peers --hook | grep -q 'never fill the handoff in afterwards' ||
@@ -373,30 +374,30 @@ out=$(mc fork robots-sim p10 --prompt 'still starts' </dev/null 2>&1) && grep -q
 envf=$home/claude-env
 p2b=$(python3 -c 'import json, sys; print(next(k for k, f in json.load(open(sys.argv[1]))["forks"].items() if f["name"] == "robots-sim:p2b"))' "$registry")
 start="{\"session_id\": \"$p2b\", \"hook_event_name\": \"SessionStart\"}"
-echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
-echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$ws" claude peers --hook >/dev/null
+echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$ws" claude peers --hook >/dev/null
 [[ $(cat "$envf") == "export WS_SESSION_NAME=robots-sim:p2b" ]] ||
   fail "the start hook gives the session's name to its shell commands, once ($(cat "$envf"))"
 out=$(mc rename robots-sim:p2b robots-sim:p2c 2>&1) || fail "rename for the author ($out)"
-echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$ws" claude peers --hook >/dev/null
 [[ $(tail -n 1 "$envf") == "export WS_SESSION_NAME=robots-sim:p2c" ]] ||
   fail "a renamed session signs with its new name ($(cat "$envf"))"
 echo "$start" | mc peers --hook >/dev/null || fail 'the hook without CLAUDE_ENV_FILE'
 printf 'export FOO=bar' >"$envf"
-echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+echo "$start" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$ws" claude peers --hook >/dev/null
 [[ $(head -n 1 "$envf") == 'export FOO=bar' && $(tail -n 1 "$envf") == 'export WS_SESSION_NAME=robots-sim:p2c' ]] ||
   fail "another hook's last line without a newline keeps its own line ($(cat "$envf"))"
 nameless=00000000-0000-4000-8000-0000000000aa
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); r["forks"][sys.argv[2]] = {"name": None, "entrypoint": "robots-sim"}; json.dump(r, open(sys.argv[1], "w"))' "$registry" "$nameless"
 rm -f "$envf"
-echo "{\"session_id\": \"$nameless\", \"hook_event_name\": \"SessionStart\"}" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$wc" peers --hook >/dev/null
+echo "{\"session_id\": \"$nameless\", \"hook_event_name\": \"SessionStart\"}" | in_one env CLAUDE_ENV_FILE="$envf" python3 "$ws" claude peers --hook >/dev/null
 [[ ! -s $envf ]] || fail "a fork without a name exports no name ($(cat "$envf"))"
 
 # --- the registry's lock: on sessions.json itself, taken by every change, left alone by a hook with nothing to take -
 lock_holder() { python3 -c 'import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(float(sys.argv[2]))' "$registry" "$1"; }
 exec {held}< <(lock_holder 1.5)
 read -r -u "$held" _
-in_one env CLAUDE_CODE_SESSION_ID="$p2b" python3 "$wc" scope --goal 'goal set under the lock' >/dev/null & scoping=$!
+in_one env CLAUDE_CODE_SESSION_ID="$p2b" python3 "$ws" claude scope --goal 'goal set under the lock' >/dev/null & scoping=$!
 sleep 0.5
 kill -0 "$scoping" 2>/dev/null || fail 'scope waits for the registry lock'
 wait "$scoping" || fail 'scope once the lock is free'
@@ -404,12 +405,12 @@ exec {held}<&-
 [[ $(fork_field robots-sim:p2c goal) == 'goal set under the lock' ]] || fail 'scope saves once it holds the lock'
 exec {held}< <(lock_holder 3)
 read -r -u "$held" _
-out=$(echo "$start" | in_one timeout 1 python3 "$wc" peers --hook) || fail 'a hook with no rename to take leaves the lock alone'
+out=$(echo "$start" | in_one timeout 1 python3 "$ws" claude peers --hook) || fail 'a hook with no rename to take leaves the lock alone'
 exec {held}<&-
 ls -A "$one/.claude" | grep -q 'lock' && fail "the lock adds no file to the workspace ($(ls -A "$one/.claude"))"
 printf '{"pid": %s, "sessionId": "%s", "name": "robots-sim:p2d", "nameSource": "user"}' $$ "$p2b" >"$home/.claude/sessions/p2b.json"
 chmod a-w "$one/.claude" "$registry"
-out=$(echo "$start" | in_one python3 "$wc" peers --hook 2>&1) && grep -q 'additionalContext' <<<"$out" ||
+out=$(echo "$start" | in_one python3 "$ws" claude peers --hook 2>&1) && grep -q 'additionalContext' <<<"$out" ||
   fail "a hook in a workspace whose .claude cannot be written still speaks, a /rename pending ($out)"
 chmod u+w "$one/.claude" "$registry"
 rm "$home/.claude/sessions/p2b.json"
@@ -450,7 +451,7 @@ again=$(mc request robots-sim:inbox1 'put back' | rid)
 mc request --take "$again" --by "$sid" >/dev/null || fail 'request --take for the inbox test'
 fifo=$sandbox/inbox.in pushed=$sandbox/inbox.out errors=$sandbox/inbox.err
 mkfifo "$fifo"
-( in_one env WS_INBOX_POLL=0.1 python3 "$wc" inbox "$sid" <"$fifo" >"$pushed" 2>"$errors"; : ) &
+( in_one env WS_INBOX_POLL=0.1 python3 "$ws" claude inbox "$sid" <"$fifo" >"$pushed" 2>"$errors"; : ) &
 holder=$!
 exec 7>"$fifo"
 echo "{\"pid\": $holder, \"sessionId\": \"$sid\", \"cwd\": \"$one\", \"status\": \"idle\"}" >"$home/.claude/sessions/$holder.json"
@@ -502,12 +503,7 @@ done
 hook=$(echo "{\"session_id\": \"$sid\", \"hook_event_name\": \"SessionStart\"}" | mc request --hook)
 grep -q 'while it runs\|left before' <<<"$hook" && fail "request --hook: what the inbox pushed in this run is not shown again ($hook)"
 # the take is strict: a second taker of the same request gets nothing
-python3 - "$wc" "$inbox/$elsewhere.md" <<'PY' || fail 'take_request succeeds only for the call that moved it from pending'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader)); loader.exec_module(m)
-sys.exit(m.take_request(sys.argv[2], 'someone'))
-PY
+mc request --take "$elsewhere" >/dev/null 2>&1 && fail 'request --take of a request another took fails'
 # the inbox's end: its file is gone, and a session whose command line names the inbox but runs none is refused
 exec 7>&-
 within 10 test ! -e "$one/.ws/agents/requests/.inboxes/$sid" || fail 'inbox: removes its file when it ends'

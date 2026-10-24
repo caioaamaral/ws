@@ -6,16 +6,15 @@
 # command, `ws exec`, `ws config` (local, global, the computed workspace.root and workspace.active), `ws manifest`
 # (add, remove, sync, list, available; edit is interactive and not tested), `ws ide`; `ws claude` on a copy of the
 # session registry with a fake claude (refresh requests, the SessionStart hooks' silence during setups, parallel
-# refresh, the fork notice, Docker-style names from .ws/config).
+# refresh, the fork notice, Docker-style names from .ws/config; the setup prompts are a spec, test_claude_requests.py).
 # `ws activate <path>` takes the deepest workspace holding the path.
 # `ws ide` opens nothing and exits 2 when the workspace has no .code-workspace.
 set -uo pipefail
 root=${WS_ROOT:-}
 ws=$WS_TOOL/bin/ws
-wc=$WS_TOOL/lib/ws/ws-claude
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
-for need in "$ws" "$wc" "$WS_TOOL/lib/ws/common.sh"; do [[ -e $need ]] || { echo "   missing $need"; status=1; }; done
+for need in "$ws" "$WS_TOOL/lib/ws/common.sh"; do [[ -e $need ]] || { echo "   missing $need"; status=1; }; done
 ((status)) && exit $status
 
 for command in "$WS_TOOL"/lib/ws/ws-* "$WS_TOOL/lib/ws/common.sh" "$WS_TOOL/lib/ws/completion.bash"; do
@@ -223,14 +222,14 @@ EOF
 fi
 mkconf "$cws" ci-ws autoproj
 cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
-# Every input ws-claude resolves a workspace from points at the sandbox copy; never at a real workspace.
+# Every input ws claude resolves a workspace from points at the sandbox copy; never at a real workspace.
 export WS_TARGET=$cws WS_ACTIVE=$cws WS_ROOT=$cws PATH=$sandbox/bin:$PATH
 unset CLAUDE_PROJECT_DIR
 cd "$cws" || exit 1
 [[ $(WS_HOME=$WS_HOME bash -c '. "$WS_TOOL/lib/ws/common.sh"; ws_resolve') == "$(readlink -f "$cws")" ]] ||
   { echo "   FAIL: the sandbox is not the resolved workspace: stopping before ws claude writes anything"; exit 1; }
 registry=$cws/.claude/sessions.json
-mc() { python3 "$wc" "$@"; }
+mc() { python3 "$ws" claude "$@"; }
 
 read -r entry fork < <(python3 - "$registry" <<'PY'
 import json, sys, uuid
@@ -286,15 +285,8 @@ named() { mc fork "$@" </dev/null | grep -o -- ' -n [^ ]*' | cut -c5-; }
 [[ $(named ci-ws t --name exact) == exact ]] || fail 'fork --name overrides'
 # Claude Code writes a transcript only at the first message: a fork with one keeps its name; a fork quit before one
 # (registry entry, no transcript) gives it up to the next fork, and resume and prune say so. HOME is the sandbox's.
-hc() { HOME=$sandbox/home python3 "$wc" "$@"; }
-project=$(HOME=$sandbox/home python3 - "$wc" <<'PY'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-module = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader))
-loader.exec_module(module)
-print(module.PROJECT_DIR)
-PY
-)
+hc() { HOME=$sandbox/home python3 "$ws" claude "$@"; }
+project=$sandbox/home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$cws")
 fork_id() { python3 -c 'import json, sys; print(next(i for i, f in json.load(open(sys.argv[1]))["forks"].items() if f["name"] == sys.argv[2]))' "$registry" "$1"; }
 mkdir -p "$project"
 echo '{}' >"$project/$(fork_id ci-ws:topic).jsonl"
@@ -311,15 +303,5 @@ python3 -c 'import json, sys; f = json.load(open(sys.argv[1]))["forks"].values()
   "$registry" || fail 'prune removes a fork never started and keeps one with a transcript'
 mc entrypoint tag ci-ws/foo-bar fb >/dev/null || fail 'entrypoint tag'
 [[ $(named ci-ws/foo-bar t2) == fb:t2 ]] || fail 'an entrypoint with a tag names its forks <tag>:<topic>'
-python3 - "$wc" <<'PY' || fail 'setup prompts name the workspace from .ws/config and keep the fork wording'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-module = importlib.util.module_from_spec(importlib.util.spec_from_loader('ws_claude', loader))
-loader.exec_module(module)
-for prompt in (module.setup_prompt('ci-ws', 'workspace'), module.setup_prompt('ci-ws/foo-bar', 'foo_bar')):
-    assert 'the workspace `ci-ws`' in prompt, prompt
-    assert module.FORKED_LATER in prompt, prompt
-PY
-
 ((status)) || echo '   help, removed commands, -C, config, activate, wcd, deactivate, exec, ide, manifest, the default search and ws claude checked'
 exit $status

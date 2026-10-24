@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Briefs (`ws claude brief`): set, ask, drop and show keep the questions from one call to the next; every write is
-# checked; read, answer, delivered and seen for the window; version 1 files read; a rename (`ws claude rename`, or
-# /rename followed by the hook) moves the brief and the requests; a /rename to a bad or taken name is refused and
-# said once; the SessionStart hook gives every session the brief's instructions.
+# checked; read, answer, delivered and seen for the window; version 1 files read; `ws claude rename` moves the brief
+# and the requests. A /rename taken by the hook and the start notice are specs: tests/unit/test_claude_briefs.py.
 set -uo pipefail
-wc=$WS_TOOL/lib/ws/ws-claude
-[[ -f $wc ]] || { echo "   missing $wc"; exit 1; }
+ws=$WS_TOOL/bin/ws
+[[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/.claude" "$sandbox/bin" "$sandbox/state"
 cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
 mkdir -p "$sandbox/.ws" && git config -f "$sandbox/.ws/config" workspace.name ws
-# Every input ws-claude resolves a workspace from points at the sandbox; never at a real workspace.
+# Every input ws claude resolves a workspace from points at the sandbox; never at a real workspace.
 export PATH=$sandbox/bin:$PATH XDG_STATE_HOME=$sandbox/state WS_TARGET=$sandbox WS_ACTIVE=$sandbox WS_ROOT=$sandbox
 unset CLAUDE_PROJECT_DIR
 cd "$sandbox" || exit 1
@@ -22,7 +21,7 @@ cat > .claude/sessions.json <<'JSON'
 JSON
 
 status=0
-mc() { python3 "$wc" "$@"; }
+mc() { python3 "$ws" claude "$@"; }
 fail() { echo "   FAIL: $*"; status=1; }
 brief=$sandbox/.ws/agents/briefs/ws--a.json
 field() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$brief" "$1"; }
@@ -79,69 +78,5 @@ moved=$sandbox/.ws/agents/briefs/ws--renamed.json
 [[ -e $moved && ! -e $brief ]] || fail 'rename moves the brief'
 python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["session"] != "ws:renamed")' "$moved" || fail 'rename rewrites session'
 
-# --- /rename followed by the hook, the start notice
-python3 - "$wc" <<'EOF' || status=1
-import contextlib, importlib.machinery, importlib.util, io, json, os, sys
-from pathlib import Path
-
-loader = importlib.machinery.SourceFileLoader('ws_claude', sys.argv[1])
-spec = importlib.util.spec_from_loader('ws_claude', loader)
-mc = importlib.util.module_from_spec(spec)
-loader.exec_module(mc)
-if str(mc.ROOT) != os.path.normpath(os.environ['WS_TARGET']):
-    sys.exit(f'   FAIL: ws-claude resolved {mc.ROOT}, not the sandbox: stopping before it writes anything')
-failures = []
-
-
-def check(ok, what):
-    if not ok:
-        failures.append(what)
-
-
-def hook(session, event):
-    out = io.StringIO()
-    sys.stdin = io.StringIO(json.dumps({'session_id': session, 'hook_event_name': event}))
-    with contextlib.redirect_stdout(out):
-        mc.cmd_peers(type('A', (), {'hook': True, 'session': None})())
-    return json.loads(out.getvalue())['hookSpecificOutput']['additionalContext'] if out.getvalue() else ''
-
-
-root = mc.ROOT
-names = {'f-renamed': 'ws:renamed', 'f-b': 'ws:b'}
-mc.running_sessions = lambda: {sid: {'cwd': str(root), 'status': 'idle', 'name': name, 'nameSource': 'user'}
-                               for sid, name in names.items()}
-check(mc.BRIEF_NOTICE in hook('f-b', 'SessionStart'), 'SessionStart gives the brief instructions')
-# What the trials taught the instructions (t5 7.5, 7.6, 7.9): ask in the brief, not with Claude Code's question tool;
-# a side answer never goes into done; every question of the reply goes in the brief, after its last one.
-for needle in ('AskUserQuestion', 'a side answer is never written into done', 'Every question your reply asks',
-               "after your reply's last question", 'never edit its file'):
-    check(needle in mc.BRIEF_NOTICE, f'the instructions say: {needle}')
-check(len(mc.BRIEF_NOTICE) < 1800, f'the instructions stay short ({len(mc.BRIEF_NOTICE)} characters)')
-check(mc.BRIEF_NOTICE not in hook('f-b', 'UserPromptSubmit'), 'not again on each prompt')
-registry = mc.load_registry()
-registry['forks']['f-renamed'] = registry['forks'].pop(next(i for i, f in registry['forks'].items() if f['name'] == 'ws:renamed'))
-mc.save_registry(registry)
-names['f-renamed'] = 'ws:after-rename'
-hook('f-renamed', 'UserPromptSubmit')
-check(mc.load_registry()['forks']['f-renamed']['name'] == 'ws:after-rename', '/rename is followed in the registry')
-check((root / '.ws/agents/briefs/ws--after-rename.json').exists()
-      and not (root / '.ws/agents/briefs/ws--renamed.json').exists(), '/rename moves the brief')
-check((root / '.ws/agents/requests/ws--after-rename').is_dir()
-      and not (root / '.ws/agents/requests/ws--renamed').exists(), '/rename moves the requests')
-events = [json.loads(l) for f in sorted((root / 'metrics/raw/ws').glob('*.jsonl')) for l in f.read_text().splitlines()]
-check(any(e['event'] == 'rename' and e.get('name') == 'ws:after-rename' and e.get('old_name') == 'ws:renamed'
-          for e in events), '/rename followed by the hook is a rename event, with the old name')
-names['f-renamed'] = 'ws:b'
-said = hook('f-renamed', 'UserPromptSubmit')
-check('was not taken by ws: another session has that name' in said, f'a taken name is refused and said ({said!r})')
-check(mc.load_registry()['forks']['f-renamed']['name'] == 'ws:after-rename', 'a refused name leaves the registry')
-check('was not taken' not in hook('f-renamed', 'UserPromptSubmit'), 'a refusal is said once')
-names['f-renamed'] = 'Not A Name'
-check('does not read <entrypoint>:<topic>' in hook('f-renamed', 'UserPromptSubmit'), 'a bad name is refused')
-if failures:
-    print('\n'.join('   FAIL: ' + f for f in failures))
-    sys.exit(1)
-EOF
-
-((status)) || echo '   brief set, ask, drop, show, the format check, read, answer, delivered, seen, version 1, rename and /rename checked'
+((status)) || echo '   brief set, ask, drop, show, the format check, read, answer, delivered, seen, version 1 and rename checked'
 exit $status

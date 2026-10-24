@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+ws -C <home>/ws/renderer claude fork renderer tests --goal 'Add tests' --paths 'tests/**' 'src/**' --start
+--- stderr

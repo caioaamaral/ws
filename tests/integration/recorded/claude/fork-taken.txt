@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: a session named renderer:docs exists; resume it with: ws claude resume renderer:docs

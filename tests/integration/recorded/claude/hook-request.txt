@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Requests other sessions left for you while you were not running. For each one, tell the user what it asks and propose how you would do it; start only once the user agrees. Close each one you were given: `ws claude request --done <id>` once its work is done, `ws claude request --decline <id> --reason \"<why>\"` if it will not be done.\n- Request 20261020T070000Z-bbbb from `the user` (asked 2026-10-20T07:00:00Z): Number the plans\n\nfrom one\n  When done: `ws claude request --done 20261020T070000Z-bbbb`; if not: `ws claude request --decline 20261020T070000Z-bbbb --reason \"<why>\"`.\n- Request 20261020T080000Z-aaaa from `renderer:docs` (asked 2026-10-20T08:00:00Z): Link the plans from the index\n  When done: `ws claude request --done 20261020T080000Z-aaaa`; if not: `ws claude request --decline 20261020T080000Z-aaaa --reason \"<why>\"`."}}
+--- stderr
+--- file .ws/agents/requests/renderer--plans/20261020T080000Z-aaaa.md
+---
+for: renderer:plans
+from: renderer:docs
+asked: 2026-10-20T08:00:00Z
+state: taken
+now: false
+title: Link the plans from the index
+taken: 2026-10-20T12:00:00Z
+taken_by: f0000000-0000-4000-8000-000000000003
+---
+Link the plans from the index

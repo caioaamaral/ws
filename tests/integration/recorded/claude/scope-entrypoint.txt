@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: entrypoints have the bounds of their scope; set them on a fork

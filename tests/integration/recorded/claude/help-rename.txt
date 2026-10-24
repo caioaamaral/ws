@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude rename [-h] old new
+
+positional arguments:
+  old         name, id or id prefix
+  new
+
+options:
+  -h, --help  show this help message and exit
+--- stderr

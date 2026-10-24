@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+usage: ws claude brief set [-h] [--done DONE] [--next NEXT] [--session SESSION]
+
+options:
+  -h, --help         show this help message and exit
+  --done DONE        one to three lines: what is done toward the goal
+  --next NEXT        one line: what comes next, and what waits for the user
+  --session SESSION  name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+--- stderr

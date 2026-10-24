@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: no request 20261020T000000Z-zzzz in .ws/agents/requests

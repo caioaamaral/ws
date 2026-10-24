@@ -1,0 +1,12 @@
+exit 0
+--- stdout
+renderer:docs  updated 2026-10-20T11:00:00Z
+  goal: Rewrite the docs index
+  done: The index drafted.
+  next: Waits for your pick of the layout.
+  q2: Which layout?
+      0. Flat
+      1. By role - one folder per role (recommended)
+      read: docs/index.md:3
+  q3 (side): Keep the old page?  answered, delivered: Yes
+--- stderr

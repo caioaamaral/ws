@@ -15,7 +15,7 @@ import pytest
 TOOL = Path(__file__).resolve().parent.parent.parent
 HOME = Path(os.environ.get('WS_SMOKE_HOME') or Path.home())
 WS = HOME / 'ws'
-# The dispatcher's budget on a hook command: at most this much over the bare script. An absolute time (0.08 s before
+# The dispatcher's budget on a hook command: at most this much over the bare command (python -m ws.claude). An absolute time (0.08 s before
 # the port) varies with the machine's load; the difference between two runs side by side does not.
 OVERHEAD_SECONDS = 0.01
 
@@ -48,7 +48,7 @@ def describe_this_machine():
 
     def it_adds_almost_nothing_to_the_hook_command():
         env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
-        bare = [sys.executable, str(TOOL / 'lib' / 'ws' / 'ws-claude'), 'peers', '--hook']
+        bare = [sys.executable, '-m', 'ws.claude', 'peers', '--hook']
         through_ws, alone = [], []
         for _ in range(9):
             start = time.perf_counter()
@@ -56,6 +56,6 @@ def describe_this_machine():
             through_ws.append(time.perf_counter() - start)
             start = time.perf_counter()
             subprocess.run(bare, input='{}', capture_output=True, text=True, cwd='/',
-                           env=dict(env, WS_TARGET=str(WS), WS_TOOL=str(TOOL), WS_HOME=str(WS)))
+                           env=dict(env, WS_TARGET=str(WS), PYTHONPATH=str(TOOL / 'lib')))
             alone.append(time.perf_counter() - start)
         assert statistics.median(through_ws) - statistics.median(alone) < OVERHEAD_SECONDS

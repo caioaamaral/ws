@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+You are the session `renderer:docs` (id f0000000-0000-4000-8000-000000000001). Your bounds: docs/**, README.md. Your goal: Rewrite the docs index.
+Keep them current with `ws claude scope`: `--goal "<one line>"`; `--paths <glob>...` adds bounds, `--drop-paths <glob>...` removes some, `--set-paths <glob>...` replaces them all.
+Other sessions running now whose bounds overlap yours. Do not edit files inside their bounds without need; when you must, or when your work changes something they rely on, tell them (SendMessage to their name) or tell the user:
+- `renderer:plans` (waiting); bounds: docs/plans/**; goal: Plan the docs plans
+- `robots-sim:render` (busy, in the workspace robots-sim); bounds: <home>/ws/renderer/docs/**, <home>/ws/robots/robots-sim/src/**; goal: Render the robot docs
+- `sh:light` (idle); bounds: src/shadows/**, docs/shadows/**; no declared goal; first request: "Make the light pass faster"
+--- stderr

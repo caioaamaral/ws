@@ -1,0 +1,35 @@
+exit 0
+--- stdout
+usage: ws claude fork [-h] [--name NAME] [--goal GOAL] [--paths GLOB [GLOB ...]] [--handoff FILE]
+                      [--prompt TEXT] [--start] [--print]
+                      entrypoint topic
+
+positional arguments:
+  entrypoint            e.g. robots-sim or robots-sim/renderer
+  topic                 short topic; the session is named <entrypoint>:<topic>, e.g. robots-
+                        sim/renderer:shadows (a topic that already has a colon is used as the
+                        whole name; an entrypoint with a tag names its forks <tag>:<topic>)
+
+options:
+  -h, --help            show this help message and exit
+  --name NAME           name the session (and its terminal) exactly this instead of
+                        <entrypoint>:<topic>
+  --goal GOAL           one line: what the session is for (shown to the sessions running
+                        alongside)
+  --paths GLOB [GLOB ...]
+                        the session's bounds, globs relative to the workspace root (default: the
+                        entrypoint's)
+  --handoff FILE        start from a handoff: the goal and paths of its frontmatter (else its
+                        title as the goal) are the defaults of --goal and --paths, and the first
+                        message tells it to follow it
+  --prompt TEXT         the first message ("-" reads it from stdin); its first line is the goal
+                        unless --goal or --handoff gives one; with --handoff it follows the
+                        handoff line
+  --start               start Claude even from inside a Claude Code session (there, fork writes a
+                        handoff instead)
+  --print               print the command that starts this fork; record nothing
+
+Arguments ws does not know are passed to claude (e.g. --model opus). Run from inside a Claude Code
+session ($CLAUDE_CODE_SESSION_ID set), it writes a handoff for the fork and prints the start
+command instead of starting Claude (ws claude handoff --list).
+--- stderr

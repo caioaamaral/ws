@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude brief: run it from inside a session, or name one with --session

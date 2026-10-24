@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude brief delivered [-h] [--session SESSION] ID [ID ...]
+
+positional arguments:
+  ID
+
+options:
+  -h, --help         show this help message and exit
+  --session SESSION  name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+--- stderr

@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Your goal is done (`ws claude scope --done`); set a new one with `ws claude scope --goal \"<one line>\"`, or the user closes this session. Bounds: `--paths <glob>...` adds bounds, `--drop-paths <glob>...` removes some, `--set-paths <glob>...` replaces them all."}}
+--- stderr

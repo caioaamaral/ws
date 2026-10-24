@@ -1,0 +1,32 @@
+exit 0
+--- stdout
+brief of renderer:docs: 1 question(s) open
+--- stderr
+--- file .ws/agents/briefs/renderer--docs.json
+{
+  "version": 2,
+  "session": "renderer:docs",
+  "goal": "Rewrite the docs index",
+  "done": "Index done.",
+  "next": "Review.",
+  "updated": "2026-10-20T12:00:00Z",
+  "lastId": 3,
+  "questions": [
+    {
+      "id": "q2",
+      "text": "Which layout?",
+      "asked": "2026-10-20T10:00:00Z",
+      "options": [
+        {
+          "label": "Flat"
+        },
+        {
+          "label": "By role",
+          "detail": "one folder per role"
+        }
+      ],
+      "recommended": 1,
+      "link": "docs/index.md:3"
+    }
+  ]
+}

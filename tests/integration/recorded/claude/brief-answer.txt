@@ -1,0 +1,44 @@
+exit 0
+--- stdout
+{"recorded": ["q2"], "skipped": ["q9"], "file": "<home>/ws/renderer/.ws/agents/briefs/renderer--docs.json"}
+--- stderr
+--- file .ws/agents/briefs/renderer--docs.json
+{
+  "version": 2,
+  "session": "renderer:docs",
+  "goal": "Rewrite the docs index",
+  "done": "The index drafted.",
+  "next": "Waits for your pick of the layout.",
+  "updated": "2026-10-20T11:00:00Z",
+  "lastId": 3,
+  "questions": [
+    {
+      "id": "q2",
+      "text": "Which layout?",
+      "asked": "2026-10-20T10:00:00Z",
+      "options": [
+        {
+          "label": "Flat"
+        },
+        {
+          "label": "By role",
+          "detail": "one folder per role"
+        }
+      ],
+      "recommended": 1,
+      "link": "docs/index.md:3",
+      "answer": "Flat",
+      "answered": "2026-10-20T12:00:00Z"
+    },
+    {
+      "id": "q3",
+      "text": "Keep the old page?",
+      "asked": "2026-10-20T10:30:00Z",
+      "side": true,
+      "answer": "Yes",
+      "answered": "2026-10-20T10:40:00Z",
+      "delivered": "2026-10-20T10:41:00Z"
+    }
+  ],
+  "read": "2026-10-20T12:00:00Z"
+}

@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+usage: ws claude brief read [-h] FILE [FILE ...]
+
+positional arguments:
+  FILE
+
+options:
+  -h, --help  show this help message and exit
+--- stderr

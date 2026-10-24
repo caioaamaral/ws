@@ -1,0 +1,22 @@
+exit 0
+--- stdout
+usage: ws claude scope [-h] [--goal GOAL] [--set-paths GLOB [GLOB ...] | --reset-paths]
+                       [--paths GLOB [GLOB ...]] [--drop-paths GLOB [GLOB ...]] [--done]
+                       [session]
+
+positional arguments:
+  session               name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+
+options:
+  -h, --help            show this help message and exit
+  --goal GOAL           one line: what the session is for
+  --set-paths GLOB [GLOB ...]
+                        replace the bounds with these globs (relative to the workspace root)
+  --reset-paths         go back to the entrypoint's bounds
+  --paths GLOB [GLOB ...]
+                        add these globs (relative to the workspace root) to the bounds
+  --drop-paths GLOB [GLOB ...]
+                        remove these globs from the bounds
+  --done                the goal is reached: mark the session done and archive the handoff it
+                        started from (a new --goal clears it)
+--- stderr

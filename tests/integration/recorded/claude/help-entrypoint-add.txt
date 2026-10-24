@@ -1,0 +1,13 @@
+exit 0
+--- stdout
+usage: ws claude entrypoint add [-h] [--name NAME] [--session SESSION] package
+
+positional arguments:
+  package            package folder under src/, or "workspace"
+
+options:
+  -h, --help         show this help message and exit
+  --name NAME        entrypoint name (default: <workspace> or <workspace>/<package-with-dashes>,
+                     <workspace> being workspace.name of .ws/config)
+  --session SESSION  register an existing session instead of creating one
+--- stderr

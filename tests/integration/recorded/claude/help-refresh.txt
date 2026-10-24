@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+usage: ws claude refresh [-h] [--request REASON] [--hook] [entrypoint ...]
+
+Without arguments, lists the pending refresh requests.
+
+positional arguments:
+  entrypoint        entrypoints to recreate, in parallel
+
+options:
+  -h, --help        show this help message and exit
+  --request REASON  record that an entrypoint (default: this session's) needs a refresh, and why
+  --hook            SessionStart hook: tell a fork its entrypoint is stale
+--- stderr

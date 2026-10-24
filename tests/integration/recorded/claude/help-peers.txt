@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude peers [-h] [--hook] [session]
+
+positional arguments:
+  session     name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+
+options:
+  -h, --help  show this help message and exit
+  --hook      read a SessionStart/UserPromptSubmit hook event on stdin
+--- stderr

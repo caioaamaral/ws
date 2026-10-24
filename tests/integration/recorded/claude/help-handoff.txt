@@ -1,0 +1,18 @@
+exit 0
+--- stdout
+usage: ws claude handoff [-h] [--list] [--json] [--take HANDOFF] [--back HANDOFF]
+                         [--decline HANDOFF] [--reason TEXT] [--by WHO]
+
+A handoff written by `ws claude fork` inside a session names its fork in its frontmatter (`for`);
+a ws window takes it, starts it (`fork --handoff`, which marks it started) or declines it.
+
+options:
+  -h, --help         show this help message and exit
+  --list             the open handoffs (pending, taken) whose fork has not started
+  --json             with --list: a JSON array
+  --take HANDOFF     mark a pending handoff taken (name or path)
+  --back HANDOFF     put a taken handoff back to pending (with --reason)
+  --decline HANDOFF  mark a handoff declined (with --reason)
+  --reason TEXT      with --decline or --back: one line, why
+  --by WHO           with --take: who takes it (default: this session, or pid <n>)
+--- stderr

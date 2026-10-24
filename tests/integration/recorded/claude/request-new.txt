@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+request <new-request-id> for renderer:old: it takes the request when it is next resumed
+--- stderr

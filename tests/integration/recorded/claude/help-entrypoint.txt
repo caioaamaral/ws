@@ -1,0 +1,13 @@
+exit 0
+--- stdout
+usage: ws claude entrypoint [-h] <action> ...
+
+positional arguments:
+  <action>
+    add       create the entrypoint of a package ("workspace" for the workspace)
+    tag       set a tag that prefixes the names of its forks instead of its name
+    remove    stop treating a session as an entrypoint
+
+options:
+  -h, --help  show this help message and exit
+--- stderr

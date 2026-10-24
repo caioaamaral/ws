@@ -1,0 +1,38 @@
+exit 0
+--- stdout
+Session renderer:docs  f0000000-0000-4000-8000-000000000001
+  kind        fork of renderer
+  started in  ~/ws/renderer  2026-10-11T12:00:00.000Z
+  last write  10m ago   state running (busy, pid 99999999)
+  transcript  ~/.claude/projects/<encoded-home>-ws-renderer/f0000000-0000-4000-8000-000000000001.jsonl  0.0 MB, 2 replies
+  context     41.5k tokens at the last reply
+
+Instructions loaded in the session  (from the transcript)
+  Project  ~/ws/renderer/CLAUDE.md  20 tok
+  Rule     ~/ws/renderer/.claude/rules/shadows.md  2.0k tok
+
+Instructions a session started now would get
+  user      ~/.claude/CLAUDE.md  1 tok
+  project   ~/.claude/CLAUDE.md  1 tok
+  project   ~/ws/renderer/CLAUDE.md  6 tok
+  import    ~/ws/renderer/docs/guide.md  102 tok (imported by ~/ws/renderer/CLAUDE.md)
+  user      ~/.claude/rules/always.md  2 tok  always
+  rule      ~/ws/renderer/.claude/rules/shadows.md  17 tok  when reading src/shadows/**, docs/shadows/**
+  memory    ~/.claude/projects/<encoded-home>-ws-renderer/memory/MEMORY.md  17 tok  always (index)
+              Style  style.md
+              Gone missing  gone.md
+
+Memory files read
+  ~/.claude/projects/<encoded-home>-ws-renderer/memory/style.md
+
+Memory files written
+  ~/.claude/projects/<encoded-home>-ws-renderer/memory/notes.md
+
+Files read
+  ~/ws/renderer/docs/guide.md  x2
+
+Files edited
+  ~/ws/renderer/docs/index.md
+
+Skills used  ws:wrap-up
+--- stderr

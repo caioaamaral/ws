@@ -19,8 +19,7 @@ from .config import ConfigError
 from .context import Context
 from .workspace import NoWorkspace, Workspaces
 
-# ws.console (and logging, dataclasses) load only for a command written in Python: the hooks run `ws claude`, still
-# a script, on every prompt, and each import there is paid by every prompt.
+# ws.console (and logging, dataclasses) load only for a command written in Python: `ws ls` and the scripts do without.
 
 ANYWHERE = ['ls', 'activate', 'exec', 'workspace', 'bootstrap', 'document', 'ide', 'config', 'help']
 IN_WORKSPACE = ['deactivate', 'claude', 'manifest', 'package', 'status', 'config', 'housekeeping', 'ci', 'ide']

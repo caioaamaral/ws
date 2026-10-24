@@ -37,7 +37,6 @@ line saying why, when the role has no kind to write from: a role's skill runs it
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import shutil
 
@@ -132,11 +131,10 @@ def roles(context: Context, args: list[str]) -> int:
 
 def session_hook(context: Context) -> int:
     """SessionStart (run by the plugin's hook, not a public command): warn when the role skills find no kinds."""
-    resolved = Workspaces(context).resolve()
-    text = kinds.missing(context, resolved.workspace) if resolved else None
-    if text:
-        console.out(json.dumps({'systemMessage': text,
-                                'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}))
+    from ..claude.hooks import on_documents
+    said = on_documents(context)
+    if said:
+        console.out(said)
     return 0
 
 

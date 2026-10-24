@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: no active workspace (ws activate <name>, or ws -C <name> claude ...)

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+NAME                       KIND                           STATE  LAST     SIZE    ID      
+renderer/shadows [tag sh]  entrypoint                     stale  8d ago   0.0 MB  e0000000
+renderer                   entrypoint, needs refresh (1)  stale  9d ago   0.0 MB  e0000000
+(no name)                  fork of renderer (inferred)    stale  4d ago   0.0 MB  a0000000
+(no name)                  legacy (started in docs)       stale  40d ago  0.0 MB  b0000000
+--- stderr

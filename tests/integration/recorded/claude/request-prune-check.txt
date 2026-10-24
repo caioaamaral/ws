@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+0 closed request(s) past 30 day(s) to delete
+--- stderr

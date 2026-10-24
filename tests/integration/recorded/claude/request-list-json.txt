@@ -1,0 +1,53 @@
+exit 0
+--- stdout
+[
+  {
+    "id": "20261020T070000Z-bbbb",
+    "for": "renderer:plans",
+    "from": null,
+    "asked": "2026-10-20T07:00:00Z",
+    "state": "taken",
+    "now": true,
+    "title": "Number the plans",
+    "taken": "2026-10-20T07:05:00Z",
+    "taken_by": "f0000000-0000-4000-8000-000000000003",
+    "done": null,
+    "declined": null,
+    "reason": null,
+    "text": "Number the plans\n\nfrom one",
+    "path": ".ws/agents/requests/renderer--plans/20261020T070000Z-bbbb.md"
+  },
+  {
+    "id": "20261020T080000Z-aaaa",
+    "for": "renderer:plans",
+    "from": "renderer:docs",
+    "asked": "2026-10-20T08:00:00Z",
+    "state": "pending",
+    "now": false,
+    "title": "Link the plans from the index",
+    "taken": null,
+    "taken_by": null,
+    "done": null,
+    "declined": null,
+    "reason": null,
+    "text": "Link the plans from the index",
+    "path": ".ws/agents/requests/renderer--plans/20261020T080000Z-aaaa.md"
+  },
+  {
+    "id": "20261020T090000Z-dddd",
+    "for": "sh:light",
+    "from": "robots-sim:render",
+    "asked": "2026-10-20T09:00:00Z",
+    "state": "pending",
+    "now": false,
+    "title": "A title: with a colon",
+    "taken": null,
+    "taken_by": null,
+    "done": null,
+    "declined": null,
+    "reason": null,
+    "text": "A title: with a colon",
+    "path": ".ws/agents/requests/sh--light/20261020T090000Z-dddd.md"
+  }
+]
+--- stderr

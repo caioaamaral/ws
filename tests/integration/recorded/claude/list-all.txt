@@ -1,0 +1,21 @@
+exit 0
+--- stdout
+== hub-1  ~/ws
+NAME  KIND  STATE  LAST  SIZE  ID
+
+== renderer  ~/ws/renderer
+NAME                       KIND                           STATE                            LAST     SIZE    ID      
+renderer/shadows [tag sh]  entrypoint                     stale                            8d ago   0.0 MB  e0000000
+renderer                   entrypoint, needs refresh (1)  stale                            9d ago   0.0 MB  e0000000
+renderer:docs              fork of renderer               running (busy, pid 99999999)     10m ago  0.0 MB  f0000000
+sh:light                   fork of renderer/shadows       running (idle, pid 99999999)     3h ago   0.0 MB  f0000000
+renderer:plans             fork of renderer               running (waiting, pid 99999999)  1d ago   0.0 MB  f0000000
+(no name)                  fork of renderer (inferred)    stale                            4d ago   0.0 MB  a0000000
+renderer:old               fork of renderer               done 2026-10-01                  20d ago  0.0 MB  f0000000
+notes                      session                        active                           1d ago   0.0 MB  a0000000
+(no name)                  legacy (started in docs)       stale                            40d ago  0.0 MB  b0000000
+
+== robots-sim  ~/ws/robots/robots-sim
+NAME               KIND          STATE                         LAST     SIZE    ID      
+robots-sim:render  fork of None  running (busy, pid 99999999)  20m ago  0.0 MB  c0000000
+--- stderr

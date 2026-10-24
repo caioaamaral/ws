@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+handoff review: taken
+--- stderr
+--- file .ws/agents/handoffs/review.md
+---
+from: renderer:docs
+for: renderer:review
+entrypoint: renderer
+topic: review
+goal: Review the index
+paths: ["docs/**"]
+asked: 2026-10-20T11:00:00Z
+state: taken
+taken: 2026-10-20T12:00:00Z
+taken_by: window
+---
+# Handoff: Review the index
+
+Read docs/index.md and review it.

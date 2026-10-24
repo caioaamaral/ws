@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: inside a session, fork writes a handoff that a ws window offers at once; give its whole brief now: --prompt "<text>" (--prompt - reads stdin), or write the file first and pass --handoff <file>. Never fill the handoff in afterwards.

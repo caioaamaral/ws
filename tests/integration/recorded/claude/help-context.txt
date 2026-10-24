@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude context [-h] [--all] session
+
+positional arguments:
+  session     name, id or id prefix
+
+options:
+  -h, --help  show this help message and exit
+  --all       list every file, not only the top 15
+--- stderr

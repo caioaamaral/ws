@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+handoff shadows-tune: declined
+--- stderr
+--- file .ws/agents/handoffs/shadows-tune.md
+---
+from: sh:light
+for: tuner
+entrypoint: renderer/shadows
+topic: tune
+goal: Tune the shadows
+paths: []
+asked: 2026-10-20T10:00:00Z
+state: declined
+taken: 2026-10-20T10:05:00Z
+taken_by: window
+declined: 2026-10-20T12:00:00Z
+reason: not now
+---
+# Handoff: Tune the shadows
