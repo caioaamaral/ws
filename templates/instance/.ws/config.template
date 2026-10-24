@@ -37,8 +37,8 @@
 
 # The links the instance shows of its workspaces (ws housekeeping makes them, relative, where the target exists): at
 # is where a link goes here, to what it points at; each = workspace makes one per workspace, each = report one per
-# folder in the parent of to. <ws path> and <ws> are the workspace's path and name. What the keys mean: the ws
-# package's README, "The instance's links".
+# folder in the parent of to; keep names the instance's own entries beside the links, where none is made. <ws path>
+# and <ws> are the workspace's path and name. What the keys mean: the ws package's README, "The instance's links".
 [link "plans"]
 	at = plans/<ws path>
 	to = <ws path>/plans
@@ -63,3 +63,8 @@
 	at = metrics/<ws path>
 	to = <ws path>/metrics
 	each = workspace
+[link "ci"]
+	at = ci/<ws path>
+	to = <ws path>/ci
+	each = workspace
+	keep = jobs triggers

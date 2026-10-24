@@ -32,3 +32,10 @@ __pycache__/
 !/experiments/
 /experiments/*
 !/experiments/*/
+
+# The instance's own checks: its jobs and trigger lines in ci/, whose other entries are links to the workspaces' ci/,
+# made from the [link "ci"] section of .ws/config, never tracked.
+!/ci/
+/ci/*
+!/ci/jobs/
+!/ci/triggers

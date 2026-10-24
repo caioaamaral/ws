@@ -2,8 +2,9 @@
 # The instance's links (lib/ws/links.py, run by ws housekeeping) on a scratch instance (never a real one), holding a
 # workspace with no group and two of a group: with no [link] section it makes no links; with the instance template's
 # sections, --check reports the missing links and changes nothing; a run makes the document, report and metrics links
-# at each workspace's path, relative, only where the target exists, skips a section it cannot apply, leaves ci/
-# alone, reports a real folder in the way and leaves it as it is; a second run finds nothing to do; a workspace's own
+# at each workspace's path, relative, only where the target exists, skips a section it cannot apply, links each
+# workspace's ci/ beside the instance's own jobs/ (a workspace at the path jobs, or below triggers while the instance
+# has no triggers yet, is reported and gets no link), reports a real folder in the way and leaves it as it is; a second run finds nothing to do; a workspace's own
 # run writes nothing and says the root is behind. A topic's packages: list is checked both ways against the packages'
 # report indexes (no rule asked for), and its folder is written into the other workspace's additionalDirectories, the
 # user's own entries kept.
@@ -29,8 +30,12 @@ git config -f "$home/.ws/config" workspace.kind instance
 workspace tools tools
 workspace robots robots/robots robots
 workspace robots-sim robots/robots-sim robots
-mkdir -p "$home"/tools/{plans,issues,metrics,repports/renderer} "$home"/robots/robots/plans \
-  "$home"/robots/robots-sim/{plans,scratchpads,repports/arm-run} "$home/metrics/raw" "$home/ci"
+workspace jobs jobs
+workspace triggers-sub triggers/sub
+mkdir -p "$home"/tools/{plans,issues,metrics,ci,repports/renderer} "$home/jobs/ci" "$home/triggers/sub/ci" "$home/ci/jobs" \
+  "$home"/robots/robots/plans \
+  "$home"/robots/robots-sim/{plans,scratchpads,repports/arm-run} "$home/metrics/raw"
+touch "$home/ci/jobs/mine.sh"   # the instance's own job
 touch "$home/tools/repports/README.md"
 mkdir -p "$home/prs/tools"   # a real folder where a link goes: reported, left alone
 touch "$home/prs/tools/mine.md"
@@ -80,16 +85,24 @@ expect scratchpads/robots/robots-sim ../../robots/robots-sim/scratchpads
 expect experiments/tools.renderer ../tools/repports/renderer
 expect experiments/robots-sim.arm-run ../robots/robots-sim/repports/arm-run
 expect metrics/tools ../tools/metrics
+expect ci/tools ../tools/ci
 [[ -d $home/plans/robots && ! -L $home/plans/robots ]] || fail "a group's folder is a plain folder"
 [[ -e $home/issues/robots ]] && fail 'a link only where its target exists (robots has no issues/)'
 [[ -e $home/experiments/tools.README.md ]] && fail 'only report folders are linked'
 [[ -d $home/prs/tools && ! -L $home/prs/tools && -f $home/prs/tools/mine.md ]] || fail 'the folder in the way was touched'
 grep -q 'prs/tools: a folder, not the link' <<<"$out" || fail "the folder in the way is reported ($out)"
-grep -q 'ci/: left as it is' <<<"$out" || fail "ci/ is said to be left alone ($out)"
+grep -q "ci/jobs: ci/jobs is the instance's own" <<<"$out" || fail "a workspace at jobs is reported ($out)"
+[[ -f $home/ci/jobs/mine.sh && ! -L $home/ci/jobs ]] || fail "the instance's own ci/jobs was touched"
+grep -q "ci/triggers/sub: ci/triggers is the instance's own" <<<"$out" ||
+  fail "a workspace below triggers is reported, the instance having none yet ($out)"
+[[ -e $home/ci/triggers ]] && fail 'a link made where the instance keeps its triggers'
+[[ -e $home/ci/robots ]] && fail 'a ci/ link only where the workspace has a ci/'
+
 grep -q '\[link "outside"\]: .*skipped' <<<"$out" || fail "a section that leaves the instance is skipped ($out)"
 [[ -e $home/docs ]] && fail 'a skipped section made something'
 git config -f "$home/.ws/config" --remove-section link.outside
-[[ -d $home/ci && -z $(ls -A "$home/ci") ]] || fail 'ci/ was changed'
+git config -f "$home/.ws/config" --remove-section workspace.jobs && rm -r "$home/jobs"
+git config -f "$home/.ws/config" --remove-section workspace.triggers-sub && rm -r "$home/triggers"
 [[ -d $home/metrics/raw ]] || fail "the instance's own metrics stay"
 
 rm -r "$home/prs/tools"
