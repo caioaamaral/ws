@@ -25,6 +25,16 @@ Added
   ``.ws/mdquill/kinds/`` is where ``ws document write`` looks (a workspace cloned alone, or isolated without kinds of
   its own), so the role skills whose kind the instance defines are off, or when mdquill does not look for
   ``.ws/mdquill`` folders and has to.
+- ``ws ci`` runs its jobs in three layers: this package's, then the instance's (``<instance>/ci/``, for a workspace
+  the instance lists and that is not isolated), then the workspace's own, a later layer's job replacing one of the
+  same name; the tool's trigger lines, and the instance's for another workspace, never match a file under ``src/``.
+  ``ws ci --list`` prints the layers. A ``ci/`` reached through a link is never a layer; the runner's old test, a
+  ``ci/`` holding ``run`` is the tool's, is gone.
+- The instance template's ``[link "ci"]`` section: the instance's ``ci/`` links to each workspace's ``ci/``, beside
+  its own ``jobs/`` and ``triggers``, which its ``.gitignore`` tracks. The template declares seven sections. A
+  ``[link]`` section's optional ``keep`` names the instance's own entries beside its links (``keep = jobs triggers``):
+  a workspace whose link would take one, or go below one, is reported and gets none.
+- ``lint-markdown`` reports an empty file and one holding only frontmatter.
 - ``session-eval.py``: a case with ``document = <path>`` grades the file the session wrote there, relative to the
   workspace copy, instead of its final reply; the file is kept as ``document.md`` next to ``reply.txt``. A run that
   wrote no file fails every check and is marked ``"document": "missing"``.

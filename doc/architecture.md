@@ -142,7 +142,10 @@ compares files with a stamp written after the last passing run, maps each change
 - **Triggers:** one line per glob, relative to the workspace under test, or to this package with the prefix `~ws/`.
   `--tooling` checks the package alone, without a workspace.
 - **Jobs:** `ci/jobs/<job>.sh`, one check each, getting `WS_ROOT`, `WS_HOME`, `WS_TOOL` and `CHANGED_FILES_FILE`
-  (the change list, in a file so its length never matters). A workspace can add its own in `<workspace>/ci/jobs/`.
+  (the change list, in a file so its length never matters).
+- **Layers:** the jobs and triggers of this package, then of the instance that lists the workspace
+  (`<instance>/ci/`), then of the workspace (`<workspace>/ci/`), a later layer's job replacing one of the same name.
+  `ws ci` finds them and hands them to the runner ([The layers](../ci/README.md#the-layers)).
 - **Isolation:** the runner unsets every variable a job could resolve a real workspace from, and fails the run if a job
   changed the workspace's session registry or rules. Jobs that need sessions use copies and a fake `claude`.
 
