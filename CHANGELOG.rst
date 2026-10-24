@@ -73,6 +73,9 @@ Fixed
   ``mdquill check`` reported the row as lost; the row now follows the file to ``archived/``, as with ``ws document mv``.
 - ``ws document write`` gave a ``<number>`` already taken by a document archived from the same folder (an issue
   ``0011`` while ``archived/issues/<package>/0011-...`` existed); it now counts that folder under ``archived/`` too.
+- ``lint-markdown`` dropped ``<...>`` inside inline code from a heading's anchor, as if it were an HTML tag:
+  ``## Reports: `repports/<package>/` `` gave ``#reports-repports``, where GitHub gives
+  ``#reports-repportspackage``. Tags and link targets are now stripped outside inline code only.
 - ``session-eval.py`` saved every workspace's scratchpads and reports into a snapshot of ``~/ws``, following the
   instance's links to them, and failed under capsule's fence; it now records those links in ``ws/links.txt`` and
   leaves what they point to out.
