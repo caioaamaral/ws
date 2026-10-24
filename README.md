@@ -111,8 +111,9 @@ ws/
 ├── pyproject.toml          # the Python package: ws and claude_metrics, their commands, the test extra
 ├── bin/ws                  # ws from this clone with nothing installed (the checks run it)
 ├── bin/claude-metrics      # the record of the Claude Code sessions (doc/claude-metrics.md)
-├── lib/ws/                 # the package ws: cli, config, workspace, roles, console, commands/; the commands not
-│                           # ported yet (ws-claude, ws-workspace...), common.sh, the bash completion
+├── lib/ws/                 # the package ws: cli, config, workspace, roles, console, commands/, documents/,
+│                           # claude/ (ws claude), lib/ (helpers); the commands not ported yet (ws-workspace...),
+│                           # common.sh, the bash completion
 ├── lib/claude_metrics/     # claude-metrics: the hook, the receiver, the copies, the tables, its tests
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── tests/                  # the specs: unit/, integration/, smoke/

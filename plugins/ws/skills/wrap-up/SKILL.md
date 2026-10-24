@@ -78,7 +78,7 @@ preferences go in memory.
 
 ## 4. Request an entrypoint refresh
 
-Every fork starts with its entrypoint's setup conversation: the setup prompt (in `~/ws/lib/ws/ws-claude`),
+Every fork starts with its entrypoint's setup conversation: the setup prompt (`ws.claude.entrypoints` in the ws package),
 the files the setup read on purpose (`.claude/README.md` for the workspace entrypoint `<workspace>`; `src/<package>/README.md` for
 `<workspace>/<package>`) and the summary it replied with (purpose, branch, open work). Those stay frozen until the
 entrypoint is refreshed. `CLAUDE.md`, rules and memory do not: a fork loads `CLAUDE.md` and memory again at start, and

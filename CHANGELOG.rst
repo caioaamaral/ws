@@ -125,6 +125,10 @@ Changed
   read through ``ws.roles`` instead of ``common.sh`` and mdquill's config written without git. Its search is every
   other command's: ``~/ws`` itself is a workspace there, so ``~/ws/src/`` is left out like any workspace's
   packages. A trackable file role's ``write`` prints the path the file ends at (it showed ``<name>.md/.trailer.md``).
+- ``ws claude`` is part of the package (``ws.claude``), and the script ``lib/ws/ws-claude`` is gone: the same
+  commands, help, output, hook texts, files and exit statuses, held to what the script printed by recorded cases.
+  It reads ``.ws/config`` itself instead of running ``git config`` for each workspace, so ``peers --hook``, run on
+  every prompt, takes about a third less time. ``python -m ws.claude`` runs it without the dispatcher.
 - ``ws config`` reads and writes ``.ws/config`` and the global config itself, without git. The options it keeps
   (``--get``, ``--get-all`` and ``--get-regexp`` with a value pattern, ``--list`` with ``--name-only``, ``-z``,
   ``--show-origin``, ``--add``, ``--unset``, ``--unset-all``, ``--edit``) print what ``git config`` printed and
