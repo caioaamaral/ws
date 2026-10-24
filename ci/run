@@ -55,7 +55,7 @@ if [[ -n $root ]]; then
   name=${name:-$(basename "$root")}
   kind=$(ws_conf "$root" workspace.kind)
 fi
-# Jobs get the workspace under test as WS_ROOT only: nothing that ws or ws-claude would resolve on its own, so a job
+# Jobs get the workspace under test as WS_ROOT only: nothing that ws would resolve on its own, so a job
 # that forgets to sandbox a command cannot act on the real workspace. Nor the session running the checks: inside one,
 # `ws claude fork` writes a handoff instead of starting Claude, and the jobs set CLAUDE_CODE_SESSION_ID themselves.
 unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID
