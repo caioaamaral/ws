@@ -4,30 +4,43 @@
 set -uo pipefail
 cd "$CI_DIR" || exit 1
 status=0
-for script in run jobs/*.sh lib/*.sh "$WS_ROOT"/ci/jobs/*.sh; do
+# The layers the runner read (the tool's, the instance's, the workspace's own), else this folder alone.
+IFS=: read -ra layers <<<"${CI_LAYERS:-$CI_DIR}"
+others=()
+for layer in "${layers[@]}"; do [[ $layer -ef $CI_DIR ]] || others+=("$layer"); done
+for script in run jobs/*.sh lib/*.sh; do
   [[ -e $script ]] || continue
   bash -n "$script" || status=1
   [[ -x $script ]] || { echo "   $script is not executable"; status=1; }
+done
+for layer in "${others[@]}"; do
+  for script in "$layer"/jobs/*.sh; do
+    [[ -e $script ]] || continue
+    bash -n "$script" || status=1
+    [[ -x $script ]] || { echo "   $script is not executable"; status=1; }
+  done
 done
 sh -n lib/fake-claude || status=1
 for script in lib/*.py; do
   [[ -e $script ]] && { python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$script" ||
     status=1; }
 done
+# Every job a trigger line names exists in one of the layers.
+has_job() { local layer; for layer in "${layers[@]}"; do [[ -f $layer/jobs/$1.sh ]] && return 0; done; return 1; }
 lines=0
-trigger_files=(triggers)
-[[ -n $WS_ROOT && -f $WS_ROOT/ci/triggers && ! -e $WS_ROOT/ci/run ]] && trigger_files+=("$WS_ROOT/ci/triggers")
-for file in "${trigger_files[@]}"; do
+for layer in "${layers[@]}"; do
+  file=$layer/triggers
+  [[ -f $file ]] || continue
   while read -r glob jobs; do
     [[ -z $glob || $glob == \#* ]] && continue
     lines=$((lines + 1))
     [[ -n ${jobs%%#*} ]] || { echo "   $file: $glob names no job"; status=1; }
     for job in ${jobs%%#*}; do
-      [[ -f jobs/$job.sh || -f $WS_ROOT/ci/jobs/$job.sh ]] || { echo "   $file: $glob names $job, which has no jobs/$job.sh"; status=1; }
+      has_job "$job" || { echo "   $file: $glob names $job, which no layer's jobs/ holds"; status=1; }
     done
   done <"$file"
 done
-echo "   $(ls jobs/*.sh | wc -l) jobs, $lines trigger lines checked"
+echo "   $(ls jobs/*.sh | wc -l) jobs, ${#layers[@]} layer(s), $lines trigger lines checked"
 
 # The runner in a sandbox: a change list over 128 KiB (MAX_ARG_STRLEN) reaches its job, and a report's sandbox and
 # results/ and metrics/raw/ (claude-metrics' copies) are not in it, while metrics/README.md and docs/metrics/ are.
@@ -153,5 +166,71 @@ if [[ $out != *'nothing changed since the last passing run'* ]]; then
   status=1
 else
   echo "   runner: --tooling reads only the tool's ~ws/ lines, neither the workspace's triggers nor its packages"
+fi
+
+# The layers: `ws ci` finds the tool's, the instance's (the one that lists the workspace) and the workspace's own, in
+# that order; an isolated or unlisted workspace has no instance layer, the instance is its own, and a ci/ that is a
+# link is never one. The runner then takes a job from the most specific layer that has it, and only the workspace's
+# own trigger lines match a file under src/.
+inst=$sandbox/inst
+mkdir -p "$sandbox/home" "$inst/.ws" "$inst/ci/jobs" "$inst/pkg/ci/jobs"
+for w in w3 w4 w5 w6; do mkdir -p "$inst/$w/.ws" "$inst/$w/ci/jobs"; git config -f "$inst/$w/.ws/config" workspace.name "$w"; done
+rm -r "$inst/w6/ci" && ln -s ../pkg/ci "$inst/w6/ci"
+git config -f "$inst/.ws/config" workspace.name inst
+git config -f "$inst/.ws/config" workspace.kind instance
+for w in w3 w4 w6; do git config -f "$inst/.ws/config" "workspace.$w.path" "$w"; done
+git config -f "$inst/w4/.ws/config" workspace.isolated true
+layers_of() {
+  env -u WS_TARGET -u WS_ACTIVE -u CLAUDE_PROJECT_DIR -u XDG_CONFIG_HOME HOME="$sandbox/home" WS_HOME="$inst" \
+    "$WS_TOOL/bin/ws" -C "$1" ci "${@:2}" --list 2>&1 | sed -n 's/^layer: //p' | sed "s|^$WS_TOOL/ci\$|tool|; s|^$inst/||" |
+    paste -sd ' '
+}
+layers_ok=1
+for case in 'w3=tool ci w3/ci' 'w4=tool w4/ci' "$inst/w5=tool w5/ci" 'inst=tool ci' 'w6=tool ci' 'w3 --tooling=tool'; do
+  args=${case%%=*} want=${case#*=}
+  # shellcheck disable=SC2086  # the case's words: a workspace, then maybe --tooling
+  got=$(layers_of $args)
+  if [[ $got != "$want" ]]; then
+    echo "   layers: ws -C $args ci gives '$got', not '$want'"; status=1; layers_ok=0
+  fi
+done
+((layers_ok)) && echo "   layers: the tool's, the listing instance's, the workspace's own; none for an isolated or" &&
+  echo "   unlisted workspace, the instance its own, a linked ci/ none, --tooling the tool's alone"
+
+for layer in "$sandbox/tool/ci" "$inst/ci" "$inst/w3/ci"; do
+  printf '#!/usr/bin/env bash\necho %s >>"%s/clash-ran"\n' "${layer#"$sandbox"/}" "$sandbox" >"$layer/jobs/clash.sh"
+  chmod +x "$layer/jobs/clash.sh"
+done
+printf '#!/usr/bin/env bash\necho inst >>"%s/inst-ran"\n' "$sandbox" >"$inst/ci/jobs/inst.sh"
+chmod +x "$inst/ci/jobs/inst.sh"
+printf 'notes/*  inst\nsrc/*  inst\n' >"$inst/ci/triggers"
+printf 'src/pkg/*  clash\n' >"$inst/w3/ci/triggers"
+mkdir -p "$inst/w3/notes" "$inst/w3/src/pkg"
+: >"$inst/w3/notes/n.md"; : >"$inst/w3/src/pkg/f.c"
+find "$inst/w3" -exec touch -d '2 hours ago' {} +
+inst_run() {
+  rm -f "$sandbox/clash-ran" "$sandbox/inst-ran"
+  HOME=$sandbox/home WS_HOME=$inst XDG_STATE_HOME=$sandbox/state-inst WS_CI_LAYERS=$1 "$sandbox/tool/ci/run" \
+    "${@:2}" 2>&1
+}
+three=$sandbox/tool/ci:$inst/ci:$inst/w3/ci
+out=$(inst_run "$three" -C "$inst/w3" clash inst)
+if [[ $out != *'all passed: clash inst'* || $(cat "$sandbox/clash-ran") != inst/w3/ci || ! -e $sandbox/inst-ran ]]; then
+  echo "   layers: the workspace's clash and the instance's inst did not run:"; sed 's/^/     /' <<<"$out"; status=1
+elif { out=$(inst_run "$sandbox/tool/ci:$inst/ci" -C "$inst" clash); [[ $(cat "$sandbox/clash-ran" 2>/dev/null) != inst/ci ]]; }; then
+  echo "   layers: on the instance, the tool's clash ran instead of the instance's:"; sed 's/^/     /' <<<"$out"; status=1
+else
+  echo "   layers: a job of the same name runs from the most specific layer (the workspace's, else the instance's)"
+fi
+touch "$inst/w3/src/pkg/f.c"
+out=$(inst_run "$three" -C "$inst/w3" --since "$sandbox/since")
+if [[ $out != *'all passed: clash'* || -e $sandbox/inst-ran ]]; then
+  echo "   layers: a change in src/pkg ran the instance's src/* line, or not the workspace's:"; sed 's/^/     /' <<<"$out"
+  status=1
+elif touch -d '2 hours ago' "$inst/w3/src/pkg/f.c" && touch "$inst/w3/notes/n.md" &&
+  { out=$(inst_run "$three" -C "$inst/w3" --since "$sandbox/since"); [[ $out != *'all passed: inst'* ]]; }; then
+  echo "   layers: a change in notes/ did not run the instance's line notes/*:"; sed 's/^/     /' <<<"$out"; status=1
+else
+  echo "   layers: the instance's trigger lines fire on the workspace's files, never on one under src/"
 fi
 exit $status
