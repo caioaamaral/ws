@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # The checks of a workspace and of the shared tooling (`ws ci`): runs the jobs affected by what changed in the
-# workspace and in ~/ws, and in the packages under src/ that the workspace's own triggers name.
+# workspace, in the ws package, and in the packages under src/ that the workspace's own triggers name. The jobs come
+# in layers, each a ci/ folder (jobs/*.sh, triggers): the tool's, the instance's, the workspace's own (see README.md).
 #
 #   ws ci                  jobs affected by files changed since the last passing run (default: --changed)
 #   ws ci --all            every job
 #   ws ci <job>...         these jobs (names: ws ci --list)
-#   ws ci --list           the jobs and the paths that trigger them (`triggers`, then <workspace>/ci/triggers)
+#   ws ci --list           the layers, then the jobs and the paths that trigger them, layer by layer
 #   --live                 also run jobs that call Claude (a few cents, a minute or two)
 #   --since <file>         changed = newer than <file> instead of the stamp
 #   -C <name|path>         the workspace to check (default: ws -C, else the active one, else $CLAUDE_PROJECT_DIR)
 #   --tooling              check the ws package only, without a workspace (jobs marked `# scope: workspace` are skipped)
 #
 # The stamp (~/.local/state/ws/ci/<workspace>, or `tooling`) is written only when every selected job passes, so a
-# failure is retried next time, with the time the run started. ~/ws/ci/run takes the same options without the CLI.
+# failure is retried next time, with the time the run started. ci/run takes the same options without the CLI, and
+# then reads only its own layer and the workspace's: the instance's comes from `ws ci` (WS_CI_LAYERS).
 
 set -uo pipefail
 shopt -s extglob   # a trigger's @(a|b) matches in [[ ]], so the folders it names expand with the same patterns
@@ -33,7 +35,7 @@ while (($#)); do
     -C|--ws) ws=${2:?$1 needs a workspace (a name or a path)}; shift ;;
     --tooling) tooling=1 ;;
     --list) mode=list ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "run: unknown option $1" >&2; exit 2 ;;
     *) jobs+=("$1"); [[ $mode == list ]] || mode=named ;;
   esac
@@ -65,36 +67,53 @@ stamp=$state/$name
 since=${since:-$stamp}
 [[ $since == /* ]] || since=$PWD/$since   # the searches run from the workspace's and the tool's folders
 
-# The job folders: the shared ones, then the workspace's own (<workspace>/ci/jobs), which win on a name clash. A ci/
-# holding a runner is a ws package's (the instance's link into the tool), not the workspace's own jobs.
-job_dirs=("$here/jobs")
-[[ -n $root && -d $root/ci/jobs && ! -e $root/ci/run ]] && job_dirs+=("$root/ci/jobs")
+# The layers, the most general first: each a ci/ folder holding jobs/*.sh and a triggers file. `ws ci` hands them in
+# WS_CI_LAYERS (the tool's, the instance's that lists the workspace, the workspace's own); run alone, the runner reads
+# its own folder and the workspace's ci/. A ci/ reached through a link (into a package) is never a layer, and with
+# --tooling only the tool's is read. A later layer's job wins on a name clash.
+layers=()
+if ((tooling)); then
+  layers=("$here")
+elif [[ -n ${WS_CI_LAYERS:-} ]]; then
+  IFS=: read -ra layers <<<"$WS_CI_LAYERS"
+else
+  layers=("$here")
+  [[ -n $root && -d $root/ci && $(realpath "$root/ci") == "$(realpath "$root")/ci" ]] && layers+=("$root/ci")
+fi
+own=''   # the workspace's own layer: only its trigger lines match a file under src/
+[[ -n $root && ${#layers[@]} -gt 1 && $(realpath "${layers[-1]}") == "$(realpath "$root")/ci" ]] && own=${layers[-1]}
 declare -A job_path=()
-for dir in "${job_dirs[@]}"; do
-  for script in "$dir"/*.sh; do
+for layer in "${layers[@]}"; do
+  for script in "$layer"/jobs/*.sh; do
     [[ -e $script ]] || continue
     job=${script##*/}
     job_path[${job%.sh}]=$script
   done
 done
 
-# The triggers: pairs of (glob, jobs) from the tool's file, then from the workspace's own (<workspace>/ci/triggers,
-# not a ws package's ci/, as for the jobs), comments and blank lines skipped. The tool's lines end at tool_end: they
-# never match a file under src/, which only the workspace's lines name (the tool's `*.md` is about its docs).
-trigger_files=("$here/triggers")
-[[ -n $root && -f $root/ci/triggers && ! -e $root/ci/run ]] && trigger_files+=("$root/ci/triggers")
+# The triggers: pairs of (glob, jobs) from each layer's file in turn, comments and blank lines skipped. The lines
+# before own_start (the tool's, and the instance's when the workspace is another) never match a file under src/,
+# which only the workspace's own lines name (the tool's `*.md` is about its docs).
 TRIGGERS=()
-for file in "${trigger_files[@]}"; do
+own_start=-1
+for layer in "${layers[@]}"; do
+  [[ $layer == "$own" ]] && own_start=${#TRIGGERS[@]}
+  [[ -f $layer/triggers ]] || continue
   while read -r glob rest; do
     [[ -z $glob || $glob == \#* ]] && continue
     ((tooling)) && [[ $glob != '~ws/'* ]] && continue   # no workspace: only the tooling's paths
     TRIGGERS+=("$glob" "${rest%%#*}")
-  done <"$file"
-  [[ $file == "$here/triggers" ]] && tool_end=${#TRIGGERS[@]}
+  done <"$layer/triggers"
 done
+((own_start < 0)) && own_start=${#TRIGGERS[@]}
+# The jobs (self) get the layers as CI_LAYERS: a runner a job starts in a sandbox must not inherit WS_CI_LAYERS.
+CI_LAYERS=$(IFS=:; echo "${layers[*]}")
+export CI_LAYERS
+unset WS_CI_LAYERS
 
 if [[ $mode == list ]]; then
   echo "workspace: ${root:-none, the tooling only} ($name)"
+  printf 'layer: %s\n' "${layers[@]}"
   for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do printf '%-32s %s\n' "${TRIGGERS[i]}" "${TRIGGERS[i + 1]}"; done
   printf '%-32s %s\n' '(--live)' "${LIVE_JOBS[*]}"
   echo "jobs: $(printf '%s\n' "${!job_path[@]}" | sort | tr '\n' ' ')"
@@ -208,7 +227,7 @@ case $mode in
       while IFS= read -r file; do
         [[ -z $file ]] && continue
         for ((i = 0; i < ${#TRIGGERS[@]}; i += 2)); do
-          [[ $file == src/* ]] && ((i < tool_end)) && continue
+          [[ $file == src/* ]] && ((i < own_start)) && continue
           # shellcheck disable=SC2053
           [[ $file == ${TRIGGERS[i]} ]] && for job in ${TRIGGERS[i + 1]}; do selected[$job]=1; done
         done

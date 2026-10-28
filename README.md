@@ -43,7 +43,7 @@ layout, the same commands and the same Claude Code setup.
 
 > [!IMPORTANT]
 > The workspaces live in `$WS_HOME`, `~/ws` by default, and the package is linked from there: `~/ws/bin`, `~/ws/lib`,
-> `~/ws/scripts`, `~/ws/ci`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package. Skills, settings
+> `~/ws/scripts`, `~/ws/doc` and `~/ws/.claude/plugins` point into this package; `~/ws/ci` is the instance's own. Skills, settings
 > and documents name those `~/ws/...` paths, so the links must exist (see [Quick start](#quick-start)).
 
 ## Quick start
@@ -51,7 +51,7 @@ layout, the same commands and the same Claude Code setup.
 Nothing goes in `~/.bashrc`. Once per machine, from a clone of this package:
 
 ```sh
-for d in bin lib scripts ci doc; do ln -s "$PWD/$d" ~/ws/$d; done
+for d in bin lib scripts doc; do ln -s "$PWD/$d" ~/ws/$d; done
 mkdir -p ~/ws/.claude && ln -s "$PWD/plugins" ~/ws/.claude/plugins
 ~/ws/bin/ws bootstrap    # installs ws with uv, links its completion and the lint-* commands; installs the
                          # built-in templates; sets up trackable files and mdquill; adds the allow rules
@@ -171,7 +171,7 @@ In a workspace (active, or named with `-C`):
 | `ws status [--short]` | The workspace's repository: what is not committed or not pushed; on the instance, every workspace's too. |
 | `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes, requests left for a session that is not running (`request`) and handoffs for new ones (`handoff`) ([Claude Code in the workspaces](doc/claude-code.md)). |
 | `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
-| `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package (`--all`, `--list`, `--live`). |
+| `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package, in layers: this package's jobs, the instance's, the workspace's own (`--all`, `--list`, `--live`). |
 
 Commands that were removed print what replaces them, for example `ws root` (now `ws config workspace.root`),
 `ws new` (now `ws workspace new`) and `ws setup` (now `ws bootstrap`).
@@ -304,7 +304,10 @@ holds is the instance's data too, one `[link "<name>"]` section each in `~/ws/.w
 ```
 
 `<ws path>` is the workspace's path below the instance (`mosa/mosa-ros2`), `<ws>` its name. The instance template has
-six: `plans`, `issues`, `prs`, `scratchpads`, `experiments` and `metrics`. `ws -C <instance> housekeeping` (and
+seven: `plans`, `issues`, `prs`, `scratchpads`, `experiments`, `metrics` and `ci`, the last beside the instance's
+own jobs in `~/ws/ci/` (see [The layers](ci/README.md#the-layers)): its `keep = jobs triggers` names the
+instance's own entries there, and a workspace whose path would take one, or go below one, gets no link and is reported.
+`ws -C <instance> housekeeping` (and
 `ws bootstrap` on an instance) applies them: it makes a link only where its target exists, never replaces a file or
 folder in the way, never removes a link (a stale one is reported), and keeps every path inside the instance; a
 section that would leave it is reported and skipped. An instance with no `[link]` section gets no links. A

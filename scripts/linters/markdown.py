@@ -10,6 +10,8 @@ For every .md file (skipping .git, build, install, node_modules and history fold
 - reference-style links ([text][ref]) have a definition;
 - headings do not skip levels, code fences are closed;
 - bare section numbers ("§13.2") are reported, since they are not clickable;
+- an empty file, or one holding only its frontmatter, is a problem: a script that opened it for writing before its
+  text was ready leaves it so;
 - with --external, http(s) links answer (HEAD, then GET), which needs network access.
 Links inside code spans and fenced code blocks are ignored. Exits 1 if anything is wrong.
 
@@ -43,6 +45,7 @@ REF_DEF = re.compile(r'^\s{0,3}\[([^\]]+)\]:\s*(\S+)', re.M)
 HTML_ANCHOR = re.compile(r'<a\s+[^>]*(?:id|name)\s*=\s*["\']([^"\']+)["\']', re.I)
 HTML_SRC = re.compile(r'<(?:img|a)\s+[^>]*(?:src|href)\s*=\s*["\']([^"\']+)["\']', re.I)
 SECTION_NUMBER = re.compile(r'§\s*\d')
+FRONTMATTER = re.compile(r'\A---[ \t]*\n.*?^---[ \t]*$', re.S | re.M)  # the first closing line ends it
 EXEMPTIONS = '.lint-markdown'
 TRAILER_SUFFIX = '.trailer.md'
 
@@ -183,6 +186,11 @@ def check_file(path, check_external, links=True):
         text = read_document(path)
     except Unreadable as error:
         return [(1, str(error))]
+    if not text.strip():
+        return [(1, 'empty file (written before its text was ready?)')]
+    frontmatter = FRONTMATTER.match(text)
+    if frontmatter and not text[frontmatter.end():].strip():
+        return [(1, 'only frontmatter, no document after it')]
     lines = text.splitlines()
     definitions = {name.lower() for name, _ in REF_DEF.findall(text)}
     previous_level = 0

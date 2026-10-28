@@ -110,7 +110,7 @@ wcd [<folder>]           # in that shell: cd to the workspace root, or a folder 
 ws manifest add <name>   # show a package in packages/ (ws manifest available lists them)
 ws config --list         # the workspace's settings (.ws/config)
 ws status                # what is not committed or not pushed in the workspace's repository
-ws ci                    # the checks of the workspace and the tooling (~/ws/ci)
+ws ci                    # the checks of the tooling, the instance and the workspace (ci/)
 ```
 
 `ws -C {{name}} <command>` runs a workspace command without activating it.

@@ -8,7 +8,9 @@ Usage: links.py [--check] [--home <instance>] <root>
   - the links its [link "<name>"] sections declare, where the target exists: `at` is where the link goes in the
     instance, `to` what it points at, both with <ws path> and <ws> (the workspace's name) filled in; `each = workspace`
     makes one per workspace, `each = report` one per folder in the parent of `to`, whose last part is <report>.
-    A group's folder on the way (plans/<group>/) is a plain folder. No section, no links;
+    A group's folder on the way (plans/<group>/) is a plain folder. `keep` (optional, names separated by spaces)
+    lists the instance's own entries in the folder that holds the links (`keep = jobs triggers` in ci/): a link that
+    would go at one of them, or below one, is reported and not made. No section, no links;
   - the reports: a folder with a README.md, one or two levels below the parent of an `each = report` section's `to`
     (repports/<topic>/, repports/<package>/<report>/). A report whose README.md lists packages
     (`packages: [<ws>/<package>, <package>, ...]`, a bare name for the report's own workspace) has its folder written
@@ -81,9 +83,9 @@ def listed(home):
 
 
 def link_sections(home):
-    """The instance's [link "<name>"] sections, in its config's order: [(name, {at, to, each})]."""
+    """The instance's [link "<name>"] sections, in its config's order: [(name, {at, to, each, keep?})]."""
     sections = {}
-    for key, value in conf_entries(home / '.ws' / 'config', r'^link\..*\.(at|to|each)$'):
+    for key, value in conf_entries(home / '.ws' / 'config', r'^link\..*\.(at|to|each|keep)$'):
         name, _, var = key[len('link.'):].rpartition('.')
         sections.setdefault(name, {})[var] = value.strip()
     return list(sections.items())
@@ -140,8 +142,18 @@ def reports_in(parent):
     return found
 
 
+def kept_entry(keys, link, home):
+    """The entry of the section's `keep` that link would take or go below (`at` = ci/<ws path>, link ci/jobs/x:
+    ci/jobs), or None."""
+    keep = keys.get('keep', '').split()
+    folder = Path(keys['at'].split('<', 1)[0])
+    parts = link.relative_to(home).parts[len(folder.parts):]
+    return folder / parts[0] if parts and parts[0] in keep else None
+
+
 def expected_links(home, workspaces, sections):
-    """{link path: (relative target, what it is)} for the given workspaces and valid [link] sections."""
+    """{link path: (relative target, what it is)} for the given workspaces and valid [link] sections; a link at an
+    entry the section keeps is reported, not wanted."""
     want = {}
     for name, rel in workspaces:
         if not (home / rel / '.ws' / 'config').is_file():
@@ -156,6 +168,11 @@ def expected_links(home, workspaces, sections):
                 if target.is_dir():
                     link = home / fill(keys['at'], name, rel, report)
                     what = f'{name}\'s {section}' + (f' {report}' if report else '')
+                    kept = kept_entry(keys, link, home)
+                    if kept:
+                        emit('problem', f'{shown(link, home)}: {kept} is the instance\'s own ([link "{section}"] '
+                                        f'keep), so the link to {what} is not made (move the workspace)')
+                        continue
                     want[link] = (os.path.relpath(target, link.parent), what)
     return want
 
@@ -564,8 +581,6 @@ def run(argv):
                         'gone?): remove it by hand')
     if sections and not gaps and not stray:
         emit('ok', f'{len(want)} link(s) for {len(workspaces)} workspace(s)' + (f', {made} made' if made else ''))
-    if 'ci' not in tops:
-        emit('note', 'ci/: left as it is (no [link "ci"] section)')
 
     rows = topics(home, workspaces, sections)
     emit('section', 'the topics\' packages: lists, and their folders in the other workspaces\' settings')
