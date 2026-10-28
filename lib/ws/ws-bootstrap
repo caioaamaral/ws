@@ -146,8 +146,9 @@ warn() {  # warn <line>...: on stderr, in yellow when stderr is a terminal and N
 telemetry() {  # claude-metrics' telemetry, set up once per machine: the variables in the user's Claude Code settings
   # and the receiver's user service; metrics.telemetry in the global config says it was done (true) or refused
   # (false). It is off when that key is false or the user's Claude Code settings turn telemetry off; then nothing is
-  # set up, and what an earlier setup left (the variables, the running service) is for ws upgrade to take away
-  local unit=claude-metrics-otel.service systemctl=${WS_SYSTEMCTL:-systemctl} state added off=
+  # set up, and what an earlier setup left (the variables, the running service) `ws config --global metrics.telemetry
+  # false` takes away
+  local unit=claude-metrics-otel.service systemctl=${WS_SYSTEMCTL:-systemctl} state off=
   echo
   echo "$PROG: claude-metrics' telemetry (metrics.telemetry in $(shown "$WS_GLOBAL_CONFIG"))"
   state=$(git config -f "$WS_GLOBAL_CONFIG" --get metrics.telemetry 2>/dev/null || true)
@@ -162,7 +163,7 @@ telemetry() {  # claude-metrics' telemetry, set up once per machine: the variabl
   if [[ -n $off ]]; then
     echo "  ok      off ($off)"
     if command -v "$systemctl" >/dev/null && "$systemctl" --user is-active --quiet "$unit" 2>/dev/null; then
-      echo "  note    the receiver still runs: systemctl --user disable --now $unit"
+      echo "  note    the receiver still runs: ws config --global metrics.telemetry false stops it"
     fi
     return 0
   elif [[ -n $state ]]; then
@@ -173,29 +174,8 @@ telemetry() {  # claude-metrics' telemetry, set up once per machine: the variabl
     fi
     return 0
   fi
-  if ! added=$(ws_user_telemetry); then
-    echo "  note    $(shown "$WS_CLAUDE_SETTINGS") is not a JSON object with an env object: nothing set up; fix it, then"
-    echo "            run ws bootstrap again"
-    return 0
-  fi
-  if [[ -n $added ]]; then
-    warn "$PROG: added to $(shown "$WS_CLAUDE_SETTINGS"), Claude Code's settings for every session of yours:" \
-      "$(sed 's/^/  env.  /' <<<"$added")" \
-      "so that claude-metrics records each API request's tokens and cost; its receiver keeps only the ws sessions'." \
-      "To turn it off: ws config --global metrics.telemetry false, then take these lines out of that file."
-  fi
-  if command -v "$systemctl" >/dev/null &&
-    "$systemctl" --user link "$WS_TOOL/lib/claude_metrics/$unit" >/dev/null 2>&1 &&
-    "$systemctl" --user enable "$unit" >/dev/null 2>&1 &&
-    "$systemctl" --user restart "$unit" >/dev/null 2>&1; then  # restart: a receiver already running gets this code
-    echo "  add     the user service $unit, running"
-  else
-    echo "  note    the receiver's user service could not be started; by hand:"
-    echo "            systemctl --user link $(shown "$WS_TOOL")/lib/claude_metrics/$unit"
-    echo "            systemctl --user enable --now $unit"
-  fi
-  mkdir -p "$(dirname "$WS_GLOBAL_CONFIG")"
-  git config -f "$WS_GLOBAL_CONFIG" metrics.telemetry true
+  # set up by the key's apply step (ws.apply), the one ws config runs: it writes the key only once it could
+  "$WS_TOOL/bin/ws" config --global metrics.telemetry true || true
 }
 
 # --- a workspace ---------------------------------------------------------------------------------------------------
