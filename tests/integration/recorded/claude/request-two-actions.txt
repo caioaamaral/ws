@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: give one of --done, --decline, --take, --back, --list, --hook

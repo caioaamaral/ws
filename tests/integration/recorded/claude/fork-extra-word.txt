@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: fork takes the first message with --prompt "<text>" (or --handoff <file>), not as an extra argument

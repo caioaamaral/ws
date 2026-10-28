@@ -107,8 +107,10 @@ class Workspaces:
     def __init__(self, context: Context):
         self.context = context
 
-    def search_globs(self) -> list[str]:
-        globs = [value for value in ConfigFile(self.context.global_config).get_all('ws.search') if value]
+    def search_globs(self, strict: bool = True) -> list[str]:
+        """The globs of `ws.search`, else the default ones; strict=False reads a global config that does not parse
+        as having none."""
+        globs = [value for value in ConfigFile(self.context.global_config, strict=strict).get_all('ws.search') if value]
         if not globs:
             home = str(self.context.home)
             return [f'{home}/', f'{home}/*/', f'{home}/*/*/']

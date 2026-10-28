@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+wrote the handoff .ws/agents/handoffs/index.md for the new session renderer:index: this runs inside a Claude Code session, so it does not start here. A ws window offers to start it; otherwise give the user this command:
+  ws -C <home>/ws/renderer claude fork renderer index --handoff .ws/agents/handoffs/index.md --goal 'Check every link of the index.' --paths 'docs/**' --start
+--- stderr
+--- file .ws/agents/handoffs/index.md
+---
+from: renderer:docs
+for: renderer:index
+entrypoint: renderer
+topic: index
+goal: Check every link of the index.
+paths: ["docs/**"]
+asked: 2026-10-20T12:00:00Z
+state: pending
+---
+# Handoff: Check every link of the index.
+
+Check every link of the index.
+Then fix them.

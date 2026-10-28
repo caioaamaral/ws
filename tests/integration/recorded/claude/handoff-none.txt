@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: no handoff nope in .ws/agents/handoffs

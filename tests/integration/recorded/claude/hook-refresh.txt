@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Entrypoint `renderer` is waiting for a refresh (`ws claude refresh renderer`):\n- the setup prompt changed (renderer:docs, 2026-10-19)\nThis session was forked from it: where the conversation before your first task disagrees with the current files, trust the files."}}
+--- stderr

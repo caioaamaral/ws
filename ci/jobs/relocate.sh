@@ -5,8 +5,8 @@
 # --rename-sessions maps the names to <name>[/<package>][:<topic>], running sessions are refused, a second run and a
 # new root inside the old one change nothing more.
 set -uo pipefail
-wc=$WS_TOOL/lib/ws/ws-claude
-[[ -f $wc ]] || { echo "   missing $wc"; exit 1; }
+ws=$WS_TOOL/bin/ws
+[[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 export HOME=$sandbox/home XDG_STATE_HOME=$sandbox/state
@@ -14,11 +14,11 @@ unset WS_TARGET WS_ACTIVE WS_ROOT CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID
 cd "$sandbox" || exit 1
 mkdir -p "$HOME/.claude/sessions"
 
-python3 - "$wc" "$sandbox" <<'EOF'
+python3 - "$ws" "$sandbox" <<'EOF'
 import json, os, re, subprocess, sys
 from pathlib import Path
 
-wc, sandbox = sys.argv[1], Path(sys.argv[2])
+ws, sandbox = sys.argv[1], Path(sys.argv[2])
 home = Path(os.environ['HOME'])
 projects = home / '.claude' / 'projects'
 failures = []
@@ -35,9 +35,9 @@ def encode(path):
 
 def run(*args, cwd=None, root=None):
     env = {k: v for k, v in os.environ.items() if k not in ('WS_TARGET', 'WS_ACTIVE', 'CLAUDE_PROJECT_DIR')}
-    if root:  # every input ws-claude resolves a workspace from: the sandbox's workspace only
+    if root:  # every input ws claude resolves a workspace from: the sandbox's workspace only
         env.update(WS_TARGET=str(root), WS_ACTIVE=str(root), WS_ROOT=str(root))
-    result = subprocess.run(['python3', wc, *args], capture_output=True, text=True, cwd=cwd or sandbox, env=env)
+    result = subprocess.run(['python3', ws, 'claude', *args], capture_output=True, text=True, cwd=cwd or sandbox, env=env)
     return result.returncode, result.stdout + result.stderr
 
 

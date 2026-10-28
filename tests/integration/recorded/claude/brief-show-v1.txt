@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+sh:light  updated 2026-10-20T11:00:00Z
+  goal: light
+  done: started
+  next: measure
+  q1: Which GPU?
+--- stderr

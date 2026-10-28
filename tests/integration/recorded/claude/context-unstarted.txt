@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: the fork renderer:new was quit before its first message, so it has no transcript; fork it again (ws claude fork drops the old entry), or drop it with: ws claude rm renderer:new

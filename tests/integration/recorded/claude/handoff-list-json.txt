@@ -1,0 +1,41 @@
+exit 0
+--- stdout
+[
+  {
+    "name": "review",
+    "path": ".ws/agents/handoffs/review.md",
+    "from": "renderer:docs",
+    "for": "renderer:review",
+    "entrypoint": "renderer",
+    "topic": "review",
+    "goal": "Review the index",
+    "paths": [
+      "docs/**"
+    ],
+    "asked": "2026-10-20T11:00:00Z",
+    "state": "pending",
+    "taken": null,
+    "taken_by": null,
+    "declined": null,
+    "reason": null,
+    "command": "ws -C <home>/ws/renderer claude fork renderer review --handoff .ws/agents/handoffs/review.md --goal 'Review the index' --paths 'docs/**' --start"
+  },
+  {
+    "name": "shadows-tune",
+    "path": ".ws/agents/handoffs/shadows-tune.md",
+    "from": "sh:light",
+    "for": "tuner",
+    "entrypoint": "renderer/shadows",
+    "topic": "tune",
+    "goal": "Tune the shadows",
+    "paths": [],
+    "asked": "2026-10-20T10:00:00Z",
+    "state": "taken",
+    "taken": "2026-10-20T10:05:00Z",
+    "taken_by": "window",
+    "declined": null,
+    "reason": null,
+    "command": "ws -C <home>/ws/renderer claude fork renderer/shadows tune --handoff .ws/agents/handoffs/shadows-tune.md --name tuner --goal 'Tune the shadows' --start"
+  }
+]
+--- stderr

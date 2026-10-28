@@ -573,7 +573,7 @@ fails the command.
 
 ```
 ws/                        # this package; ~/ws links bin, lib, scripts, ci, templates, doc and .claude/plugins to it
-├── bin/ws, lib/ws/        # the CLI and its commands (ws-claude...)
+├── bin/ws, lib/ws/        # the CLI and its commands (ws.claude...)
 ├── scripts/               # linters/, render/, git/, network/, claude/eval/, lib/
 ├── doc/claude-code.md     # this page
 └── plugins/

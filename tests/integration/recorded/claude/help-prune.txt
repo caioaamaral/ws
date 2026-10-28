@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+usage: ws claude prune [-h] [--days DAYS] [--done] [-y]
+
+options:
+  -h, --help   show this help message and exit
+  --days DAYS  stale after this many days (default 14)
+  --done       delete instead the forks marked done (scope --done) that are no longer running
+  -y, --yes
+--- stderr

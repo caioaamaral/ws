@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+Entrypoint `renderer` is waiting for a refresh (`ws claude refresh renderer`):
+- the setup prompt changed (renderer:docs, 2026-10-19)
+--- stderr

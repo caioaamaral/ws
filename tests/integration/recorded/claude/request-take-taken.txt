@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: the request 20261020T070000Z-bbbb is taken, not pending

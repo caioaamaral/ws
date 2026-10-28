@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: not in the bounds: nope/** (bounds: docs/**, README.md)

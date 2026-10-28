@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+usage: ws claude brief [-h] ACTION ...
+
+positional arguments:
+  ACTION
+    set       where the goal stands: what is done, what is next
+    ask       add a question for the user; prints its id
+    drop      remove questions that no longer apply
+    show      the brief as it stands
+    read      for the window: check brief files and print them as JSON
+    answer    for the window: record the answers given as JSON
+    delivered
+              for the window: the answers of these questions reached the session
+    seen      for the window: the user read a brief that asks nothing
+
+options:
+  -h, --help  show this help message and exit
+--- stderr

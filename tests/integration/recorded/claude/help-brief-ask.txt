@@ -1,0 +1,18 @@
+exit 0
+--- stdout
+usage: ws claude brief ask [-h] [--option LABEL[=DETAIL]] [--recommend LABEL] [--link PATH[:LINE]]
+                           [--side] [--session SESSION]
+                           text
+
+positional arguments:
+  text
+
+options:
+  -h, --help            show this help message and exit
+  --option LABEL[=DETAIL]
+                        a choice (repeat for each)
+  --recommend LABEL     the label of the choice recommended
+  --link PATH[:LINE]    what to read before answering, relative to the workspace
+  --side                a question off the goal
+  --session SESSION     name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+--- stderr

@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+usage: ws claude relocate [-h] [--dry-run] [--rename-sessions] old_root new_root
+
+Run after moving a workspace folder, with none of its sessions running. Renames the Claude Code
+project folder of the old root to the new root's (merging when it exists), rewrites the cwd of
+every transcript record, and the absolute paths of the moved workspace's sessions.json (bounds,
+handoff).
+
+positional arguments:
+  old_root           where the workspace was
+  new_root           where it is now
+
+options:
+  -h, --help         show this help message and exit
+  --dry-run          print what would change; change nothing
+  --rename-sessions  also rename the sessions to <name>[/<package>][:<topic>], workspace.name from
+                     the new .ws/config
+--- stderr

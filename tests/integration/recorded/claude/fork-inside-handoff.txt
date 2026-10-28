@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: .ws/agents/handoffs/review.md already asks for renderer:review (pending)

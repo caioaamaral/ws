@@ -1,0 +1,70 @@
+exit 0
+--- stdout
+forks of renderer are named r:<topic>
+--- stderr
+--- file .claude/sessions.json
+{
+  "entrypoints": {
+    "renderer": {
+      "created": "2026-10-11T12:00:00",
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "refresh_requests": [
+        {
+          "at": "2026-10-19T10:00:00",
+          "by": "renderer:docs",
+          "reason": "the setup prompt changed"
+        }
+      ],
+      "scope": "workspace",
+      "tag": "r"
+    },
+    "renderer/shadows": {
+      "created": "2026-10-12T12:00:00",
+      "id": "e0000000-0000-4000-8000-000000000002",
+      "scope": "shadows",
+      "tag": "sh"
+    }
+  },
+  "forks": {
+    "f0000000-0000-4000-8000-000000000001": {
+      "created": "2026-10-20T09:00:00",
+      "entrypoint": "renderer",
+      "goal": "Rewrite the docs index",
+      "handoff": ".ws/agents/handoffs/docs.md",
+      "name": "renderer:docs",
+      "paths": [
+        "docs/**",
+        "README.md"
+      ],
+      "prompt": "Rewrite the docs index"
+    },
+    "f0000000-0000-4000-8000-000000000002": {
+      "created": "2026-10-20T06:00:00",
+      "entrypoint": "renderer/shadows",
+      "name": "sh:light"
+    },
+    "f0000000-0000-4000-8000-000000000003": {
+      "created": "2026-10-19T06:00:00",
+      "entrypoint": "renderer",
+      "goal": "Plan the docs plans",
+      "name": "renderer:plans",
+      "paths": [
+        "docs/plans/**"
+      ]
+    },
+    "f0000000-0000-4000-8000-000000000004": {
+      "created": "2026-09-30T12:00:00",
+      "done": "2026-10-01",
+      "entrypoint": "renderer",
+      "goal": "An old task",
+      "name": "renderer:old",
+      "status": "done"
+    },
+    "f0000000-0000-4000-8000-000000000005": {
+      "created": "2026-10-20T11:00:00",
+      "entrypoint": "renderer",
+      "goal": "Not started yet",
+      "name": "renderer:new"
+    }
+  }
+}

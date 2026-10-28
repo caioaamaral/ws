@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: that session is running; close it first

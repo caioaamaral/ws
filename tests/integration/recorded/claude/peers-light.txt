@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+You are the session `sh:light` (id f0000000-0000-4000-8000-000000000002). Your bounds: src/shadows/**, docs/shadows/**. You have no declared goal.
+Your goal and bounds are not declared yet (bounds now src/shadows/**, docs/shadows/**, inherited). Declare them as soon as you know your task: `ws claude scope --goal "<one line>" --paths <glob>...` (globs relative to the workspace root; it defaults to this session). Bounds are the files that affect your goal: those you will edit, and those whose change by another session would break or invalidate your work (the package sources, its plan, rule, issues, the docs and decks it relies on). Keep them as narrow as the goal; widen them when the task grows: `--paths <glob>...` adds bounds, `--drop-paths <glob>...` removes some, `--set-paths <glob>...` replaces them all.
+Other sessions running now whose bounds overlap yours. Do not edit files inside their bounds without need; when you must, or when your work changes something they rely on, tell them (SendMessage to their name) or tell the user:
+- `renderer:docs` (busy); bounds: docs/**, README.md; goal: Rewrite the docs index
+- `robots-sim:render` (busy, in the workspace robots-sim); bounds: <home>/ws/renderer/docs/**, <home>/ws/robots/robots-sim/src/**; goal: Render the robot docs
+--- stderr

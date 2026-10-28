@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+request 20261020T080000Z-aaaa: done
+--- stderr
+--- file .ws/agents/requests/renderer--plans/20261020T080000Z-aaaa.md
+---
+for: renderer:plans
+from: renderer:docs
+asked: 2026-10-20T08:00:00Z
+state: done
+now: false
+title: Link the plans from the index
+done: 2026-10-20T12:00:00Z
+---
+Link the plans from the index

@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude entrypoint tag [-h] name tag
+
+positional arguments:
+  name
+  tag         e.g. tvw for threed_viewer_widget
+
+options:
+  -h, --help  show this help message and exit
+--- stderr

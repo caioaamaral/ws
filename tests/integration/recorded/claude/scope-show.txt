@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+renderer:docs  goal: Rewrite the docs index  bounds: docs/**, README.md
+--- stderr

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+usage: ws claude brief seen [-h] [--session SESSION]
+
+options:
+  -h, --help         show this help message and exit
+  --session SESSION  name, id or id prefix (default: $CLAUDE_CODE_SESSION_ID)
+--- stderr

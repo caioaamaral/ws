@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+usage: ws claude list [-h] [--stale] [--json] [--all]
+
+options:
+  -h, --help  show this help message and exit
+  --stale     only stale and legacy sessions
+  --json      one JSON object for tools (the contract is in doc/claude-code.md); --stale is
+              ignored
+  --all       every workspace ws ls finds, not only this one; needs no active workspace
+--- stderr

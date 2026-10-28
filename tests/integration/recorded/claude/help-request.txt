@@ -1,0 +1,31 @@
+exit 0
+--- stdout
+usage: ws claude request [-h] [--now] [--done ID] [--decline ID] [--take ID] [--back ID]
+                         [--reason TEXT] [--by WHO] [--list] [--json] [--hook] [--prune] [--check]
+                         [session] [text]
+
+Writes <workspace>/.ws/agents/requests/<session>/<id>.md. The session takes it at its next start
+(the SessionStart hook `request --hook`) and runs `ws claude request --done <id>` when the work is
+done. Not the entrypoints' refresh requests (ws claude refresh --request).
+
+positional arguments:
+  session        name, id or id prefix of the session the request is for
+  text           what to do ("-" reads it from stdin)
+
+options:
+  -h, --help     show this help message and exit
+  --now          ask for the session to be resumed at once (a ws window does it; without one the
+                 request waits like any other)
+  --done ID      mark a request done
+  --decline ID   mark a request declined (with --reason)
+  --take ID      mark a pending request taken; fails when it is not pending
+  --back ID      put a taken request back to pending (with --reason)
+  --reason TEXT  with --decline or --back: one line, why
+  --by WHO       with --take: who takes it (default: this session, or pid <n>)
+  --list         the open requests (pending and taken) of the workspace
+  --json         with --list: a JSON array
+  --hook         SessionStart hook: hand a session its requests
+  --prune        delete the closed requests past the kept days (claude.requests-kept-days,
+                 cleanupPeriodDays), as writing a request does; for ws housekeeping
+  --check        with --prune: count them, delete nothing
+--- stderr

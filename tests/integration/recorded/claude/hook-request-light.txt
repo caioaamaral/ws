@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Requests other sessions left for you while you were not running. For each one, tell the user what it asks and propose how you would do it; start only once the user agrees. Close each one you were given: `ws claude request --done <id>` once its work is done, `ws claude request --decline <id> --reason \"<why>\"` if it will not be done.\n- Request 20261020T090000Z-dddd from `robots-sim:render` (asked 2026-10-20T09:00:00Z): A title: with a colon\n  When done: `ws claude request --done 20261020T090000Z-dddd`; if not: `ws claude request --decline 20261020T090000Z-dddd --reason \"<why>\"`."}}
+--- stderr

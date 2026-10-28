@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: renderer:plans is running; close it, rename it, then `ws claude resume renderer:p` (or rename it from inside with /rename)

@@ -57,9 +57,11 @@ ws/
 │   ├── roles.py            # roles, the lookup policy, templates
 │   ├── console.py          # the one place that writes to the terminal
 │   ├── documents/          # markdown (search, links, trailers), write, move, setup: ws document's work
-│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci, document)
+│   ├── claude/             # the sessions: ws claude's modules, its command line in claude/cli.py
+│   ├── lib/                # helpers that are not things of ws: frontmatter, files written whole or locked
+│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci, document, claude)
 │   ├── common.sh           # the same rules for the commands still in bash
-│   ├── ws-<command>        # one executable per command not ported yet (bash, or the script ws-claude)
+│   ├── ws-<command>        # one bash executable per command not ported yet
 │   └── completion.bash     # bash completion of ws and wcd
 ├── tests/                  # unit/, integration/ (recorded/: outputs from before the port), smoke/
 ├── ci/
@@ -80,10 +82,9 @@ ws/
 checkout itself; `bin/ws` runs the same code from a checkout with nothing installed, which the checks use.
 `ws.cli` reads the options that come before the command (`-C <workspace>`, `-q`, `-v`), then runs the command: a
 module of `ws.commands` in the same process, else the executable `lib/ws/ws-<command>`, the way git runs
-`git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported as before. A Python script among
-them (`ws-claude`) runs in the same interpreter, since the hooks run `ws claude` on every prompt and a
-second interpreter would cost each prompt its start. The port moves the bash commands into `ws.commands` one phase
-at a time.
+`git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported as before. A command imports only
+the modules it needs, since the hooks run `ws claude` on every prompt and each import costs each prompt its time.
+The port moves the bash commands into `ws.commands` one phase at a time.
 
 The rules every command shares are written once, in `ws.workspace` and `ws.config` (and, for the commands still in
 bash, in `common.sh`):
@@ -111,12 +112,26 @@ then the exports and `wcd`), so leaving the shell undoes everything: no deactiva
 
 ### Sessions: ws claude
 
-`lib/ws/ws-claude` (Python) keeps the registry of a workspace's sessions in `.claude/sessions.json`: entrypoints
-(sessions prepared once and only forked) and forks (where work happens), each fork with a goal, bounds (path globs)
-and a done state. It reads Claude Code's own files to know which sessions run (`~/.claude/sessions/`) and where their
-transcripts are (`~/.claude/projects/`). The hooks of the `ws` plugin call it to tell a session its peers, the running
-sessions whose bounds overlap its own. Why sessions are organized this way: [Claude Code in the
-workspaces](claude-code.md).
+`ws.claude` keeps the registry of a workspace's sessions in `.claude/sessions.json`: entrypoints (sessions prepared
+once and only forked) and forks (where work happens), each fork with a goal, bounds (path globs) and a done state. It
+reads Claude Code's own files to know which sessions run (`~/.claude/sessions/`) and where their transcripts are
+(`~/.claude/projects/`). The hooks of the `ws` plugin call it to tell a session its peers, the running sessions whose
+bounds overlap its own. Why sessions are organized this way: [Claude Code in the workspaces](claude-code.md).
+
+Each module returns data and raises `ClaudeError` to refuse; only `ws.claude.cli` prints the commands' output (the
+modules log their warnings, and the inbox server talks JSON-RPC on stdin and stdout itself), and a fork or a resume
+comes back as an `Exec` the cli runs in ws's place. They all take a `Place`: the workspace acted on and the user's
+Claude Code folders, found once (`-C`, `WS_TARGET`, `WS_ACTIVE`, `CLAUDE_PROJECT_DIR`, not resolved through links,
+since Claude Code keys a project by the folder the session started in).
+
+| Module | Holds |
+| --- | --- |
+| `place`, `text`, `registry`, `events` | the workspace and folders; times, sizes, colours; `sessions.json` and its lock; the events for claude-metrics |
+| `sessions` | transcripts, running sessions, kinds and states, `find` by name, id or prefix |
+| `bounds`, `peers`, `names` | bounds and goals, their overlap; the peers across workspaces; names, renames, `/rename` taken by the hook |
+| `briefs`, `requests`, `handoffs`, `inbox` | the brief the window reads; requests between sessions; handoffs asked from inside a session; the MCP server that pushes requests |
+| `entrypoints`, `fork`, `scope`, `cleanup` | setups and refreshes; fork and resume; goal, bounds, done and the handoff archived; rm and prune |
+| `listing`, `context`, `relocate`, `hooks`, `cli` | `list` and its JSON; `context`; a moved workspace followed; the hooks' texts; the command line |
 
 ### The checks: ci/
 
@@ -185,7 +200,7 @@ What happens when a Claude Code session starts in a workspace and runs a git com
 1. Claude Code reads the workspace's `.claude/settings.json`, finds the marketplace at `~/ws/.claude/plugins` (a link
    into this package) and loads the enabled plugins with their hooks.
 2. The `SessionStart` hooks run `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook` and
-   `... claude request --hook`: `bin/ws` resolves the workspace, `ws-claude` reads `.claude/sessions.json`, the
+   `... claude request --hook`: `bin/ws` resolves the workspace, `ws.claude` reads `.claude/sessions.json`, the
    running sessions and `.ws/agents/requests/`, and prints the session's goal, bounds, peers, the refresh requests of
    its entrypoint and the requests other sessions left for it, which Claude Code adds to the context.
 3. On each prompt, `UserPromptSubmit` runs the peers hook again; it prints only when the peers changed or the bounds

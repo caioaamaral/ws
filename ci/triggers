@@ -30,7 +30,7 @@ ci/*                        self
 ~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates claude-metrics
 ~ws/lib/ws/ws-housekeeping  housekeeping bootstrap links
 ~ws/lib/ws/links.py         links housekeeping bootstrap
-~ws/lib/ws/ws-claude        relocate housekeeping
+~ws/lib/ws/claude/*         relocate housekeeping document
 ~ws/lib/ws/ws-workspace     workspace templates
 ~ws/lib/ws/ws-package       package
 ~ws/lib/ws/ws-bootstrap     bootstrap scripts templates

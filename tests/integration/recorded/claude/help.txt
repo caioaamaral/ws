@@ -1,0 +1,37 @@
+exit 0
+--- stdout
+usage: ws claude [-h] <command> ...
+
+Manage a workspace's Claude Code sessions.
+
+Every session is started from the workspace root, so all of them share one memory folder. An
+entrypoint is a session that is never worked in: it is only forked. Names follow Docker's,
+<workspace>[/<package>][:<topic>], with <workspace> the workspace.name of the workspace's .ws/config: the
+workspace entrypoint is <workspace>, a package's is <workspace>/<package>, and their forks are
+<entrypoint>:<topic>.
+
+positional arguments:
+  <command>
+    list (ls)      list sessions: entrypoints, forks, state
+    entrypoint (ep)
+                   add, tag or remove entrypoints
+    refresh        recreate entrypoints from the current files; record or list requests
+    fork           start a session from an entrypoint, named <entrypoint>:<topic>
+    request        ask a session that is not running for work, waiting until it is resumed; list,
+                   close
+    handoff        the handoffs asked for new sessions: list, take, put back, decline
+    scope          show or set a session's goal and bounds (default: this session)
+    brief          keep this session's brief, read by the VS Code window
+    peers          running sessions whose bounds overlap a session (default: this one)
+    inbox          for Claude Code: the MCP server that pushes requests into a running session
+                   (fork and resume start it)
+    resume         resume a session by name, id or id prefix
+    context        show a session's instructions, memory and files, with sources
+    rm             delete a session
+    rename         rename an entrypoint or a fork (registry and transcript)
+    relocate       follow a moved workspace folder: Claude's project folder, transcripts, registry
+    prune          delete stale forks and legacy sessions, or the done forks
+
+options:
+  -h, --help       show this help message and exit
+--- stderr

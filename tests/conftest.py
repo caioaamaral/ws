@@ -56,8 +56,9 @@ def instance(tmp_path: Path) -> Instance:
 
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch):
-    """No workspace of the machine running the specs: its WS_*, CLAUDE_PROJECT_DIR and XDG_* folders go."""
+    """No workspace or session of the machine running the specs: its WS_*, CLAUDE_* (the session running them) and
+    XDG_* folders go."""
     import os
     for name in list(os.environ):
-        if name.startswith(('WS_', 'XDG_')) or name in ('CLAUDE_PROJECT_DIR', 'NO_COLOR'):
+        if name.startswith(('WS_', 'XDG_', 'CLAUDE_')) or name in ('NO_COLOR', 'MCP_PROTOCOL_NEGOTIATION'):
             monkeypatch.delenv(name)

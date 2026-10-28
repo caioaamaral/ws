@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+20261020T070000Z-bbbb  taken, now  for renderer:plans, from the user: Number the plans
+20261020T080000Z-aaaa  pending  for renderer:plans, from renderer:docs: Link the plans from the index
+20261020T090000Z-dddd  pending  for sh:light, from robots-sim:render: A title: with a colon
+--- stderr

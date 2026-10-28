@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws claude: renderer is an entrypoint, never worked in; fork it with the request as its prompt: ws claude fork renderer <topic> --prompt "<text>"

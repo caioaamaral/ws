@@ -18,7 +18,8 @@ _ws_commands() {  # _ws_commands <in a workspace: 0|1>
   local command list=(ls activate exec workspace bootstrap document ide config help)
   (($1)) && list+=(deactivate claude manifest package status housekeeping ci)
   for command in "${list[@]}"; do
-    [[ $command == help || -x $_WS_LIB/ws-$command || -f $_WS_LIB/commands/$command.py ]] && echo "$command"
+    [[ $command == help || -x $_WS_LIB/ws-$command || -f $_WS_LIB/commands/$command.py || -f $_WS_LIB/$command/cli.py ]] &&
+      echo "$command"
   done
 }
 
