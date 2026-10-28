@@ -6,7 +6,9 @@
 # a folder of the instance's [lint "links"] ignore (`./notes` too), the [source] clone, a .lint-markdown exemption,
 # the nested workspace and the instance's row inside it, a row naming a folder, a link into src/. A document reached
 # through two links is reported once, under its own name. The workspace's own run reads the instance's lists, unless
-# it is isolated. Then the documents of the workspace under test (none with --tooling).
+# it is isolated. The rows come from a fake `mdquill ls ROOT --json` when one is on PATH, the table of a scope it does
+# not read too, else from the tables: also when `mdquill ls` fails, prints no JSON list or rows of another shape, and
+# for a workspace with no scope of its own. Then the documents of the workspace under test (none with --tooling).
 set -uo pipefail
 linter=$WS_TOOL/scripts/linters/doc-links.py
 [[ -f $linter ]] || { echo "   missing $linter"; exit 1; }
@@ -17,6 +19,19 @@ trap 'rm -rf "$sandbox"' EXIT
 home=$sandbox/ws
 # PATH without ~/.local/bin: no mdtrailer or mdtrack, so a trackable file cannot be read
 lint() { env -i HOME="$sandbox" PATH=/usr/bin:/bin WS_HOME="$home" python3 "$linter" --quiet "$@" 2>&1; }
+# the same with a fake mdquill on PATH: `ls` prints $sandbox/listed.json and keeps its arguments, or fails
+lint_mdquill() {
+  env -i HOME="$sandbox" PATH="$sandbox/fake:/usr/bin:/bin" WS_HOME="$home" python3 "$linter" --quiet "$@" 2>&1
+}
+mkdir -p "$sandbox/fake"
+cat >"$sandbox/fake/mdquill" <<FAKE
+#!/bin/sh
+printf '%s\n' "\$*" >"$sandbox/mdquill-args"
+[ -f "$sandbox/mdquill-fails" ] && { echo "mdquill: unknown command ls" >&2; exit 2; }
+[ -f "$sandbox/mdquill-garbles" ] && { echo "usage: mdquill ..."; exit 0; }
+cat "$sandbox/listed.json"
+FAKE
+chmod +x "$sandbox/fake/mdquill"
 broken() { printf '# %s\n\n[old](nowhere.md)\n' "$1" >"$2"; }
 
 mkdir -p "$home/.ws/mdquill" "$home/tools/.ws/mdquill" "$home/tools/plans" "$home/whiteboards/topic" \
@@ -94,6 +109,47 @@ expect 'brief.txt: a link to nothing: gone.txt' "a row of mdquill's table that l
 expect 'home-row.txt: a link to nothing: gone.txt' 'a `~/` row of the table'
 refuse 'upstream' 'the [source] clone is left out'
 refuse 'draft' "the workspace reads the instance's ignore list"
+ln -s gone.txt "$home/tools/listed.txt"
+row() { printf '{"path": "%s", "kind": "pr", "origin": "marked", "id": "x", "scope": "%s", "state": "ok"}' "$1" "$2"; }
+printf '[%s, %s, %s]\n' "$(row "$home/tools/listed.txt" "$home/tools/.ws/mdquill")" \
+  "$(row "$home/tools/README.md" "$home/.ws/mdquill")" "$(row "$home/README.md" "$home/.ws/mdquill")" \
+  >"$sandbox/listed.json"
+out=$(lint_mdquill "$home/tools")
+expect 'listed.txt: a link to nothing: gone.txt' "a row mdquill ls lists"
+refuse 'brief.txt' "the rows come from mdquill ls, not the tables, when it reads their scopes"
+refuse 'Error\|Traceback\|doc-links: mdquill' "a row outside ROOT is left out"
+grep -qxF "ls $home/tools --json" "$sandbox/mdquill-args" ||
+  fail "mdquill ls is given ROOT alone, its walk finds the scopes ($(cat "$sandbox/mdquill-args"))"
+printf '[%s]\n' "$(row "$home/tools/listed.txt" "$home/.ws/mdquill")" >"$sandbox/listed.json"
+out=$(lint_mdquill "$home/tools")
+expect 'listed.txt: a link to nothing: gone.txt' "mdquill's rows are kept when it misses a scope"
+expect 'brief.txt: a link to nothing: gone.txt' "the table of a scope mdquill does not read is read"
+expect "doc-links: mdquill ls does not read $home/tools/.ws/mdquill: reading its table" "a scope mdquill misses is said"
+for listed in '["listed.txt"]' '[{"path": "listed.txt", "scope": "/"}]' '[{"path": 3}]' '{}'; do
+  printf '%s\n' "$listed" >"$sandbox/listed.json"
+  out=$(lint_mdquill "$home/tools")
+  expect 'brief.txt: a link to nothing: gone.txt' "a listing of another shape falls back to the tables ($listed)"
+  refuse 'listed.txt\|Traceback' "a listing of another shape is not read ($listed)"
+done
+expect 'doc-links: mdquill ls prints no JSON list: reading the tables' "a listing that is no list is said"
+touch "$sandbox/mdquill-garbles"
+out=$(lint_mdquill "$home/tools")
+expect 'brief.txt: a link to nothing: gone.txt' "mdquill ls printing no JSON falls back to the tables"
+expect 'doc-links: mdquill ls prints no JSON list: reading the tables' "mdquill ls printing no JSON is said"
+touch "$sandbox/mdquill-fails"
+out=$(lint_mdquill "$home/tools")
+expect 'brief.txt: a link to nothing: gone.txt' "a failing mdquill ls falls back to the tables"
+expect 'doc-links: mdquill ls fails (exit 2: mdquill: unknown command ls): reading the tables' \
+  "a failing mdquill ls is said, with its error"
+rm "$sandbox/mdquill-fails" "$sandbox/mdquill-garbles"
+mkdir -p "$home/solo/.ws"
+git config -f "$home/solo/.ws/config" workspace.name solo
+git config -f "$home/solo/.ws/config" workspace.isolated true
+ln -s gone.txt "$home/solo/mine.txt"
+printf '[%s]\n' "$(row "$home/solo/mine.txt" "$sandbox/.config/mdquill")" >"$sandbox/listed.json"
+out=$(lint_mdquill "$home/solo")
+expect 'mine.txt: a link to nothing: gone.txt' "mdquill ls is asked for a workspace with no scope of its own"
+rm -r "$home/tools/listed.txt" "$home/solo"
 git config -f "$home/tools/.ws/config" workspace.isolated true
 out=$(lint "$home/tools")
 expect 'drafts/draft.md:3: missing file: nowhere.md' "an isolated workspace ignores the instance's list"

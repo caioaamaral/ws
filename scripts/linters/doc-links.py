@@ -4,13 +4,16 @@ are themselves links.
 
 Usage: linters/doc-links.py [--quiet] [ROOT]    (default: $WS_ROOT, else $WS_ACTIVE)
 
-The documents are every .md file below ROOT and every row of mdquill's document tables (`documents.tsv` of the
-scopes ROOT reads: its own `.ws/mdquill/`, and the instance's unless ROOT is an isolated workspace) whose file is
-below ROOT. Left out: the workspaces nested in ROOT, which are checked on their own, and the folders the ignore list
-names. A document that is a link is checked where it leads, once however many links lead there, and only for leading
-somewhere when that place is outside ROOT, ignored or in a nested workspace. In a folder of the symlinks-only list,
-only the links that lead nowhere are problems, whatever their names (a whiteboard's link to an archived plan or
-report folder), not the links inside its documents (session notes, whose links go stale as plans are archived).
+The documents are every .md file below ROOT and every row of mdquill's document tables whose file is below ROOT. The
+rows come from `mdquill ls ROOT --json`: the scopes its walk finds (ROOT's own `.ws/mdquill/`, the instance's unless a
+scope's `[lookup] root` ends the walk below it, the user's own table) and those below ROOT. ROOT's scope and
+the instance's, when mdquill does not read them (its `[lookup] dirs` lacks the name) or mdquill is missing, fails or
+has no `ls`, are read here (`documents.tsv`). Left out: the workspaces nested in ROOT, which are checked on
+their own, and the folders the ignore list names. A document that is a link is checked where it leads, once however
+many links lead there, and only for leading somewhere when that place is outside ROOT, ignored or in a nested
+workspace. In a folder of the symlinks-only list, only the links that lead nowhere are problems, whatever their
+names (a whiteboard's link to an archived plan or report folder), not the links inside its documents (session notes,
+whose links go stale as plans are archived).
 
 Both lists are folder names, matched at any depth, or paths relative to ROOT with a `/` (`metrics/raw`, `./notes`);
 each is the built-in one plus the values of ROOT's `.ws/config` and the instance's (unless isolated). The ignore list
@@ -28,7 +31,9 @@ mdtrack installed). Exits 1 if anything is wrong.
 
 import argparse
 import importlib.util
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -85,19 +90,60 @@ def instance_of(root, home):
     return home
 
 
-def table_rows(scope_root, root):
-    """The paths of the rows of the document tables under scope_root that lie below ROOT."""
-    for name in SCOPE_DIRS:
-        table = scope_root / name / 'documents.tsv'
-        if not table.is_file():
-            continue
+def scope_folders(root, instance):
+    """The scope folders ROOT reads, its own first, each that exists."""
+    return [base / name for base in [root] + ([instance] if instance else []) for name in SCOPE_DIRS
+            if (base / name).is_dir()]
+
+
+def mdquill_rows(root):
+    """(paths, scopes) of the rows below ROOT from `mdquill ls --json`, and the scopes mdquill read them from; None
+    when mdquill cannot list them."""
+    tool = shutil.which('mdquill')
+    if not tool:
+        return None
+    result = subprocess.run([tool, 'ls', str(root), '--json'], capture_output=True, text=True)
+    if result.returncode != 0:
+        said = (result.stderr.strip().splitlines() or [''])[-1]
+        print(f'doc-links: mdquill ls fails (exit {result.returncode}{": " + said if said else ""}): reading the tables',
+              file=sys.stderr)
+        return None
+    try:
+        listed = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        listed = None
+    if not isinstance(listed, list):
+        print('doc-links: mdquill ls prints no JSON list: reading the tables', file=sys.stderr)
+        return None
+    if not all(isinstance(row, dict) and all(isinstance(row.get(k), str) and os.path.isabs(row[k])
+                                             for k in ('path', 'scope')) for row in listed):
+        print('doc-links: mdquill ls gives rows of an unknown shape: reading the tables', file=sys.stderr)
+        return None
+    paths = [p for p in (resolved_row(row['path']) for row in listed) if below(root, p)]
+    return paths, {Path(os.path.realpath(row['scope'])) for row in listed}
+
+
+def resolved_row(path):
+    """A row's path with its folder resolved, as ROOT is: a document that is a link keeps its own name."""
+    path = Path(os.path.normpath(path))
+    return Path(os.path.realpath(path.parent)) / path.name
+
+
+def below(root, path):
+    return root == path or root in path.parents
+
+
+def table_rows(scope, root):
+    """The paths of the rows of a scope's table that lie below ROOT, read without mdquill."""
+    table = scope / 'documents.tsv'
+    if table.is_file():
+        scope_root = scope.parent if scope.name == '.mdquill' else scope.parent.parent   # a row's path is from here
         for line in table.read_text(errors='ignore').splitlines():
             fields = line.split('\t')
             if line.startswith('#') or len(fields) < 5:
                 continue
-            path = Path(os.path.normpath(scope_root / os.path.expanduser(fields[4])))
-            path = Path(os.path.realpath(path.parent)) / path.name   # ROOT is resolved: compare like with like
-            if root == path or root in path.parents:
+            path = resolved_row(scope_root / os.path.expanduser(fields[4]))
+            if below(root, path):
                 yield path
 
 
@@ -150,7 +196,14 @@ def main():
     upstream = [v.strip('/') + '/' for v in config_values(root / '.ws' / 'config', 'source.path')]  # another team's
     ignore = Folders(IGNORE + upstream + [v for c in configs for v in config_values(c, 'lint.links.ignore')])
     symlinks_only = Folders(SYMLINKS_ONLY + [v for c in configs for v in config_values(c, 'lint.links.symlinks-only')])
-    rows = [p for scope in [root] + ([instance] if instance else []) for p in table_rows(scope, root)]
+    scopes = scope_folders(root, instance)
+    listed = mdquill_rows(root)
+    rows, read = listed if listed else ([], set())
+    for scope in scopes:   # a scope mdquill does not read (its [lookup] dirs lacks the name): its table, read here
+        unread = [] if scope.resolve() in read else list(table_rows(scope, root))
+        if unread and listed:
+            print(f'doc-links: mdquill ls does not read {scope}: reading its table', file=sys.stderr)
+        rows += unread
 
     markdown = load_markdown()
     total = checked = 0
