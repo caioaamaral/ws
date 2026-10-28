@@ -4,10 +4,12 @@ Usage: ws config [--local|--global] [<option>] [<key> [<value>]]
 Reads and writes git's config format itself, with git config's options: <key> or --get <key>, --get-all,
 --get-regexp, --list (-l) with --name-only, --null (-z) and --show-origin, <key> <value> to set, --add, --unset,
 --unset-all, --edit (-e). --local, the default, is the active workspace's .ws/config (or -C <workspace>); --global
-is ~/.config/ws/config. Keys: workspace.name, workspace.kind, workspace.group, unreal-dev.sources (local); ws.search
-(global, several values allowed: globs where workspaces are found), metrics.telemetry (global: true once ws
-bootstrap set up claude-metrics' telemetry, false to never set it up; local: false keeps the workspace's sessions out
-of the receiver).
+is ~/.config/ws/config. A key that changes something outside its file is applied at once when it is set or unset,
+and what changed is printed; --no-apply writes the file alone. Keys: workspace.name, workspace.kind,
+workspace.group, unreal-dev.sources (local); ws.search (global, several values allowed: globs where workspaces are
+found), metrics.telemetry (global, applied: true sets up claude-metrics' telemetry, the variables in
+~/.claude/settings.json and the receiver's user service, as ws bootstrap does once; false takes them out and stops
+the receiver; local: false keeps the workspace's sessions out of the receiver).
 Computed, read-only keys (local): workspace.root (the folder holding .ws/config) and workspace.active (true when
 it is the active workspace of this shell); they answer reads and appear in --list.
 """
@@ -22,7 +24,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import console
+from .. import apply, console
 from ..config import ConfigError, ConfigFile, canonical
 from ..context import Context
 from ..workspace import Workspace, Workspaces
@@ -42,6 +44,7 @@ class Request:
     name_only: bool = False
     null: bool = False
     origin: bool = False
+    apply: bool = True
     args: list[str] = field(default_factory=list)
 
 
@@ -68,6 +71,8 @@ def parse(argv: list[str]) -> Request:
             request.null = True
         elif arg in ('--show-origin', '--show-scope'):
             request.origin = True
+        elif arg == '--no-apply':
+            request.apply = False
         elif arg.startswith('-') and arg != '-':
             raise Refused(f'option {arg} is not supported')
         else:
@@ -154,6 +159,26 @@ def edit(context: Context, file: Path) -> int:
     return subprocess.call([*shlex.split(editor), str(file)])
 
 
+def written(context: Context, request: Request, file: ConfigFile, write) -> int:
+    """Writes a key, then runs its apply step on the value it now has; a step that cannot run puts the file back as it
+    was, so the key and what is outside its file never disagree. A write ws refuses (a key with several values) or
+    cannot make (a folder it cannot write) fails before the step."""
+    step = apply.step(request.scope, request.args[0]) if request.apply else None
+    before = file.path.read_bytes() if step and file.path.exists() else None
+    write()
+    if step:
+        try:
+            lines = step(context, ConfigFile(file.path).get(request.args[0]))
+        except apply.ApplyError:
+            if before is None:
+                file.path.unlink()
+            else:
+                file.path.write_bytes(before)
+            raise
+        console.out(*lines)
+    return 0
+
+
 def act(context: Context, request: Request, file: ConfigFile, workspace: Workspace | None) -> int:
     action, args = request.action, request.args
     origin = f'file:{file.path}'
@@ -193,18 +218,13 @@ def act(context: Context, request: Request, file: ConfigFile, workspace: Workspa
             return 1
         emit([entry_line(name, value, request, origin, ' ') for name, value in found], request)
         return 0
-    if action == 'set':
+    if action in ('set', 'add'):
         need(request, 2, 2)
-        file.set(args[0], args[1])
-        return 0
-    if action == 'add':
-        need(request, 2, 2)
-        file.add(args[0], args[1])
-        return 0
+        return written(context, request, file, lambda: (file.set if action == 'set' else file.add)(args[0], args[1]))
     if action in ('unset', 'unset-all'):
         need(request, 1, 2)
-        file.unset(args[0], args[1] if len(args) > 1 else None, every=action == 'unset-all')
-        return 0
+        return written(context, request, file,
+                       lambda: file.unset(args[0], args[1] if len(args) > 1 else None, every=action == 'unset-all'))
     if action == 'edit':
         need(request, 0, 0)
         return edit(context, file.path)
@@ -231,6 +251,9 @@ def main(context: Context, argv: list[str]) -> int:
     except Refused as error:
         log.error('%s', error)
         return error.code
+    except apply.ApplyError as error:
+        log.error('%s', error)
+        return 1
     except ConfigError as error:
         if error.code == 5 and str(error).startswith('no such key'):
             return 5  # git config --unset of a missing key: silent, exit 5
