@@ -15,7 +15,7 @@ format: each instance chooses its own.
 - [A workspace with no instance around it](#a-workspace-with-no-instance-around-it)
 - [The skill of each role](#the-skill-of-each-role)
 - [Indexes](#indexes)
-- [Reports](#reports)
+- [Reports](#reports-repportspackagereport-or-one-file-in-the-instances-reports-or-a-whiteboard)
 - [Posting a PR ends its plan](#posting-a-pr-ends-its-plan)
 - [Done documents are archived](#done-documents-are-archived)
 
@@ -100,9 +100,8 @@ and a package's folder may have its own (`issues/<package>/README.md`); `ws docu
 the role's `index`. Its form is the instance's, as any kind: an instance that defines an index kind says which
 columns it has. Whoever adds, files or archives a document updates its rows.
 
-## Reports
+## Reports: `repports/<package>/<report>/`, or one file in the instance's `reports/` or a whiteboard
 
-A report goes in `repports/<package>/<report>/`, or is one file in the instance's `reports/` or a whiteboard.
 A report that runs an experiment is a folder, `repports/<package>/<report>/` (or `repports/<topic>/` for a topic that
 spans packages): a `README.md` that says what was measured and what came out, a `run.sh` and what it needs, and its
 runs' output in `results/`. A topic that concerns more than one package lists them in its README's frontmatter,

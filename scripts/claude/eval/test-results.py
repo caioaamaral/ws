@@ -3,7 +3,8 @@
 workspace's metrics store with a link left in the results (each results folder in its own place, a second call, a
 move that fails, a place already taken, results outside a workspace), and a link still read once its report moved
 one level deeper; a case graded on the document its session wrote (written, not valid UTF-8, missing, a path
-outside the copy); and the saved state, which follows the tooling's links but not the instance's [link] ones. Prints one line per check and exits 1 if one fails; writes only in a temporary folder.
+outside the copy); and the saved state, which follows the tooling's links and copies every other link as a link, a
+broken one too. Prints one line per check and exits 1 if one fails; writes only in a temporary folder.
 
 Usage: test-results.py   run the checks
 """
@@ -132,52 +133,70 @@ def main():
     except SystemExit as stop:
         check('a document outside the workspace copy is refused', 'inside the workspace copy' in str(stop), str(stop))
 
-    # the saved state follows the tooling's links, never the instance's links to the workspaces' documents
+    # the saved state follows the tooling's links only; every other link is copied as a link, a broken one too
     se.HOME = tmp / 'home'
     se.WS_HOME = se.HOME / 'ws'
     (se.WS_HOME / '.ws').mkdir(parents=True)
     (se.WS_HOME / '.claude').mkdir()
-    (se.WS_HOME / '.ws' / 'config').write_text('[link "plans"]\n\tat = plans/<ws path>\n\tto = <ws path>/plans\n'
-                                              '\teach = workspace\n[link "experiments"]\n'
-                                              '\tat = ./experiments/<ws>.<report>\n\tto = <ws path>/repports/<report>\n'
-                                              '\teach = report\n')
     (se.HOME / 'tool' / 'bin').mkdir(parents=True)
     (se.HOME / 'tool' / 'bin' / 'ws').write_text('tool\n')
+    (se.HOME / 'tool' / 'plugins' / 'ws').mkdir(parents=True)
+    (se.HOME / 'tool' / 'plugins' / 'ws' / 'plugin.json').write_text('{}\n')
     (se.WS_HOME / 'bin').symlink_to('../tool/bin')
+    (se.WS_HOME / '.claude' / 'plugins').symlink_to('../../tool/plugins')
     (se.HOME / 'lab' / 'plans').mkdir(parents=True)
     (se.HOME / 'lab' / 'plans' / 'big.md').write_text('a workspace\'s plan\n')
     (se.WS_HOME / 'plans' / 'group').mkdir(parents=True)
     (se.WS_HOME / 'plans' / 'README.md').write_text('# Plans\n')
     (se.WS_HOME / 'plans' / 'group' / 'lab').symlink_to('../../../lab/plans')
     (se.HOME / 'lab' / 'repports' / 'run').mkdir(parents=True)
-    (se.HOME / 'lab' / 'repports' / 'run' / 'big.md').write_text('a report\n')
     (se.WS_HOME / 'experiments' / 'hub-1.own' / 'sandbox').mkdir(parents=True)
     (se.WS_HOME / 'experiments' / 'hub-1.own' / 'README.md').write_text('# Own\n')
     (se.WS_HOME / 'experiments' / 'hub-1.own' / 'sandbox' / 'tool').symlink_to('../../../../tool/bin')
     (se.WS_HOME / 'experiments' / 'lab.run[1]').symlink_to('../../lab/repports/run')
+    (se.WS_HOME / 'whiteboards' / 'lab-topic').mkdir(parents=True)
+    (se.WS_HOME / 'whiteboards' / 'lab-topic' / 'plan.md').symlink_to('../../../lab/plans/archived.md')
+    (se.WS_HOME / 'whiteboards' / 'lab-topic' / 'big.md').symlink_to(se.HOME / 'lab' / 'plans' / 'big.md')
+    (se.WS_HOME / 'whiteboards' / 'lab-topic' / 'hosts').symlink_to('/etc/hosts')
+    (se.WS_HOME / 'lab' / '.ws').mkdir(parents=True)
+    (se.WS_HOME / 'lab' / 'README.md').write_text('# Lab\n')
+    (se.WS_HOME / 'lab' / 'plan.md').symlink_to('../../lab/plans/big.md')
     saved = tmp / 'saved'
-    se.save_state(saved, {'hub-1': se.WS_HOME})
+    se.save_state(saved, {'hub-1': se.WS_HOME, 'lab': se.WS_HOME / 'lab'})
     copy = saved / 'ws'
-    check('the snapshot keeps the tooling a link points to', (copy / 'bin' / 'ws').is_file())
+    listed = (copy / 'links.txt').read_text()
+    check('the snapshot keeps the tooling a link points to',
+          (copy / 'bin' / 'ws').is_file() and not (copy / 'bin').is_symlink())
+    check('the snapshot keeps the plugins .claude/plugins points to',
+          (copy / '.claude' / 'plugins' / 'ws' / 'plugin.json').is_file())
+    check('links.txt records the tooling\'s links', 'bin -> ../tool/bin' in listed
+          and '.claude/plugins -> ../../tool/plugins' in listed, listed)
     check('the snapshot keeps the instance\'s own files in a link folder', (copy / 'plans' / 'README.md').is_file())
-    check('the snapshot does not follow the instance\'s links', not (copy / 'plans' / 'group' / 'lab').exists(),
+    lab = copy / 'plans' / 'group' / 'lab'
+    check('the instance\'s links are copied as links, not followed',
+          lab.is_symlink() and os.readlink(lab) == '../../../lab/plans' and not (lab / 'big.md').exists(),
           sorted(str(p.relative_to(copy)) for p in copy.rglob('*')))
-    check('links.txt records the instance\'s links',
-          'plans/group/lab -> ../../../lab/plans' in (copy / 'links.txt').read_text(), (copy / 'links.txt').read_text())
-    check('a link named with rsync\'s pattern characters is not followed',
-          not (copy / 'experiments' / 'lab.run[1]').exists() and
-          'experiments/lab.run[1] -> ' in (copy / 'links.txt').read_text(), (copy / 'links.txt').read_text())
-    check('`at = ./experiments/...` leaves the tooling\'s links followed', (copy / 'bin' / 'ws').is_file())
-    check('the instance\'s own experiment is kept, its sandbox walked past',
-          (copy / 'experiments' / 'hub-1.own' / 'README.md').is_file()
-          and 'sandbox' not in (copy / 'links.txt').read_text(),
-          (copy / 'links.txt').read_text())
+    check('links.txt records the instance\'s links', 'plans/group/lab -> ../../../lab/plans' in listed, listed)
+    check('a link with brackets in its name is copied as a link',
+          (copy / 'experiments' / 'lab.run[1]').is_symlink() and 'experiments/lab.run[1] -> ' in listed, listed)
+    check('the instance\'s own experiment is kept, its sandbox left out',
+          (copy / 'experiments' / 'hub-1.own' / 'README.md').is_file() and 'sandbox' not in listed, listed)
+    board = copy / 'whiteboards' / 'lab-topic' / 'plan.md'
+    check('a broken link is copied as a link and recorded',
+          board.is_symlink() and 'whiteboards/lab-topic/plan.md -> ../../../lab/plans/archived.md' in listed, listed)
+    absolute = copy / 'whiteboards' / 'lab-topic' / 'big.md'
+    check('an absolute link below the home folder becomes relative, to the same place in the copy',
+          absolute.is_symlink() and os.readlink(absolute) == '../../../lab/plans/big.md'
+          and f'whiteboards/lab-topic/big.md -> {se.HOME}/lab/plans/big.md' in listed, (os.readlink(absolute), listed))
+    check('an absolute link outside the home folder is kept as it is',
+          os.readlink(copy / 'whiteboards' / 'lab-topic' / 'hosts') == '/etc/hosts', listed)
+    check('links.txt records the workspaces\' links too', 'lab/plan.md -> ../../lab/plans/big.md' in listed, listed)
     shutil.rmtree(se.WS_HOME / 'experiments')
     (se.WS_HOME / 'experiments').symlink_to('../lab/repports')
     shutil.rmtree(saved)
     se.save_state(saved, {'hub-1': se.WS_HOME})
-    check('a link folder that is itself a link is recorded, not followed',
-          not (copy / 'experiments').exists() and 'experiments -> ../lab/repports' in (copy / 'links.txt').read_text(),
+    check('a link folder that is itself a link is copied as a link',
+          (copy / 'experiments').is_symlink() and 'experiments -> ../lab/repports' in (copy / 'links.txt').read_text(),
           (copy / 'links.txt').read_text())
 
     print(f"   {'all checks passed' if not failed else f'{len(failed)} failed'} ({tmp})")

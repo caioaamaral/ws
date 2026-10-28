@@ -410,28 +410,9 @@ WORKSPACE_STATE = ['--include=*/', '--include=/.ws/**', '--include=/.claude/**',
                    '--include=*.code-workspace', '--exclude=*']
 
 
-def instance_links():
-    """The links below the top folders of ~/ws's [link] sections (`at = plans/<ws path>`...), relative to ~/ws."""
-    config = WS_HOME / '.ws' / 'config'
-    if not config.is_file():
-        return []
-    tops = {Path(value).parts[0] for options in sections(config, 'link').values()
-            for option, value in options if option == 'at' and value and not Path(value).is_absolute()}
-    found = []
-    for top in sorted(tops - {'.', '..'}):
-        if (WS_HOME / top).is_symlink():   # the whole folder a link: recorded, not followed
-            found.append(Path(top))
-            continue
-        for folder, dirs, files in os.walk(WS_HOME / top):
-            found += [Path(folder, n).relative_to(WS_HOME) for n in sorted(dirs + files)
-                      if Path(folder, n).is_symlink()]
-            dirs[:] = [d for d in dirs if d not in SKIP]   # the instance's own experiments: no .git, sandbox...
-    return found
-
-
-def rsync_literal(path):
-    """`path` as an rsync pattern that matches itself only."""
-    return re.sub(r'([\[\]*?\\])', r'\\\1', str(path))
+# The tooling's links (into the ws package): the only links of ~/ws the snapshot follows (ci: an instance set up
+# before ws ci had layers still links it)
+TOOLING_LINKS = ['bin', 'lib', 'scripts', 'ci', 'doc', '.claude/plugins']
 
 
 def save_state(folder, known):
@@ -445,17 +426,16 @@ def save_state(folder, known):
     rsync = ['rsync', '-a', '-m', '--max-size=256k']
     target = folder / WS_HOME.relative_to(HOME)
     target.mkdir(parents=True)
-    # -L: the tooling's folders may be links into a package (bin, lib, scripts, .claude/plugins): store what they
-    # hold, so the archive stands alone; links.txt records them. The instance's links to the workspaces' documents
-    # (its [link] sections: plans/<ws path>, scratchpads/..., experiments/<ws>.<report>) are recorded, not followed
-    instance = instance_links()
-    subprocess.run(rsync + ['-L'] + skip + nested + [f'--exclude=/{rsync_literal(p)}' for p in instance] +
+    # The tooling's folders are links into a package (bin, lib, scripts, .claude/plugins): what they hold is copied
+    # (-L), so the archive stands alone. Every other link (the instance's links to the workspaces' documents, a
+    # whiteboard's link to a plan) is copied as a link, a broken one too; links.txt records them all
+    tooling = [t for t in TOOLING_LINKS if (WS_HOME / t).is_symlink()]
+    subprocess.run(rsync + skip + nested + [f'--exclude=/{t}' for t in tooling] +
                    ['--exclude=/log', f'{WS_HOME}/', f'{target}/'], check=True)
-    links = [f'{p.name} -> {os.readlink(p)}' for p in sorted(WS_HOME.iterdir()) if p.is_symlink()] + \
-        [f'.claude/{p.name} -> {os.readlink(p)}' for p in sorted((WS_HOME / '.claude').iterdir()) if p.is_symlink()] + \
-        [f'{p} -> {os.readlink(WS_HOME / p)}' for p in instance]
-    if links:
-        (target / 'links.txt').write_text('\n'.join(links) + '\n')
+    for t in tooling:
+        if (WS_HOME / t).is_dir():
+            (target / t).mkdir(parents=True, exist_ok=True)
+            subprocess.run(rsync + ['-L'] + skip + [f'{WS_HOME / t}/', f'{target / t}/'], check=True)
     workspace_dirs = [f'--exclude=/{d}' for d in ('src', 'build', 'install', 'log', '.cache', 'worktrees', 'archived',
                                                     'packages', 'scratchpads', 'autoproj', '.autoproj')]
     for root in known.values():
@@ -463,6 +443,21 @@ def save_state(folder, known):
             (folder / root.relative_to(HOME)).mkdir(parents=True, exist_ok=True)
             subprocess.run(rsync + skip + workspace_dirs + WORKSPACE_STATE +
                            [f'{root}/', f'{folder / root.relative_to(HOME)}/'], check=True)
+    # The links of the copy, the workspaces' too. An absolute link below the home folder would lead a session on the
+    # restored state into the live tree: it becomes the relative link to the same place, which the copy mirrors
+    links = [f'{t} -> {os.readlink(WS_HOME / t)}' for t in tooling]
+    for place, dirs, files in os.walk(target):
+        for name in sorted(dirs + files):
+            link = Path(place, name)
+            if not link.is_symlink():
+                continue
+            to = os.readlink(link)
+            links.append(f'{link.relative_to(target)} -> {to}')
+            if os.path.isabs(to) and Path(to).is_relative_to(HOME):
+                link.unlink()
+                link.symlink_to(os.path.relpath(to, HOME / link.parent.relative_to(folder)))
+    if links:
+        (target / 'links.txt').write_text('\n'.join(links) + '\n')
     for name in ('rules', 'skills', 'output-styles', 'agents', 'settings.json', 'CLAUDE.md'):
         if (HOME / '.claude' / name).exists():
             (folder / '.claude').mkdir(exist_ok=True)

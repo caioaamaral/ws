@@ -71,10 +71,13 @@ def read_document(path):
 
 
 def github_slug(text):
-    text = re.sub(r'<[^>]+>', '', text)
-    text = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', text)
-    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
-    text = text.replace('`', '').strip().lower()
+    # GitHub drops HTML tags and link targets outside inline code only: `<package>` keeps its text
+    parts = re.split(r'(`+[^`]*`+)', text)
+    for i in range(0, len(parts), 2):
+        part = re.sub(r'<[^>]+>', '', parts[i])
+        part = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', part)
+        parts[i] = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', part)
+    text = ''.join(parts).replace('`', '').strip().lower()
     text = re.sub(r'[^\w\- ]', '', text)
     return text.replace(' ', '-')
 
