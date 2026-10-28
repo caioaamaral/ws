@@ -39,6 +39,7 @@ ci/*                        self
 ~ws/lib/ws/documents/*      document bootstrap
 ~ws/lib/ws/@(roles|config|workspace).py document
 ~ws/lib/ws/commands/document.py document bootstrap
+~ws/lib/ws/@(apply.py|claude/settings.py|commands/config.py) bootstrap
 ~ws/templates/*             workspace package bootstrap templates links
 ~ws/scripts/linters/*       markdown document doc-links
 ~ws/plugins/*               plugins claude-md
