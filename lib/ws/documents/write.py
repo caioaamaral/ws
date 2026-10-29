@@ -31,31 +31,15 @@ COPIED_AS_TEXT = ('.md', '.sh', '.txt', '')
 
 
 class Mdquill:
-    """mdquill as one workspace sees it: run in a folder, with the scopes of the lookup policy, the workspace's rows
-    in its own table."""
+    """mdquill as one workspace sees it: run in a folder, its walk up finding the scopes (the lookup policy is in
+    their configs, `ws.documents.setup.lookup_lines`), the workspace's rows in its own table."""
 
-    def __init__(self, context: Context, workspace: Workspace, roles: Roles):
+    def __init__(self, context: Context, workspace: Workspace):
         self.environ = dict(context.environ, MDQUILL_VIA=VIA)
         self.table = table.scope(workspace.root)
-        self.scopes = self.scopes_for(context, workspace, roles)
-
-    @staticmethod
-    def scopes_for(context: Context, workspace: Workspace, roles: Roles) -> list[Path] | None:
-        """None to let mdquill walk up from the document (inner-first, the instance read: the walk finds the
-        workspace's .ws/mdquill, then the instance's); else the scopes in the lookup order, each that exists, and the
-        workspace's own, which `apply` makes before its first row."""
-        isolated = workspace.isolated
-        order = roles.lookup('order')
-        if order == 'inner-first' and not isolated:
-            return None
-        inner, outer = table.scope(workspace.root), table.scope(context.home)
-        found = [inner] if isolated else [outer, inner] if order == 'instance-first' else [inner, outer]
-        return [scope for scope in found if scope == inner or scope.is_dir()]
 
     def run(self, args: list[str], cwd: Path) -> subprocess.CompletedProcess:
-        extra = ['--scopes', ':'.join(map(str, self.scopes))] if self.scopes is not None else []
-        return subprocess.run(['mdquill', *args, *extra], capture_output=True, text=True, cwd=str(cwd),
-                              env=self.environ)
+        return subprocess.run(['mdquill', *args], capture_output=True, text=True, cwd=str(cwd), env=self.environ)
 
     def known(self, kind: str, cwd: Path) -> dict | None:
         """The kind as mdquill resolves it (`mdquill kinds <kind> --json`), or None when mdquill has no such kind."""
@@ -156,8 +140,8 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
         raise DocumentError(f'{dest}: already exists')
     title = title or name.replace('-', ' ')
     doc_kind_default = kind or role_kind
-    mdquill = Mdquill(context, workspace, roles)
-    if mdquill.scopes is None and not table.looked_for(context):
+    mdquill = Mdquill(context, workspace)
+    if not table.looked_for(context):
         raise DocumentError(f'mdquill does not look for {table.MDQUILL_DIR} folders, where each workspace keeps its '
                             f'table of documents ([lookup] dirs in {context.shown(table.user_config(context))}): '
                             'run ws bootstrap, which adds it')
@@ -219,8 +203,8 @@ def apply(written: Written, shown=str) -> list[str]:
             else:
                 shutil.copy2(item.source, path)
             continue
-        out = written.mdquill.run(['write', item.kind, str(path), item.title, '--scope', str(written.mdquill.table)],
-                                  existing_parent(path.parent))
+        args = ['write', item.kind, str(path), item.title, '--config-dir', str(written.mdquill.table)]
+        out = written.mdquill.run(args, existing_parent(path.parent))
         if table.older(out):
             raise DocumentError(table.OLDER)
         if out.returncode:

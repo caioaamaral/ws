@@ -67,6 +67,12 @@ Changed
   adds, instead of the formats of issues, plans, ADRs and PR drafts, which are now the kinds of each instance.
 - The skill ``ws:bench``: every report's ``run.sh`` starts under ``capsule``, in the background and watched, and runs
   in phases, a smoke phase first, printing capsule's progress lines.
+- ``ws document write`` and ``mv`` follow mdquill's ``--config-dir`` (it replaced ``--scope``) and no longer pass
+  ``--scopes``, which mdquill dropped: mdquill's walk finds the scopes. ``ws housekeeping`` writes the lookup policy
+  into the scopes' configs instead (``[lookup] root = true`` in the instance's and in an isolated workspace's,
+  ``order = outer-first`` in the instance's for ``lookup.order = instance-first``), ``--check`` reports a line
+  missing or left over, and a root written in an isolated workspace is followed by the rows it hides. A workspace
+  outside its instance no longer sees the instance's kinds. Needs an mdquill with ``--config-dir``.
 
 Fixed
 -----

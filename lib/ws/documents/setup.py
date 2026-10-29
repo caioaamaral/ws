@@ -11,10 +11,16 @@ the instance's scope for the kinds of its folder roles (a plan, a report): start
 document would miss its place, its template's other files and `mdtrack init`. mdquill applies a kind's guard to the
 kinds that extend it too.
 
+The lookup policy, as lines of the scopes' configs that mdquill's walk reads (`lookup_lines`, run by `ws
+housekeeping`): `[lookup] root = true` in the instance's scope, so the walk from a document ends there, with
+`order = outer-first` when the instance's `lookup.order` is instance-first; and `root = true` in an isolated
+workspace's scope, so it reads nothing of the instance. A workspace that is not isolated has no `root` line.
+
 Each step says what it set, and its notes, through `say` as it goes.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -26,7 +32,8 @@ from .markdown import PRUNE, SUFFIX, roots
 from ..config import ConfigError, ConfigFile
 from ..context import Context
 from ..roles import Roles
-from .table import MDQUILL_DIR, user_config
+from ..workspace import Workspace
+from .table import MDQUILL_DIR, scope, user_config
 from .write import VIA
 
 ATTR_DIFF = '*.trailer.md diff=mdtrailer'
@@ -118,3 +125,55 @@ def guard_folder_kinds(context: Context, say: Callable[[str], None]) -> None:
             continue
         _set(config, f'kind.{kind}.via', VIA)
         say(f'set {context.shown(config.path)}: [kind "{kind}"] via = {VIA}')
+
+
+def lookup_wanted(context: Context, workspace: Workspace) -> dict[str, str | None]:
+    """The `[lookup]` lines the workspace's scope should hold, None for a line it should not have."""
+    if workspace.kind == 'instance':
+        order = Roles(context).lookup('order')
+        return {'lookup.root': 'true', 'lookup.order': 'outer-first' if order == 'instance-first' else None}
+    return {'lookup.root': 'true' if workspace.isolated else None}
+
+
+def hidden_rows(context: Context, root: Path) -> list[str]:
+    """mdquill check's warnings, run above a new root, about the rows of documents under it that a table above holds:
+    the root hides them from now on."""
+    out = subprocess.run(['mdquill', 'check', str(root.parent), '--json'], capture_output=True, text=True,
+                         env=context.environ)
+    try:
+        warnings = json.loads(out.stdout).get('warnings') or []
+    except (ValueError, AttributeError):
+        return []
+    inside = (str(root) + os.sep, context.shown(root) + os.sep)
+    return [warning for warning in warnings if 'out of the document' in warning and warning.startswith(inside)]
+
+
+def lookup_lines(context: Context, workspace: Workspace, fix: bool) -> list[tuple[str, str]]:
+    """The lookup policy's lines in the workspace's scope config, checked and, with fix, written; (tag, text) pairs,
+    tag ok, fixed, problem or note. Nothing without mdquill. A root written in a workspace is followed by mdquill
+    check above it, whose rows it hides are notes (the instance has only the user's scope above it)."""
+    if not shutil.which('mdquill', path=context.environ.get('PATH')):
+        return []
+    path = scope(workspace.root) / 'config'
+    config = ConfigFile(path)
+    have = {name: config.get(name) for name in lookup_wanted(context, workspace)}
+    have['lookup.root'] = 'true' if config.get_bool('lookup.root') else None
+    wrong = {name: value for name, value in lookup_wanted(context, workspace).items() if have[name] != value}
+    shown = context.shown(path)
+    if not wrong:
+        lines = ', '.join(f'{name.split(".")[1]} = {value}' for name, value in have.items() if value)
+        return [('ok', f'mdquill lookup: {lines or "no root line"} ({shown})')]
+    said = ', '.join(f'{name.split(".")[1]} = {value}' if value else f'no {name.split(".")[1]} line'
+                     for name, value in wrong.items())
+    if not fix:
+        return [('problem', f'mdquill lookup: {shown} should have {said} (fix: ws housekeeping)')]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for name, value in wrong.items():
+        if value is None:
+            config.unset(name, every=True)
+        else:
+            _set(config, name, value)
+    found = [('fixed', f'mdquill lookup: {said} in {shown}')]
+    if wrong.get('lookup.root') and workspace.kind != 'instance':
+        found += [('note', f'{warning}') for warning in hidden_rows(context, workspace.root)]
+    return found

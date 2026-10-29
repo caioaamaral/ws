@@ -106,7 +106,7 @@ def roles(context: Context, args: list[str]) -> int:
         raise DocumentError('no active workspace (ws activate <name>, or ws -C <name> document roles ...)')
     if not shutil.which('mdquill', path=context.environ.get('PATH')):
         raise DocumentError(f'mdquill is not installed: {INSTALL.get("mdquill", "install mdquill")}')
-    mdquill = write.Mdquill(context, workspace, Roles(context, workspace))
+    mdquill = write.Mdquill(context, workspace)
     if args:
         state = kinds.role_state(context, workspace, args[0], mdquill)
         rows = [('role', state.role), ('kind', f'{state.kind or "-"} ({state.state})'), ('path', state.path),
@@ -155,6 +155,11 @@ def main(context: Context, argv: list[str]) -> int:
         if command == '--setup' and not rest:  # run by ws bootstrap only
             setup.git_setup(context, console.out)
             setup.mdquill_setup(context, console.out)
+            return 0
+        if command == '--lookup' and rest in ([], ['--check']):  # run by ws housekeeping only
+            workspace = Workspaces(context).require('document')
+            for tag, text in setup.lookup_lines(context, workspace, fix=not rest):
+                console.out(f'{tag}\t{text}')
             return 0
         raise DocumentError(f'unknown command {command!r} (write, mv, roles)')
     except DocumentError as error:

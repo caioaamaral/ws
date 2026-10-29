@@ -4,8 +4,7 @@ import json
 import pytest
 
 from ws.documents import DocumentError
-from ws.documents.write import Mdquill, apply, fill, next_number, plan
-from ws.roles import Roles
+from ws.documents.write import apply, fill, next_number, plan
 from ws.workspace import Workspace
 
 ROLES = ('[role "plan"]\n\tpath = plans/<package>/<name>/\n\tkind = plan\n\tshape = folder\n'
@@ -17,16 +16,15 @@ FAKE_MDQUILL = f'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 kinds = {json.dumps(KINDS)}
 args = [a for a in sys.argv[1:]]
-given = None
-if '--scopes' in args:
-    given = args[args.index('--scopes') + 1]
-    del args[args.index('--scopes'):args.index('--scopes') + 2]
+for gone, said in (('--scopes', '--scopes is gone'), ('--scope', '--scope is now --config-dir')):
+    if gone in args:
+        sys.exit(print(f'mdquill: {{said}}', file=sys.stderr) or 2)
 scope = None
-if '--scope' in args:
-    scope = args[args.index('--scope') + 1]
-    del args[args.index('--scope'):args.index('--scope') + 2]
-    if given and scope not in given.split(':'):
-        sys.exit(print(f'mdquill: {{scope}} is not a scope of the document', file=sys.stderr) or 1)
+if '--config-dir' in args:
+    scope = args[args.index('--config-dir') + 1]
+    del args[args.index('--config-dir'):args.index('--config-dir') + 2]
+    if not scope.endswith('/.ws/mdquill'):
+        sys.exit(print(f'mdquill: {{scope}} is not named like a scope', file=sys.stderr) or 2)
 if args[0] == 'kinds' and len(args) > 1:
     if args[1] not in kinds:
         sys.exit(1)
@@ -102,31 +100,6 @@ def describe_placeholders():
         assert next_number(tmp_path / 'issues' / 'arm') == '0003'
 
 
-def describe_mdquill_scopes():
-    def scopes(instance, workspace, order=None, isolated=False):
-        if order:
-            config = instance.ws / '.ws' / 'config'
-            config.write_text(config.read_text() + f'[lookup]\n\torder = {order}\n')
-        if isolated:
-            config = workspace.root / '.ws' / 'config'
-            config.write_text(config.read_text() + '\tisolated = true\n')
-            workspace = Workspace(workspace.root)
-        for root in (instance.ws, workspace.root):
-            (root / '.ws' / 'mdquill').mkdir(parents=True, exist_ok=True)
-        context = instance.context()
-        return Mdquill(context, workspace, Roles(context, workspace)).scopes
-
-    def it_lets_mdquill_walk_up_when_the_workspace_comes_first(instance, workspace):
-        assert scopes(instance, workspace) is None
-
-    def it_puts_the_instance_first_when_the_policy_says_so(instance, workspace):
-        assert scopes(instance, workspace, 'instance-first') == [instance.ws / '.ws' / 'mdquill',
-                                                                 workspace.root / '.ws' / 'mdquill']
-
-    def it_gives_an_isolated_workspace_its_own_scope_only(instance, workspace):
-        assert scopes(instance, workspace, isolated=True) == [workspace.root / '.ws' / 'mdquill']
-
-
 def describe_plan():
     def it_places_a_numbered_file_under_its_package(instance, workspace, tools):
         written = plan(instance.context(PATH=tools), workspace, 'issue', 'slow-start', package='ws')
@@ -200,8 +173,6 @@ def describe_the_table():
             f'note\t{instance.renderer / "notes" / "idea.trailer.md"}\n'
 
     def it_names_the_workspaces_own_scope_before_its_folder_exists(instance, workspace, tools):
-        config = instance.ws / '.ws' / 'config'
-        config.write_text(config.read_text() + '[lookup]\n\torder = instance-first\n')
         (instance.ws / '.ws' / 'mdquill').mkdir(parents=True)
         assert not (workspace.root / '.ws' / 'mdquill').exists()
         apply(plan(instance.context(PATH=tools), workspace, 'issue', 'slow', package='ws'))
@@ -216,6 +187,6 @@ def describe_the_table():
     def it_says_when_mdquill_is_too_old_for_the_table(instance, workspace, tools, tmp_path):
         written = plan(instance.context(PATH=tools), workspace, 'issue', 'slow', package='ws')
         old = tmp_path / 'tools' / 'mdquill'
-        old.write_text("#!/bin/sh\necho \"mdquill: error: unrecognized arguments: --scope\" >&2; exit 2\n")
+        old.write_text("#!/bin/sh\necho \"mdquill: error: unrecognized arguments: --config-dir\" >&2; exit 2\n")
         with pytest.raises(DocumentError, match='mdquill is older than ws needs'):
             apply(written)

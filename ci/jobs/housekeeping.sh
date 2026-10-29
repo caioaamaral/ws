@@ -70,6 +70,19 @@ git config -f "$p/.ws/config" --unset workspace.isolated
 hkp >/dev/null
 [[ $(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["claudeMdExcludes"], d["x"])' "$local_settings") == "['/elsewhere/CLAUDE.md'] 1" ]] ||
   fail 'not isolated: only the instance entries removed'
+# isolated, with mdquill: its scope's config ends mdquill's walk ([lookup] root = true); --check finds it missing.
+mkdir -p "$sandbox/mdquill-bin" && printf '#!/bin/sh\n' >"$sandbox/mdquill-bin/mdquill" && chmod +x "$sandbox/mdquill-bin/mdquill"
+hkm() { env -i HOME="$sandbox" PATH="$sandbox/mdquill-bin:/usr/bin:/bin" "$ws" -C "$p" housekeeping --no-gh "$@" 2>&1; }
+git config -f "$p/.ws/config" workspace.isolated true
+out=$(hkm --check); grep -q '.ws/mdquill/config should have root = true' <<<"$out" ||
+  fail "isolated: --check finds mdquill's root line missing ($out)"
+hkm >/dev/null
+[[ $(git config -f "$p/.ws/mdquill/config" lookup.root) == true ]] || fail 'isolated: housekeeping writes [lookup] root = true'
+out=$(hkm --check) || fail "isolated: --check after the root line exits 0 ($out)"
+git config -f "$p/.ws/config" --unset workspace.isolated
+hkm >/dev/null
+[[ -z $(git config -f "$p/.ws/mdquill/config" lookup.root) ]] || fail 'not isolated: housekeeping takes the root line back'
+hkp >/dev/null
 # A posted PR draft is found by its file name when its frontmatter has no branch (a fake gh answers for feat-a).
 git -C "$p/src/tool" init -q && git -C "$p/src/tool" remote add origin https://github.com/someone/tool.git
 mkdir -p "$p/prs/tool" "$sandbox/bin"
@@ -93,5 +106,5 @@ grep -q '1 closed request(s) past 2 day(s) to delete' <<<"$out" || fail "--check
 hkp >/dev/null
 [[ -f $requests/20200101T000000Z-aaaa.md ]] && fail 'the old closed request is deleted'
 [[ $(find "$requests" -name '*.md' | wc -l) == 2 ]] || fail 'the open and the recent closed requests stay'
-((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE, claudeMdExcludes, old closed requests), the reported problems, a clean workspace, kind packages, isolated and a posted draft checked'
+((status)) || echo '   --check, the fixes (manifest sync, COLCON_IGNORE, claudeMdExcludes, the mdquill root line, old closed requests), the reported problems, a clean workspace, kind packages, isolated and a posted draft checked'
 exit $status

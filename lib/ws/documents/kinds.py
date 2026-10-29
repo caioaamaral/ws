@@ -15,6 +15,7 @@ from pathlib import Path
 from . import DocumentError
 from .table import MDQUILL_DIR, looked_for
 from .write import FRONT_KIND, Mdquill
+from ..config import ConfigFile
 from ..context import Context
 from ..roles import Roles
 from ..workspace import Workspace
@@ -44,15 +45,21 @@ def copy(source: Path, dest: Path) -> list[str]:
     return [f'{part}/{entry.name}' for part, entry in entries]
 
 
+def is_root(scope: Path) -> bool:
+    """Whether the scope's config ends mdquill's walk (`[lookup] root`, read as git reads a boolean)."""
+    return (scope / 'config').is_file() and ConfigFile(scope / 'config', strict=False).get_bool('lookup.root')
+
+
 def scopes_around(context: Context, workspace: Workspace) -> list[Path]:
-    """The kinds folders `ws document write` would find for the workspace, in the same scopes: those it names to
-    mdquill (`lookup.order = instance-first`, or an isolated workspace: only its own), else the workspace's and each
-    folder's above it, as mdquill's walk up finds them. One stat per folder, no mdquill run: this runs at every
-    session start."""
-    scopes = Mdquill.scopes_for(context, workspace, Roles(context, workspace))
-    if scopes is None:
-        root = workspace.root.resolve()
-        scopes = [folder / MDQUILL_DIR for folder in (root, *root.parents)]
+    """The kinds folders `ws document write` would find for the workspace, as mdquill's walk up finds them: the
+    workspace's scope and each folder's above it, up to the one whose config says `[lookup] root = true` (an
+    isolated workspace's own, else the instance's). One stat per folder, no mdquill run: this runs at every session
+    start."""
+    root, scopes = workspace.root.resolve(), []
+    for folder in (root, *root.parents):
+        scopes.append(folder / MDQUILL_DIR)
+        if is_root(scopes[-1]):
+            break
     return [scope / KINDS for scope in scopes if (scope / KINDS).is_dir()]
 
 
@@ -60,19 +67,18 @@ def missing(context: Context, workspace: Workspace) -> str | None:
     """The warning for a session starting in this workspace when the role skills cannot find an instance's kinds,
     or None. Two cases: no kinds folder where `ws document write` looks (a workspace cloned alone, or isolated
     without kinds of its own), and kinds that mdquill does not look for (`.ws/mdquill` missing from its
-    `[lookup] dirs`, which matters only when mdquill walks up from the document)."""
+    `[lookup] dirs`)."""
     skills = 'so the role skills whose kind the instance defines (ws:plan, ws:report, ws:handoff...) are off here'
-    walks = Mdquill.scopes_for(context, workspace, Roles(context, workspace)) is None
     if not scopes_around(context, workspace):
         if workspace.isolated:
             return (f'ws: no document kinds in the isolated workspace {workspace.name} (no {MDQUILL_DIR}/{KINDS}/ in '
                     f'it), {skills}; the primitives (README, ADR, PR, issue) still work. An isolated workspace reads '
                     f'nothing of its instance: it needs kinds of its own in its {MDQUILL_DIR}/{KINDS}/.')
-        where = 'in a folder above it' if walks else 'in its instance'
         return (f'ws: no document kinds around the workspace {workspace.name} (no {MDQUILL_DIR}/{KINDS}/ in it or '
-                f'{where}), {skills}; the primitives (README, ADR, PR, issue) still work. A workspace finds the '
-                f'instance\'s kinds when it sits inside its instance, or carries its own in its {MDQUILL_DIR}/{KINDS}/.')
-    if walks and not looked_for(context):
+                f'in a folder above it), {skills}; the primitives (README, ADR, PR, issue) still work. A workspace '
+                f'finds the instance\'s kinds when it sits inside its instance, or carries its own in its '
+                f'{MDQUILL_DIR}/{KINDS}/.')
+    if not looked_for(context):
         return (f'ws: mdquill does not look for {MDQUILL_DIR} folders, so it finds none of the kinds around the '
                 f'workspace {workspace.name}, and the role skills are off: run ws bootstrap, which adds it to '
                 'mdquill\'s [lookup] dirs.')
@@ -123,7 +129,7 @@ def role_state(context: Context, workspace: Workspace, role: str, mdquill: Mdqui
         return result('missing', f'the role {role!r} names no kind (role.{role}.kind in .ws/config)')
     if shape == 'folder' and template is None:
         return result('missing', f'the role {role!r} is a folder, and no template {role}/ is found')
-    if mdquill.scopes is None and not looked_for(context):
+    if not looked_for(context):
         return result('missing', f'mdquill does not look for {MDQUILL_DIR} folders, where the kinds of the '
                                  'workspaces are: run ws bootstrap, which adds it to its [lookup] dirs')
     for needed in [kind] + [other for other in (template_kinds(template) if template else []) if other != kind]:

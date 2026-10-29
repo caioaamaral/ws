@@ -170,7 +170,7 @@ In a workspace (active, or named with `-C`):
 | `ws package new <name> [--kind <kind>]` | A package in `src/<name>` from the template `package/` (or `package-<kind>/`): a git repository with nothing committed, linked in `packages/`, added to the VS Code file. Only a `packages` workspace has one without `--kind`. |
 | `ws status [--short]` | The workspace's repository: what is not committed or not pushed; on the instance, every workspace's too. |
 | `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes, requests left for a session that is not running (`request`) and handoffs for new ones (`handoff`) ([Claude Code in the workspaces](doc/claude-code.md)). |
-| `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
+| `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, mdquill's lookup lines, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
 | `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package, in layers: this package's jobs, the instance's, the workspace's own (`--all`, `--list`, `--live`). |
 
 Commands that were removed print what replaces them, for example `ws root` (now `ws config workspace.root`),
@@ -331,8 +331,9 @@ ws document write issue slow-grip --package arm            # issues/arm/0003-slo
 - **Checked first:** every kind is looked up before anything is made, so a missing kind leaves nothing half done.
 - **Trackable:** a `<name>.trailer.md` of the template, or a file role with `track = true`, gets `mdtrack init`.
 - **mdquill's kinds:** `ws bootstrap` adds `.ws/mdquill` to mdquill's `[lookup] dirs`, so mdquill finds the kinds of
-  `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. With
-  `lookup.order = instance-first`, or an isolated workspace, `ws` passes the scopes in that order instead.
+  `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. `ws housekeeping` writes the
+  lookup policy into those scopes' configs: `[lookup] root = true` in the instance's, with `order = outer-first`
+  when `lookup.order = instance-first`, and `root = true` in an isolated workspace's (ADR 0002, D3).
 - **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws bootstrap` writes
   `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
   plan, a report), so `mdquill write report` alone refuses and names `ws document write`: started that way, the
