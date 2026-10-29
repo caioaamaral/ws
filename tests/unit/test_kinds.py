@@ -19,6 +19,12 @@ def kinds_folder(root, *names):
         (folder / 'template.md').write_text(f'# {name}\n')
 
 
+def root_scope(root):
+    """The lookup line ws housekeeping writes in an isolated workspace's or the instance's scope."""
+    (root / '.ws' / 'mdquill').mkdir(parents=True, exist_ok=True)
+    (root / '.ws' / 'mdquill' / 'config').write_text('[lookup]\n\troot = true\n')
+
+
 def looked_for(instance, dirs='.mdquill .ws/mdquill'):
     config = instance.home / '.config' / 'mdquill' / 'config'
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -71,32 +77,44 @@ def describe_missing():
         looked_for(instance)
         assert missing(instance.context(), Workspace(instance.renderer)) is None
 
-    def it_looks_only_inside_an_isolated_workspace(instance):
+    def it_looks_only_inside_an_isolated_workspace_whose_scope_ends_the_walk(instance):
         kinds_folder(instance.ws, 'plan')
         looked_for(instance)
         config = instance.renderer / '.ws' / 'config'
         config.write_text(config.read_text() + '\tisolated = true\n')
+        root_scope(instance.renderer)
         text = missing(instance.context(), Workspace(instance.renderer))
         assert text.startswith('ws: no document kinds in the isolated workspace renderer (no .ws/mdquill/kinds/ in '
                                'it), so the role skills')
         assert text.endswith('An isolated workspace reads nothing of its instance: it needs kinds of its own in its '
                              '.ws/mdquill/kinds/.')
 
-    def it_needs_no_lookup_dirs_for_an_isolated_workspace_with_its_own_kinds(instance):
+    def it_stops_at_the_scope_whose_config_says_root(instance):
+        kinds_folder(instance.home, 'plan')
+        kinds_folder(instance.ws, 'report')
+        looked_for(instance)
+        workspace = Workspace(instance.renderer)
+        assert scopes_around(instance.context(), workspace) == [instance.ws / '.ws' / 'mdquill' / 'kinds',
+                                                                instance.home / '.ws' / 'mdquill' / 'kinds']
+        root_scope(instance.ws)
+        assert scopes_around(instance.context(), workspace) == [instance.ws / '.ws' / 'mdquill' / 'kinds']
+
+    def it_needs_the_lookup_dirs_for_an_isolated_workspace_too(instance):
         kinds_folder(instance.renderer, 'plan')
         looked_for(instance, dirs='.mdquill')
         config = instance.renderer / '.ws' / 'config'
         config.write_text(config.read_text() + '\tisolated = true\n')
-        assert missing(instance.context(), Workspace(instance.renderer)) is None
+        assert 'run ws bootstrap' in missing(instance.context(), Workspace(instance.renderer))
 
-    def it_finds_the_instances_kinds_for_a_workspace_outside_it_when_the_instance_comes_first(instance, tmp_path):
+    def it_warns_a_workspace_outside_its_instance_whatever_the_order(instance, tmp_path):
         kinds_folder(instance.ws, 'plan')
+        looked_for(instance)
         config = instance.ws / '.ws' / 'config'
         config.write_text(config.read_text() + '[lookup]\n\torder = instance-first\n')
         outside = tmp_path / 'elsewhere' / 'renderer'
         outside.parent.mkdir()
         instance.renderer.rename(outside)
-        assert missing(instance.context(), Workspace(outside)) is None
+        assert 'no document kinds around the workspace renderer' in missing(instance.context(), Workspace(outside))
 
     def it_warns_when_mdquill_does_not_look_for_the_kinds(instance):
         kinds_folder(instance.ws, 'plan')
@@ -105,11 +123,10 @@ def describe_missing():
 
 
 class FakeMdquill:
-    """mdquill's answers for each kind (`kinds <kind> --json`, None for one no scope defines), and its scopes: None
-    when it walks up from the document."""
+    """mdquill's answers for each kind (`kinds <kind> --json`, None for one no scope defines)."""
 
-    def __init__(self, answers, scopes=None):
-        self.answers, self.scopes = answers, scopes
+    def __init__(self, answers):
+        self.answers = answers
 
     def known(self, kind, cwd):
         return self.answers.get(kind)

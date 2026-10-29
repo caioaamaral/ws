@@ -33,23 +33,26 @@ esac
 EOF
 printf '#!/usr/bin/env bash\n[[ $1 == cat ]] && exec mdtrack cat "$2"\nexit 2\n' >"$tools/mdtrailer"
 # mdquill: kinds are the folders of the instance's scope (--json with their extends), write needs MDQUILL_VIA,
-# writes the frontmatter and title and adds the row (kind, then path) to the table of the scope --scope names;
-# retrack moves a row's path, or says the file has none.
+# writes the frontmatter and title and adds the row (kind, then path) to the table of the scope --config-dir names;
+# retrack moves a row's path, or says the file has none. --scope and --scopes are refused, as mdquill 0.2 does.
 cat >"$tools/mdquill" <<'EOF'
 #!/usr/bin/env bash
 scope=$HOME/ws/.ws/mdquill
+for arg in "$@"; do
+  [[ $arg == --scope || $arg == --scopes ]] && { echo "mdquill: $arg is gone" >&2; exit 2; }
+done
 case $1 in
   retrack) table=$(awk -F '\t' -v p="$2" '$2 == p { print FILENAME; exit }' $(find "$HOME" -name documents.tsv) /dev/null)
            [[ -n $table ]] || { echo "mdquill: $2 has no row in its scopes' tables" >&2; exit 1; }
            awk -v old="$2" -v new="$3" -F '\t' -v OFS='\t' '$2 == old { $2 = new } 1' "$table" >"$table.new" &&
              mv "$table.new" "$table" ;;
-  kinds) if [[ -z ${2:-} || $2 == --scopes ]]; then echo 'kind state scope'; ls "$scope/kinds"
+  kinds) if [[ -z ${2:-} ]]; then echo 'kind state scope'; ls "$scope/kinds"
          elif [[ -d $scope/kinds/$2 ]]; then
            base=$(sed -n 's/^extends: //p' "$scope/kinds/$2/kind.yaml" 2>/dev/null)
            echo "{\"kind\": \"$2\", \"extends\": [${base:+\"$base\"}]}"
          else echo "mdquill: $2 is not a kind here" >&2; exit 2; fi ;;
   write) [[ ${MDQUILL_VIA:-} == 'ws document write' ]] || exit 1
-         [[ $5 == --scope && -d $6 ]] || { echo "mdquill: no --scope folder: $*" >&2; exit 1; }
+         [[ $5 == --config-dir && -d $6 ]] || { echo "mdquill: no --config-dir folder: $*" >&2; exit 1; }
          printf -- '---\nkind: %s\n---\n\n# %s\n' "$2" "$4" >"$3"; printf '%s\t%s\n' "$2" "$3" >>"$6/documents.tsv"
          printf 'wrote %s\n\nvoice: %s\n' "$3" "$2" ;;
   *) exit 2 ;;

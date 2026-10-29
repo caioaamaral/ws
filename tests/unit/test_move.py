@@ -24,7 +24,7 @@ if command == 'retrack':
                        f"`mdquill mark {new} {kind}` in its new scope", file=sys.stderr) or 1)
     rows[new] = rows.pop(old)
 elif command == 'mark':
-    assert args[2] == '--scope' and os.path.isdir(args[3])
+    assert args[2] == '--config-dir' and os.path.isdir(args[3])
     rows[args[0]] = [args[1], args[3]]
 elif command == 'drop':
     del rows[args[0]]
@@ -170,7 +170,8 @@ def describe_the_rows():
         mdquill.write_text("#!/bin/sh\necho \"mdquill: error: argument command: invalid choice: 'retrack'\" >&2; exit 2\n")
         context = instance.context(**rows.env)
         moving = plan(context, str(instance.renderer / 'plans'), str(instance.renderer / 'archived') + '/')
-        assert apply(context, moving) == ['mdquill is older than ws needs (it has no table of documents): update it']
+        assert apply(context, moving) == [
+            'mdquill is older than ws needs (it has no table of documents, or no --config-dir): update it']
 
     def it_names_the_document_whose_row_did_not_follow(instance, rows, tmp_path):
         (instance.renderer / 'p.md').write_text('')
