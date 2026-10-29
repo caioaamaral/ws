@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package new: no template package-nope/ in the workspace's, the instance's or the built-in templates (run: ws bootstrap)

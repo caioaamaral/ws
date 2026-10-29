@@ -1,0 +1,47 @@
+exit 0
+--- stdout
+ws workspace new: fresh (autoproj) in ~/ws/team/fresh
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   create README.md
+   create docs-x/README.md
+   create docs/adr/README.md
+   create packages/COLCON_IGNORE
+   create scratchpads/COLCON_IGNORE
+   create fresh.code-workspace
+   create .claude/
+   create .ws/
+   create a-b/
+   create a-b/c/
+   create archived/
+   create docs/
+   create docs-x/
+   create docs/adr/
+   create packages/
+   create scratchpads/
+   10 file(s) to create, 0 skipped
+   git    init (branch main, nothing committed)
+   list   [workspace "fresh"] in ~/ws/.ws/config: path = team/fresh
+plugins (in ~/ws/team/fresh):
+   claude plugin marketplace add <home>/ws/.claude/plugins --scope project
+   claude plugin install ws@ws --scope project
+   claude plugin install linter@ws --scope project
+allow rules (Bash(ws claude:*)):
+   ~/ws/team/fresh/.claude/settings.json
+
+Then:
+  ws -C fresh bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/ws/team/fresh remote add origin <url>
+  and list it: git config -f ~/ws/.ws/config workspace.fresh.url <url>
+--- stderr
+--- none ws/team
+--- file ws/.ws/config
+[workspace]
+	name = hub-1
+	kind = instance
+[workspace "robots-sim"]
+	path = robots/robots-sim
+[workspace "renderer"]
+	path = renderer

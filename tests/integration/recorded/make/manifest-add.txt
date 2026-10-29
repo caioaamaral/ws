@@ -1,0 +1,22 @@
+exit 0
+--- stdout
+  + tool -> ../src/tool
+  + Beta -> ../src/Proj/Plugins/Beta
+  + deep -> ../src/deep
+--- stderr
+--- dir ws/renderer/.ws/
+--- file ws/renderer/.ws/config
+[workspace]
+	name = renderer
+	kind = packages
+--- file ws/renderer/.ws/manifest
+[package "tool"]
+	path = src/tool
+[package "Beta"]
+	path = src/Proj/Plugins/Beta
+[package "deep"]
+	path = src/deep
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/Beta -> ../src/Proj/Plugins/Beta
+--- link ws/renderer/packages/deep -> ../src/deep
+--- link ws/renderer/packages/tool -> ../src/tool

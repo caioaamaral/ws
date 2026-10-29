@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+  + lidar -> ../src/drivers/lidar
+  + nav -> ../src/nav
+--- stderr
+--- file ws/robots/robots-sim/.ws/manifest
+[package "lidar"]
+	path = src/drivers/lidar
+[package "nav"]
+	path = src/nav
+--- dir ws/robots/robots-sim/packages/
+--- file ws/robots/robots-sim/packages/COLCON_IGNORE
+--- link ws/robots/robots-sim/packages/lidar -> ../src/drivers/lidar
+--- link ws/robots/robots-sim/packages/nav -> ../src/nav

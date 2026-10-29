@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: --kind must be one of: autoproj unreal-dev packages instance

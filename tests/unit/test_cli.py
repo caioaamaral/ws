@@ -62,8 +62,8 @@ def describe_usage():
     def it_takes_a_bash_commands_summary_from_its_second_line(tmp_path, instance):
         lib = tmp_path / 'tool' / 'lib' / 'ws'
         lib.mkdir(parents=True)
-        (lib / 'ws-status').write_text('#!/usr/bin/env bash\n# ws: what is not committed\n')
-        (lib / 'ws-status').chmod(0o755)
+        (lib / 'ws-frob').write_text('#!/usr/bin/env bash\n# ws: frob the workspace\n')
+        (lib / 'ws-frob').chmod(0o755)
         context = instance.context(tool=tmp_path / 'tool')
-        assert cli.exists(context, 'status') and cli.summary(context, 'status') == 'what is not committed'
-        assert not cli.exists(context, 'manifest')
+        assert cli.exists(context, 'frob') and cli.summary(context, 'frob') == 'frob the workspace'
+        assert not cli.exists(context, 'nope')

@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: <home>/ws is an instance already: give the new one a --path

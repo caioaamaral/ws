@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+  + a-b -> ../src/a-b
+  ! gone: src/gone does not exist (broken)
+  + gone -> ../src/gone
+  ! real: packages/real is not a link; left alone
+  - old
+  - .dot
+--- stderr
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/a-b -> ../src/a-b
+--- link ws/renderer/packages/gone -> ../src/gone
+--- dir ws/renderer/packages/real/
+--- link ws/renderer/packages/tool -> ../src/tool

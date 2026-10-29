@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+ws manifest: no packages yet (add some: ws manifest add <name>)
+--- stderr

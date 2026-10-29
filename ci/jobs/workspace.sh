@@ -9,7 +9,7 @@ set -uo pipefail
 ws=$WS_TOOL/bin/ws
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
-[[ -x $WS_TOOL/lib/ws/ws-workspace ]] || { echo "   missing $WS_TOOL/lib/ws/ws-workspace (or not executable)"; exit 1; }
+[[ -f $WS_TOOL/lib/ws/commands/workspace.py ]] || { echo "   missing $WS_TOOL/lib/ws/commands/workspace.py"; exit 1; }
 [[ -d $WS_TOOL/templates/workspace ]] || { echo "   missing $WS_TOOL/templates/workspace"; exit 1; }
 sandbox=$(mktemp -d)
 unset WS_TARGET WS_ACTIVE CLAUDE_PROJECT_DIR

@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws manifest: no active workspace (ws activate <name>, or ws -C <name> manifest ...)

@@ -1,0 +1,32 @@
+exit 0
+--- stdout
+ws workspace new: loner (packages) in ~/ws/loner
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   create README.md
+   create docs-x/README.md
+   create docs/adr/README.md
+   create loner.code-workspace
+   create a-b/
+   create a-b/c/
+   create archived/
+   create packages/
+   create scratchpads/
+   8 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+allow rules (Bash(ws claude:*)):
+ add     ~/ws/loner/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C ~/ws/loner bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/ws/loner remote add origin <url>
+--- stderr
+--- file ws/loner/README.md
+# loner
+
+name loner, group loner, kind packages
+path ~/ws/loner
+buildconf <buildconf url> (main) in buildconf/
+home ..

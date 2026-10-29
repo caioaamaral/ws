@@ -14,4 +14,8 @@ COMMANDS = {
     'claude': ('ws.claude.cli', "manage the workspace's Claude Code sessions (entrypoints, forks, context)"),
     'document': ('ws.commands.document', 'place a new document as its role says, or move one with every link to it '
                                          'rewritten'),
+    'manifest': ('ws.commands.manifest', 'choose the packages of the workspace (.ws/manifest); packages/ follows it'),
+    'package': ('ws.commands.package', "make a package in the workspace's src/: ws package new <name> "
+                                       '[--kind <kind>]'),
+    'workspace': ('ws.commands.workspace', 'make a workspace: ws workspace new <name> --kind <kind>'),
 }

@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,9 +111,28 @@ def scope_root(context: Context, document: str) -> Workspace | None:
 
 @dataclass
 class Copied:
-    """What copy_template did: the files and folders made, and those left because they existed."""
+    """What copy_template did: the files and folders made (a folder's path ends with `/`), those left because they
+    existed, and both in the order they were met (`entries`: ('create' or 'skip', path) each)."""
     created: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    entries: list[tuple[str, str]] = field(default_factory=list)
+
+    def create(self, path: str) -> None:
+        self.created.append(path)
+        self.entries.append(('create', path))
+
+    def skip(self, path: str) -> None:
+        self.skipped.append(path)
+        self.entries.append(('skip', path))
+
+
+def copied_lines(copied: Copied, dry: bool) -> list[str]:
+    """What `ws_copy_template` printed of a copy: a line per file or folder, then the count of files."""
+    lines = [f'   create {path}' if action == 'create' else f'   skip   {path} (exists)'
+             for action, path in copied.entries]
+    files = sum(1 for path in copied.created if not path.endswith('/'))
+    lines.append(f'   {files} file(s) {"to create" if dry else "created"}, {len(copied.skipped)} skipped')
+    return lines
 
 
 _FOR_KINDS = re.compile(r'(.*)@([a-z,-]+)\Z')
@@ -126,7 +144,7 @@ def _for_kind(text: str, kind: str) -> str:
     """Keep the lines of a template for one kind: `{{#a,b}}` ... `{{/a,b}}` blocks hold lines for those kinds only."""
     out: list[str] = []
     block: list[str] | None = None
-    for line in text.splitlines(keepends=True):
+    for line in re.findall(r'[^\n]*\n|[^\n]+\Z', text):  # awk's lines: split on \n only, a \r kept
         bare = line.rstrip('\n')
         opened = _BLOCK_OPEN.match(bare)
         if opened:
@@ -141,12 +159,15 @@ def _for_kind(text: str, kind: str) -> str:
 
 
 def copy_template(template: Path, dest: Path, kind: str, name: str, dry: bool = False,
-                  fill=lambda text: text) -> Copied:
+                  fill=lambda text: text, order=str) -> Copied:
     """Copy a template folder into dest for a kind: a file named `<path>@<kinds>` only for those kinds, a trailing
     `.template` dropped, `{{name}}` in a path replaced, kind blocks kept or dropped, `fill` applied to each file's
-    text (the placeholders). A file that exists is left as it is."""
+    text (the placeholders), which ends with a newline as awk and sed wrote it. A file that exists is left as it is.
+    The files, then the folders, in the order `order` (a sort key, ws.lib.collate's) gives their full paths, as
+    `find | sort` did."""
     copied = Copied()
-    for source in sorted(path for path in template.rglob('*') if path.is_file()):
+    found = [path for path in template.rglob('*') if not path.is_symlink()]
+    for source in sorted((path for path in found if path.is_file()), key=lambda path: order(str(path))):
         relative = source.relative_to(template).as_posix()
         for_kinds = _FOR_KINDS.match(relative)
         if for_kinds:
@@ -156,21 +177,27 @@ def copy_template(template: Path, dest: Path, kind: str, name: str, dry: bool = 
         relative = relative.removesuffix('.template').replace('{{name}}', name)
         destination = dest / relative
         if destination.exists():
-            copied.skipped.append(relative)
+            copied.skip(relative)
             continue
-        copied.created.append(relative)
+        copied.create(relative)
         if dry:
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(fill(_for_kind(source.read_text(encoding='utf-8'), kind)), encoding='utf-8')
-        if os.access(source, os.X_OK):
-            shutil.copymode(source, destination)
+        # Bytes, as awk and sed handled them: CRLF and bytes that are not UTF-8 go through unchanged.
+        text = fill(_for_kind(source.read_bytes().decode('utf-8', 'surrogateescape'), kind))
+        if text and not text.endswith('\n'):
+            text += '\n'
+        destination.write_bytes(text.encode('utf-8', 'surrogateescape'))
+        if os.access(source, os.X_OK):  # chmod +x: the x bits the umask lets through
+            mask = os.umask(0)
+            os.umask(mask)
+            destination.chmod(destination.stat().st_mode | (0o111 & ~mask))
     # The template's folders, also those whose only file belongs to other kinds.
-    for folder in sorted(path for path in template.rglob('*') if path.is_dir()):
+    for folder in sorted((path for path in found if path.is_dir()), key=lambda path: order(str(path))):
         relative = folder.relative_to(template).as_posix()
         if (dest / relative).exists():
             continue
         if not dry:
             (dest / relative).mkdir(parents=True, exist_ok=True)
-        copied.created.append(relative + '/')
+        copied.create(relative + '/')
     return copied

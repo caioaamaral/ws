@@ -1,0 +1,31 @@
+exit 1
+--- stdout
+  + a-b -> ../src/a-b
+  ! gone: src/gone does not exist (broken)
+  + gone -> ../src/gone
+  ! real: packages/real is not a link; left alone
+  + Zeta -> ../src/Zeta
+  - old
+  - .dot
+--- stderr
+ws manifest: no package 'nope' under src/
+ws manifest: no package 'other' under src/
+--- file ws/renderer/.ws/manifest
+# the packages
+[package "tool"]
+	path = src/tool
+[package "a-b"]
+	# a comment
+	path = src/a-b
+[package "gone"]
+	path = src/gone
+[package "real"]
+	path = src/a
+[package "Zeta"]
+	path = src/Zeta
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/Zeta -> ../src/Zeta
+--- link ws/renderer/packages/a-b -> ../src/a-b
+--- link ws/renderer/packages/gone -> ../src/gone
+--- dir ws/renderer/packages/real/
+--- link ws/renderer/packages/tool -> ../src/tool

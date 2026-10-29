@@ -1,0 +1,40 @@
+exit 0
+--- stdout
+ws workspace new: away (packages) in ~/elsewhere/away
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   create README.md
+   create docs-x/README.md
+   create docs/adr/README.md
+   create away.code-workspace
+   create a-b/
+   create a-b/c/
+   create archived/
+   create packages/
+   create scratchpads/
+   8 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+allow rules (Bash(ws claude:*)):
+ add     ~/elsewhere/away/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C ~/elsewhere/away bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/elsewhere/away remote add origin <url>
+--- stderr
+--- file elsewhere/away/README.md
+# away
+
+name away, group away, kind packages
+path ~/elsewhere/away
+buildconf <buildconf url> (main) in buildconf/
+home ../../ws
+--- file ws/.ws/config
+[workspace]
+	name = hub-1
+	kind = instance
+[workspace "robots-sim"]
+	path = robots/robots-sim
+[workspace "renderer"]
+	path = renderer

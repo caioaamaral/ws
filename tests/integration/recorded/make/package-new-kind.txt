@@ -1,0 +1,27 @@
+exit 0
+--- stdout
+ws package new: nav-x in ~/ws/robots/robots-sim/src/nav-x (template ~/data/templates/package-ros)
+   create README.md
+   create package.xml
+   2 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+     + nav-x -> ../src/nav-x
+--- stderr
+--- dir ws/robots/robots-sim/src/nav-x/
+--- git ws/robots/robots-sim/src/nav-x/.git ref: refs/heads/main
+--- file ws/robots/robots-sim/src/nav-x/README.md
+# nav-x (ros)
+--- file ws/robots/robots-sim/src/nav-x/package.xml
+<package><name>nav-x</name><description>Navigates.</description></package>
+--- dir ws/robots/robots-sim/.ws/
+--- file ws/robots/robots-sim/.ws/config
+[workspace]
+	name = robots-sim
+	kind = autoproj
+	group = robots
+--- file ws/robots/robots-sim/.ws/manifest
+[package "nav-x"]
+	path = src/nav-x
+--- dir ws/robots/robots-sim/packages/
+--- file ws/robots/robots-sim/packages/COLCON_IGNORE
+--- link ws/robots/robots-sim/packages/nav-x -> ../src/nav-x

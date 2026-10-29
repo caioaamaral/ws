@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: no template workspace/ in <home>/ws/templates or <home>/data/templates (run: ws bootstrap)

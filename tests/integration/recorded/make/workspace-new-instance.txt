@@ -1,0 +1,42 @@
+exit 0
+--- stdout
+ws workspace new: hub-2 (instance) in ~/hub-2
+   create .ws/config
+   create README.md
+   2 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+allow rules (Bash(ws claude:*)):
+ add     ~/hub-2/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C ~/hub-2 bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/hub-2 remote add origin <url>
+--- stderr
+--- dir hub-2/
+--- dir hub-2/.claude/
+--- file hub-2/.claude/settings.json
+{
+  "permissions": {
+    "allow": [
+      "Bash(ws claude:*)"
+    ]
+  }
+}
+--- git hub-2/.git ref: refs/heads/main
+--- dir hub-2/.ws/
+--- file hub-2/.ws/config
+[workspace]
+	name = hub-2
+	kind = instance
+[role "plan"]
+	path = plans/
+--- file hub-2/README.md
+# the instance hub-2 at ~/hub-2
+--- file ws/.ws/config
+[workspace]
+	name = hub-1
+	kind = instance
+[workspace "robots-sim"]
+	path = robots/robots-sim
+[workspace "renderer"]
+	path = renderer

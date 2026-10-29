@@ -1,0 +1,27 @@
+exit 0
+--- stdout
+ws package new: tool-a in ~/ws/renderer/src/tool-a (template ~/data/templates/package)
+   create .gitignore
+   create CHANGELOG.rst
+   create README.md
+   create Upper.md
+   create bin/run.sh
+   create blocks.md
+   create docs-extra/notes.md
+   create docs/adr/README.md
+   create noeol.txt
+   create tool-a.txt
+   create bin/
+   create docs/
+   create docs-extra/
+   create docs/adr/
+   create empty/
+   create ros/
+   10 file(s) to create, 0 skipped
+--- stderr
+--- dir ws/renderer/
+--- dir ws/renderer/.ws/
+--- file ws/renderer/.ws/config
+[workspace]
+	name = renderer
+	kind = packages

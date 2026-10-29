@@ -1,0 +1,10 @@
+exit 2
+--- stdout
+--- stderr
+Usage: ws package new <name> [--kind <kind>] [--description <text>] [--dry-run]
+Makes src/<name> in the target workspace (-C, the active one, or $CLAUDE_PROJECT_DIR) from a package template:
+package/ without --kind, package-<kind>/ with it; the workspace's templates/, the instance's, then the built-in ones
+ws bootstrap installs (WS_TEMPLATE names another). Fills {{name}}, {{description}} and {{date}}, makes it a git
+repository (nothing committed), shows it in packages/ (ws manifest add) and adds it to the workspace's VS Code file.
+Without --kind, only a workspace of kind packages has a package template: in autoproj and unreal-dev the buildconf
+lists the packages. A name is lowercase letters, digits and dashes, a letter first.

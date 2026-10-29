@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+--- stderr
+--- dir ws/renderer/.ws/
+--- file ws/renderer/.ws/config
+[workspace]
+	name = renderer
+	kind = packages
+--- file ws/renderer/.ws/manifest

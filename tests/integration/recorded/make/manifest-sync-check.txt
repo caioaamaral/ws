@@ -1,0 +1,15 @@
+exit 1
+--- stdout
+  + a-b -> ../src/a-b
+  ! gone: src/gone does not exist (broken)
+  + gone -> ../src/gone
+  ! real: packages/real is not a link; left alone
+  - old
+  - .dot
+ws manifest: packages/ is out of date (5 change(s)); run: ws manifest sync
+--- stderr
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/.dot -> ../src/a
+--- link ws/renderer/packages/old -> ../src/a
+--- dir ws/renderer/packages/real/
+--- link ws/renderer/packages/tool -> ../src/tool

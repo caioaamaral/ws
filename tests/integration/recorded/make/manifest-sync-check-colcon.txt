@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+  ! packages/COLCON_IGNORE is missing
+ws manifest: packages/ is out of date (1 change(s)); run: ws manifest sync
+--- stderr

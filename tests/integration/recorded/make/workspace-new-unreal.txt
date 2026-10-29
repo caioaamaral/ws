@@ -1,0 +1,88 @@
+exit 0
+--- stdout
+ws workspace new: solo (unreal-dev) in ~/ws/solo
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   create README.md
+   create docs-x/README.md
+   create docs/adr/README.md
+   create env.sh
+   create packages/COLCON_IGNORE
+   create scratchpads/COLCON_IGNORE
+   create a-b/
+   create a-b/c/
+   create archived/
+   10 file(s) created, 0 skipped
+   [source] https://example.com/org/the_conf.git (b1) into the_conf/
+   git    init (branch main, nothing committed)
+   list   [workspace "solo"] in ~/ws/.ws/config: path = solo, url = git@github.com:someone/ws-solo.git
+allow rules (Bash(ws claude:*)):
+ add     ~/ws/solo/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C solo bootstrap   # its upstream, links and VS Code file, the build steps to run
+  gh repo create someone/ws-solo --private --source ~/ws/solo
+--- stderr
+--- dir ws/solo/
+--- dir ws/solo/.claude/
+--- file ws/solo/.claude/README.md
+# .claude of solo
+--- file ws/solo/.claude/settings.json
+{
+  "permissions": {
+    "allow": [
+      "Bash(ws claude:*)"
+    ]
+  }
+}
+--- git ws/solo/.git ref: refs/heads/main
+--- file ws/solo/.gitignore
+/*
+!/README.md
+--- dir ws/solo/.ws/
+--- file ws/solo/.ws/config
+[workspace]
+	name = solo
+	kind = unreal-dev
+[source]
+	url = https://example.com/org/the_conf.git
+	branch = b1
+	path = the_conf
+--- file ws/solo/.ws/manifest
+# the packages
+--- file ws/solo/README.md
+# solo
+
+name solo, group solo, kind unreal-dev
+path ~/ws/solo
+buildconf https://example.com/org/the_conf.git (b1) in the_conf/
+home ..
+--- dir ws/solo/a-b/
+--- dir ws/solo/a-b/c/
+--- dir ws/solo/archived/
+--- dir ws/solo/docs/
+--- dir ws/solo/docs/adr/
+--- file ws/solo/docs/adr/README.md
+# ADRs
+--- dir ws/solo/docs-x/
+--- file ws/solo/docs-x/README.md
+x
+--- file ws/solo/env.sh
+export WS_ROOT=~/ws/solo
+--- dir ws/solo/packages/
+--- file ws/solo/packages/COLCON_IGNORE
+--- dir ws/solo/scratchpads/
+--- file ws/solo/scratchpads/COLCON_IGNORE
+--- file ws/.ws/config
+[workspace]
+	name = hub-1
+	kind = instance
+[workspace "robots-sim"]
+	path = robots/robots-sim
+[workspace "renderer"]
+	path = renderer
+[workspace "solo"]
+	path = solo
+	url = git@github.com:someone/ws-solo.git

@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+  + nav -> ../src/nav
+--- stderr
+--- dir ws/robots/robots-sim/packages/
+--- file ws/robots/robots-sim/packages/COLCON_IGNORE
+--- link ws/robots/robots-sim/packages/nav -> ../src/nav

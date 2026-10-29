@@ -372,3 +372,21 @@ class ConfigFile:
                 lines.append(line)
         self._write(lines)
         return len(found)
+
+    def remove_section(self, prefix: str) -> int:
+        """Remove each `[section "sub"]` named prefix (`package.tool`), with every line up to the next header
+        (comments too), as `git config --remove-section` does. Returns how many went; ConfigError (code 128) for
+        none."""
+        wanted = canonical(f'{prefix}.key').rsplit('.', 1)[0]
+        drop: set[int] = set()
+        for index, section in enumerate(self._sections):
+            if section.prefix != wanted:
+                continue
+            end = next((other.line for other in self._sections[index + 1:] if other.line > section.line),
+                       len(self._lines))
+            drop.update(range(section.line, end))
+        if not drop:
+            raise ConfigError(f'no such section: {prefix}', code=128)
+        removed = sum(1 for section in self._sections if section.prefix == wanted)
+        self._write([line for index, line in enumerate(self._lines) if index not in drop])
+        return removed

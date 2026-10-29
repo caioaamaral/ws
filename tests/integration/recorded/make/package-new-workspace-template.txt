@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+ws package new: tool-b in ~/ws/renderer/src/tool-b (template ~/ws/renderer/templates/package)
+   create README.md
+   1 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+     + tool-b -> ../src/tool-b
+--- stderr
+--- dir ws/renderer/src/
+--- dir ws/renderer/src/tool-b/
+--- git ws/renderer/src/tool-b/.git ref: refs/heads/main
+--- file ws/renderer/src/tool-b/README.md
+# tool-b (mine)
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/tool-b -> ../src/tool-b
