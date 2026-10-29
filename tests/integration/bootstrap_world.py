@@ -228,6 +228,12 @@ def url_path_not_empty(world: World) -> list[str]:
     return [url, str(world.sandbox / 'there')]
 
 
+def url_empty_target(world: World) -> list[str]:
+    url = url_workspace(world)[0]
+    (world.ws / 'grp' / 'sim').mkdir(parents=True)
+    return [url]
+
+
 def url_exists_already(world: World) -> list[str]:
     url = url_workspace(world)[0]
     (world.ws / 'grp' / 'sim').mkdir(parents=True)
@@ -295,6 +301,7 @@ CASES: list[tuple[str, list[str], Setup, tuple[str, ...]]] = [
     ('url-workspace', ['bootstrap'], url_workspace, ('~/ws/grp/sim/autoproj/manifest',)),
     ('url-path', ['bootstrap'], url_path, ('<sandbox>/there/sim/.ws/config', '<sandbox>/there/sim/sim/.ws/config')),
     ('url-path-not-empty', ['bootstrap'], url_path_not_empty, ()),
+    ('url-empty-target', ['bootstrap'], url_empty_target, ('~/ws/grp/sim/.ws/config',)),
     ('url-exists-already', ['bootstrap'], url_exists_already, ()),
     ('url-no-workspace', ['bootstrap'], url_no_workspace, ()),
     ('url-clone-fails', ['bootstrap'], url_clone_fails, ()),

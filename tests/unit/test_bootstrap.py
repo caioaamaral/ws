@@ -179,7 +179,7 @@ def describe_place():
 
 
 def describe_from_url():
-    def it_moves_a_clone_into_an_empty_folder_as_mv_does(instance, tmp_path, monkeypatch, capsys):
+    def it_puts_the_clone_in_place_of_an_empty_folder(instance, tmp_path, monkeypatch, capsys):
         source = make_workspace(tmp_path / 'source', 'sim', 'packages', 'grp')
 
         def fake_clone(context, url, path, branch=''):
@@ -189,9 +189,8 @@ def describe_from_url():
         context = instance.context()
         target = context.home / 'grp' / 'sim'
         target.mkdir(parents=True)
-        with pytest.raises(bootstrap.Die, match='holds no workspace'):
-            bootstrap.from_url(context, '/srv/sim.git', '')
-        assert (target / 'clone' / '.ws' / 'config').is_file()
+        assert bootstrap.from_url(context, '/srv/sim.git', '') == target
+        assert (target / '.ws' / 'config').is_file() and not (target / 'clone').exists()
         assert not [name for name in os.listdir(context.home) if name.startswith('.bootstrap.')]
 
     def it_leaves_no_staging_folder_when_the_clone_fails(instance, monkeypatch):
@@ -204,7 +203,7 @@ def describe_from_url():
             bootstrap.from_url(context, '/srv/sim.git', '')
         assert not [name for name in os.listdir(context.home) if name.startswith('.bootstrap.')]
 
-    def it_refuses_a_workspace_with_no_name_where_ws_holds_files(instance, tmp_path, monkeypatch, capsys):
+    def it_refuses_a_workspace_with_no_name(instance, tmp_path, monkeypatch, capsys):
         source = tmp_path / 'source'
         (source / '.ws').mkdir(parents=True)
         (source / '.ws' / 'config').write_text('[workspace]\n\tkind = packages\n')
@@ -217,6 +216,43 @@ def describe_from_url():
         home.mkdir()
         (home / 'notes.md').write_text('mine\n')
         context = instance.context(WS_HOME=str(home))
-        with pytest.raises(bootstrap.Die, match=r'^~/fresh/ exists already \(give a <path>\)$'):
+        with pytest.raises(bootstrap.Die, match=r'^/srv/anon.git names no workspace \(no workspace.name in its '
+                                                 r'.ws/config\): give a <path>$'):
             bootstrap.from_url(context, '/srv/anon.git', '')
         assert os.listdir(home) == ['notes.md']
+
+    @pytest.mark.parametrize('link', ['empty', 'dangling'])
+    def it_refuses_a_link_at_the_target(instance, tmp_path, monkeypatch, link):
+        source = make_workspace(tmp_path / 'source', 'sim', 'packages', 'grp')
+
+        def fake_clone(context, url, path, branch=''):
+            import shutil
+            shutil.copytree(source, path)
+        monkeypatch.setattr(bootstrap, 'clone', fake_clone)
+        context = instance.context()
+        elsewhere = tmp_path / 'elsewhere'
+        if link == 'empty':
+            elsewhere.mkdir()
+        (context.home / 'grp').mkdir()
+        os.symlink(elsewhere, context.home / 'grp' / 'sim')
+        with pytest.raises(bootstrap.Die, match=r'^~/ws/grp/sim exists already \(give a <path>\)$'):
+            bootstrap.from_url(context, '/srv/sim.git', '')
+        assert os.readlink(context.home / 'grp' / 'sim') == str(elsewhere)
+        assert not elsewhere.exists() or os.listdir(elsewhere) == []
+
+    @pytest.mark.parametrize('name, group', [('../outside', ''), ('..', ''), ('sim', 'grp/../..'), ('sim', '/abs')])
+    def it_refuses_a_name_that_leads_out_of_its_place(instance, tmp_path, monkeypatch, name, group):
+        source = tmp_path / 'source'
+        (source / '.ws').mkdir(parents=True)
+        (source / '.ws' / 'config').write_text(
+            f'[workspace]\n\tname = {name}\n\tkind = packages\n' + (f'\tgroup = {group}\n' if group else ''))
+
+        def fake_clone(context, url, path, branch=''):
+            import shutil
+            shutil.copytree(source, path)
+        monkeypatch.setattr(bootstrap, 'clone', fake_clone)
+        (instance.home / 'outside').mkdir()
+        context = instance.context()
+        with pytest.raises(bootstrap.Die, match=r'which is no folder below ~/ws: give a <path>$'):
+            bootstrap.from_url(context, '/srv/sim.git', '')
+        assert (instance.home / 'outside').is_dir()

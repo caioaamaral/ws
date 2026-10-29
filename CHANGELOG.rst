@@ -96,6 +96,10 @@ Fixed
 - ``ws bootstrap <url>`` of an instance into a ``~/ws`` that already holds one of its files moved the instance's
   other files (its ``.git`` too) beside it, then failed: it now refuses before moving anything, and names the
   files to move away (exit 2).
+- ``ws bootstrap <url>`` into an empty folder already at the workspace's place moved the clone inside it, as
+  ``<folder>/clone``, then refused it as holding no workspace: the clone now takes the folder's place. A workspace
+  whose ``.ws/config`` gives no ``workspace.name``, or a name or group that leads out of ``~/ws/<group>/<name>``
+  (``..``), is refused with a ``<path>`` asked for, and so is a link at the workspace's place.
 - ``ci/run`` counted the files under a workspace's ``metrics/raw/`` as changes, so the markdown job linted the copies
   ``claude-metrics`` keeps in ``metrics/raw/docs/`` and failed on their relative links, which point nowhere from
   there. ``metrics/raw/`` and ``metrics/derived/`` are now left out of the change list, like ``scratchpads/`` and

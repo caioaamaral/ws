@@ -401,11 +401,17 @@ def place(context: Context, url: str, cloned: Path, home: Path) -> Path:
         raise Die(f'{url} holds no workspace (no .ws/config)')
     found = Workspace(cloned)
     name, group = found.name, found.group
-    # The path as bash built it: a string, so an empty name leaves `~/ws/`, which is not ~/ws.
+    if found.kind != 'instance' and not name:
+        raise Die(f'{url} names no workspace (no workspace.name in its .ws/config): give a <path>')
+    if found.kind != 'instance' and ('/' in name or {'', '.', '..'} & {name, *(group.split('/') if group else ())}):
+        raise Die(f'{url} names its workspace {f"{group}/" if group else ""}{name}, which is no folder below '
+                  f'{context.shown(home)}: give a <path>')
     placed = str(home) if found.kind == 'instance' else f'{home}/{f"{group}/" if group else ""}{name}'
     target = Path(placed)
-    if (target.exists() and not empty(target) and placed != str(home)) or is_workspace(target):
-        raise Die(f'{context.shown(placed)} exists already (give a <path>)')
+    there = Die(f'{context.shown(placed)} exists already (give a <path>)')
+    if (os.path.lexists(target) and (target.is_symlink() or not empty(target)) and placed != str(home)) or \
+            is_workspace(target):
+        raise there
     if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there, none replaced
         clashes = [entry for entry in sorted(os.listdir(cloned)) if os.path.lexists(home / entry)]
         if clashes:
@@ -414,6 +420,11 @@ def place(context: Context, url: str, cloned: Path, home: Path) -> Path:
         for entry in os.listdir(cloned):
             os.rename(cloned / entry, home / entry)
     else:
+        if target.is_dir():  # an empty folder: the clone takes its place, not a place inside it
+            try:
+                target.rmdir()
+            except OSError:  # one it cannot read, which empty() took for empty
+                raise there from None
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(cloned), placed)
     out(f'  place   {context.shown(placed)}')
