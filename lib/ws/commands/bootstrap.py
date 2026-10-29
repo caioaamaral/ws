@@ -56,14 +56,6 @@ class Die(Exception):
     """The run stops: `ws bootstrap: <message>` on stderr, exit 2."""
 
 
-class Failed(Exception):
-    """The run stops with this status, its reason already said (a step that failed, as `set -e` ended the bash)."""
-
-    def __init__(self, code: int):
-        super().__init__(code)
-        self.code = code
-
-
 def out(*lines: str) -> None:
     console.out(*lines)
 
@@ -401,6 +393,44 @@ def empty(path: Path) -> bool:
         return True
 
 
+def place(context: Context, url: str, cloned: Path, home: Path) -> Path:
+    """Clones url into cloned (a staging folder's), then moves it where its .ws/config says: ~/ws/<group>/<name>, or
+    beside what ~/ws holds for an instance. Returns where it went."""
+    clone(context, url, cloned)
+    if not is_workspace(cloned):
+        raise Die(f'{url} holds no workspace (no .ws/config)')
+    found = Workspace(cloned)
+    name, group = found.name, found.group
+    if found.kind != 'instance' and not name:
+        raise Die(f'{url} names no workspace (no workspace.name in its .ws/config): give a <path>')
+    if found.kind != 'instance' and ('/' in name or {'', '.', '..'} & {name, *(group.split('/') if group else ())}):
+        raise Die(f'{url} names its workspace {f"{group}/" if group else ""}{name}, which is no folder below '
+                  f'{context.shown(home)}: give a <path>')
+    placed = str(home) if found.kind == 'instance' else f'{home}/{f"{group}/" if group else ""}{name}'
+    target = Path(placed)
+    there = Die(f'{context.shown(placed)} exists already (give a <path>)')
+    if (os.path.lexists(target) and (target.is_symlink() or not empty(target)) and placed != str(home)) or \
+            is_workspace(target):
+        raise there
+    if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there, none replaced
+        clashes = [entry for entry in sorted(os.listdir(cloned)) if os.path.lexists(home / entry)]
+        if clashes:
+            raise Die(f'{context.shown(home)} holds {", ".join(clashes)} already, as the instance does: move '
+                      f'{"them" if len(clashes) > 1 else "it"} away, then run it again')
+        for entry in os.listdir(cloned):
+            os.rename(cloned / entry, home / entry)
+    else:
+        if target.is_dir():  # an empty folder: the clone takes its place, not a place inside it
+            try:
+                target.rmdir()
+            except OSError:  # one it cannot read, which empty() took for empty
+                raise there from None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(cloned), placed)
+    out(f'  place   {context.shown(placed)}')
+    return target
+
+
 def from_url(context: Context, url: str, path: str) -> Path:
     """Clones the workspace at url into path, or where its .ws/config says; returns its real root."""
     if path:
@@ -412,34 +442,10 @@ def from_url(context: Context, url: str, path: str) -> Path:
         home = context.home
         home.mkdir(parents=True, exist_ok=True)
         staging = temporary_folder(home, '.bootstrap.')
-        cloned = staging / 'clone'
-        clone(context, url, cloned)
-        if not is_workspace(cloned):
+        try:
+            target = place(context, url, staging / 'clone', home)
+        finally:  # whatever happened to the clone, the staging folder goes
             remove(staging)
-            raise Die(f'{url} holds no workspace (no .ws/config)')
-        found = Workspace(cloned)
-        name, group = found.name, found.group
-        # The path as bash built it: a string, so an empty name leaves `~/ws/`, which is not ~/ws.
-        placed = str(home) if found.kind == 'instance' else f'{home}/{f"{group}/" if group else ""}{name}'
-        target = Path(placed)
-        if (target.exists() and not empty(target) and placed != str(home)) or is_workspace(target):
-            remove(staging)
-            raise Die(f'{context.shown(placed)} exists already (give a <path>)')
-        if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there
-            refused = False
-            for entry in sorted(os.listdir(cloned)):
-                if os.path.lexists(f'{home}/{entry}'):  # mv -n: never replaces, says so, and fails
-                    err(f"mv: not replacing '{home}/{entry}'")
-                    refused = True
-                else:
-                    os.rename(cloned / entry, f'{home}/{entry}')
-            if refused:
-                raise Failed(1)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(cloned), placed)
-        remove(staging)
-        out(f'  place   {context.shown(placed)}')
     if not is_workspace(target):
         raise Die(f'{url} holds no workspace (no .ws/config)')
     return Path(os.path.realpath(target))
@@ -530,7 +536,5 @@ def main(context: Context, args: list[str]) -> int:
         sys.stdout.flush()
         log.error('%s', error)
         return 2
-    except Failed as error:
-        return error.code
     finally:
         sys.stdout.flush()

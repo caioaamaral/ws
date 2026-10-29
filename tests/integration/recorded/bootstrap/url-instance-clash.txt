@@ -1,4 +1,4 @@
-exit 1
+exit 2
 --- stdout
 ws bootstrap: links
   install ws, claude-metrics in ~/.local/bin (uv tool install --editable <tool>)
@@ -12,7 +12,7 @@ ws bootstrap: built-in templates
   ok      ~/.local/share/ws/templates
   clone   <sandbox>/remotes/ws-hub-9.git -> ~/ws/.bootstrap.XXXXXX/clone
 --- stderr
-mv: not replacing '<home>/ws/README.md'
+ws bootstrap: ~/ws holds README.md already, as the instance does: move it away, then run it again
 --- tree
 <home>/.local/bin/claude-metrics -> <tool>/bin/claude-metrics
 <home>/.local/bin/lint-markdown -> <tool>/scripts/linters/markdown.py
@@ -22,7 +22,6 @@ mv: not replacing '<home>/ws/README.md'
 <home>/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
 <home>/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
 <home>/.local/share/ws/templates: .lint-markdown instance package workspace
-staging left: .bootstrap.XXXXXX
 --- file ~/ws/README.md
 mine
 --- file ~/ws/grp/sim/.ws/config
