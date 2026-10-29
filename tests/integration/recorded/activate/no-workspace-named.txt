@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+usage: ws activate [--root] <workspace>   (see: ws ls)

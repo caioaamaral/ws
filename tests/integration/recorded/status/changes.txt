@@ -1,0 +1,9 @@
+exit 1
+--- stdout
+renderer       main: 2 changed, 3 not tracked
+                  M a.txt
+                 A  staged.txt
+                 ?? dir/
+                 ?? new.txt
+                 ?? "with space.txt"
+--- stderr

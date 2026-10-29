@@ -17,7 +17,7 @@ fail() { echo "   FAIL: $*"; status=1; }
 for need in "$ws" "$WS_TOOL/lib/ws/common.sh"; do [[ -e $need ]] || { echo "   missing $need"; status=1; }; done
 ((status)) && exit $status
 
-for command in "$WS_TOOL"/lib/ws/ws-* "$WS_TOOL/lib/ws/common.sh" "$WS_TOOL/lib/ws/completion.bash"; do
+for command in "$WS_TOOL"/lib/ws/shell/*.bash "$WS_TOOL/lib/ws/common.sh" "$WS_TOOL/lib/ws/completion.bash"; do
   if head -1 "$command" | grep -q python; then
     python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$command" 2>/dev/null ||
       fail "${command##*/} compiles"

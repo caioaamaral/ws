@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+ws activate: would open a shell in renderer (<home>/ws/renderer)
+--- stderr

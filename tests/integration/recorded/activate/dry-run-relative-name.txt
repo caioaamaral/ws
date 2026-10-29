@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+ws activate: would open a shell in robots-sim (<home>/ws/robots/robots-sim)
+--- stderr

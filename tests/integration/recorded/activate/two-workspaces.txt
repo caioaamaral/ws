@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws activate: one workspace at a time

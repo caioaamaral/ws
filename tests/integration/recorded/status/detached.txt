@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+renderer       (detached): no upstream for (detached)
+--- stderr
