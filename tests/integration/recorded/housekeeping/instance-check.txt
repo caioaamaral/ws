@@ -1,0 +1,38 @@
+exit 1
+--- stdout
+ws housekeeping: hub-1 (instance) at ~/ws, check only
+
+packages/ and .ws/manifest
+   ok: no .ws/manifest and no package linked
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links (plans/, prs/, experiments/)
+   experiments/renderer.draw: missing (-> ../renderer/repports/draw, renderer's experiments draw)
+   experiments/robots-sim.arm: missing (-> ../robots/robots-sim/repports/arm, robots-sim's experiments arm)
+   experiments/robots-sim.arm-run: missing (-> ../robots/robots-sim/repports/arm-run, robots-sim's experiments arm-run)
+   plans/renderer: missing (-> ../renderer/plans, renderer's plans)
+   plans/robots/robots-sim: missing (-> ../../robots/robots-sim/plans, robots-sim's plans)
+   prs/renderer: missing (-> ../renderer/prs, renderer's prs)
+
+the topics' packages: lists, and their folders in the other workspaces' settings
+   robots/robots-sim/repports/arm-run: packages: renderer/draw: neither renderer/repports/draw/README.md nor renderer/repports/README.md links it
+   renderer/.claude/settings.local.json: additionalDirectories to update (+robots/robots-sim/repports/arm-run)
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   ok: every file is listed
+
+markdown links and anchors
+   ok: no markdown
+
+PR drafts (prs/)
+   ok: no drafts
+
+to look at
+
+ws housekeeping: 8 problem(s); run ws housekeeping to fix the mechanical ones
+--- stderr
+--- links
+--- file renderer/.claude/settings.local.json
+none

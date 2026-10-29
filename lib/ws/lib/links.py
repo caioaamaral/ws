@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """The instance's links to every workspace's documents, reports and metrics, and what goes with them.
 
-Usage: links.py [--check] [--home <instance>] <root>
-
-<root> is the workspace being kept. On the instance (<root> is <home>), for each workspace its .ws/config lists
+`findings(root, home, check)`, run by `ws housekeeping` and `ws bootstrap`: <root> is the workspace being kept,
+<home> the instance. On the instance (<root> is <home>), for each workspace its .ws/config lists
 ([workspace "<name>"] path), never from a scan of the folders:
   - the links its [link "<name>"] sections declare, where the target exists: `at` is where the link goes in the
     instance, `to` what it points at, both with <ws path> and <ws> (the workspace's name) filled in; `each = workspace`
@@ -26,45 +24,43 @@ It never replaces a file, folder or link it did not expect, never writes through
 a path that is there and differs is reported with what is there, and an additionalDirectories entry no report asks
 for any more is reported, not removed. A workspace path or a section that would leave the instance is reported and
 skipped. --check changes nothing. Links are relative, so the
-instance can move. Output: one line per finding, "<tag>\t<text>", tag one of section, ok, made, problem, note; exit 0
-(a problem is in the output, not the status), 2 on a usage error.
+instance can move. It returns one (tag, text) per finding, tag one of section, ok, made, problem, note; it raises
+nothing: a crash is its last finding, a problem, after those it found so far.
 """
+
+from __future__ import annotations
 
 import json
 import os
 import re
 import stat
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote
+
+from ..config import ConfigFile
 
 EACH = ('workspace', 'report')
 SKIP_ENTRIES = {'README.md', 'COLCON_IGNORE'}
 # [text](target), [text](<target>), either with a "title"; the anchor left out
 MD_LINK = re.compile(r'\]\(\s*(?:<([^>#]*)(?:#[^>]*)?>|([^)#\s]+)(?:#[^)\s]*)?)(?:\s+(?:"[^"]*"|\'[^\']*\'))?\s*\)')
 
-out_lines = []
+class Findings(list):
+    """The (tag, text) pairs of one run, in the order found."""
+
+    def emit(self, tag, text):
+        self.append((tag, text))
 
 
-def emit(tag, text):
-    out_lines.append(f'{tag}\t{text}')
-
-
-def git_conf(path, *args):
-    result = subprocess.run(['git', 'config', '-f', str(path), *args], capture_output=True, text=True)
-    return result.stdout if result.returncode == 0 else ''
+def conf_get(path, name):
+    """A key of a config file, '' when it is unset or the file does not read (as `git config -f --get` failing)."""
+    value = ConfigFile(path, strict=False).get(name)
+    return '' if value is None else value
 
 
 def conf_entries(path, pattern):
-    """(key, value) for each entry matching pattern; --null, since a subsection name may hold spaces."""
-    entries = []
-    for record in git_conf(path, '--null', '--get-regexp', pattern).split('\0'):
-        key, _, value = record.partition('\n')
-        if key:
-            entries.append((key, value))
-    return entries
+    """(key, value) for each entry matching pattern, in the file's order."""
+    return [(key, '' if value is None else value) for key, value in ConfigFile(path, strict=False).get_regexp(pattern)]
 
 
 def outside(value):
@@ -151,7 +147,7 @@ def kept_entry(keys, link, home):
     return folder / parts[0] if parts and parts[0] in keep else None
 
 
-def expected_links(home, workspaces, sections):
+def expected_links(out, home, workspaces, sections):
     """{link path: (relative target, what it is)} for the given workspaces and valid [link] sections; a link at an
     entry the section keeps is reported, not wanted."""
     want = {}
@@ -170,7 +166,7 @@ def expected_links(home, workspaces, sections):
                     what = f'{name}\'s {section}' + (f' {report}' if report else '')
                     kept = kept_entry(keys, link, home)
                     if kept:
-                        emit('problem', f'{shown(link, home)}: {kept} is the instance\'s own ([link "{section}"] '
+                        out.emit('problem', f'{shown(link, home)}: {kept} is the instance\'s own ([link "{section}"] '
                                         f'keep), so the link to {what} is not made (move the workspace)')
                         continue
                     want[link] = (os.path.relpath(target, link.parent), what)
@@ -202,7 +198,7 @@ def what_is_there(path):
     return 'a file'
 
 
-def keep_links(home, want, check, only_report):
+def keep_links(out, home, want, check, only_report):
     gaps = 0
     made = 0
     for link in sorted(want):
@@ -212,22 +208,22 @@ def keep_links(home, want, check, only_report):
             continue
         blocked = through_link(link, home)
         if blocked:
-            emit('problem', f'{shown(link, home)}: {shown(blocked, home)} is {what_is_there(blocked)}, '
+            out.emit('problem', f'{shown(link, home)}: {shown(blocked, home)} is {what_is_there(blocked)}, '
                             'so the link is not made (move it, then run again)')
             gaps += 1
             continue
         if link.is_symlink() or link.exists():
-            emit('problem', f'{shown(link, home)}: {what_is_there(link)}, not the link to {target} '
+            out.emit('problem', f'{shown(link, home)}: {what_is_there(link)}, not the link to {target} '
                             f'({what}): left as it is, move it by hand')
             gaps += 1
             continue
         if check or only_report:
-            emit('problem', f'{shown(link, home)}: missing (-> {target}, {what})')
+            out.emit('problem', f'{shown(link, home)}: missing (-> {target}, {what})')
             gaps += 1
             continue
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
-        emit('made', f'{shown(link, home)} -> {target}')
+        out.emit('made', f'{shown(link, home)} -> {target}')
         made += 1
     return gaps, made
 
@@ -348,7 +344,7 @@ def spellings(package):
 def is_package(ws_root, package):
     """A package of a workspace's .ws/manifest, or one with a rule."""
     manifest = ws_root / '.ws' / 'manifest'
-    if any(git_conf(manifest, '--get', f'package.{name}.path').strip() for name in spellings(package)):
+    if any(conf_get(manifest, f'package.{name}.path').strip() for name in spellings(package)):
         return True
     return any((ws_root / '.claude' / 'rules' / f'{name}.md').is_file() for name in spellings(package))
 
@@ -359,7 +355,7 @@ def package_exists(ws_root, package, parents):
                                                 for name in spellings(package))
 
 
-def check_packages(home, workspaces, rows, sections, instance=None):
+def check_packages(out, home, workspaces, rows, sections, instance=None):
     """Both ways: each listed package exists and a report index links the report, the package's
     (<reports>/<package>/README.md) or its workspace's (<reports>/README.md); each package's report index (a package
     of the manifest or with a rule) that links a report listing packages is one of them. A package of the instance
@@ -373,11 +369,13 @@ def check_packages(home, workspaces, rows, sections, instance=None):
         for ws, package in pairs:
             label = f'{shown(report, home)}: packages: {ws}/{package}'
             if ws not in paths or not package:
-                emit('problem', f'{label}: no workspace {ws!r} (entries are <ws>/<package>, or <package> of its own)')
+                out.emit('problem', f'{label}: no workspace {ws!r} (entries are <ws>/<package>, or <package> of '
+                                      'its own)')
                 gaps += 1
                 continue
             if not package_exists(paths[ws], package, parents[ws]):
-                emit('problem', f'{label}: no package {package!r} in {ws} (its .ws/manifest, a rule or a report folder)')
+                out.emit('problem', f'{label}: no package {package!r} in {ws} (its .ws/manifest, a rule or a '
+                                      'report folder)')
                 gaps += 1
                 continue
             if ws == instance:
@@ -390,11 +388,11 @@ def check_packages(home, workspaces, rows, sections, instance=None):
             found = [i for i in indexes if i.is_file()]
             if not found:
                 where = ' or '.join(shown(i, home) for i in indexes) or f'{ws}\'s report folder'
-                emit('problem', f'{label}: no report index {where} to list it')
+                out.emit('problem', f'{label}: no report index {where} to list it')
                 gaps += 1
             elif not any(_inside(link.resolve(), report.resolve()) for i in found for link in md_links(i)):
                 names = [shown(i, home) for i in found]
-                emit('problem', f'{label}: ' + (f'{names[0]} does not link it' if len(names) == 1 else
+                out.emit('problem', f'{label}: ' + (f'{names[0]} does not link it' if len(names) == 1 else
                                                 f'neither {" nor ".join(names)} links it'))
                 gaps += 1
     innermost = sorted(by_folder.items(), key=lambda item: -len(item[0].parts))   # a topic inside another first
@@ -410,8 +408,8 @@ def check_packages(home, workspaces, rows, sections, instance=None):
                         if not _inside(link.resolve(), report_folder):
                             continue
                         if (name, norm(folder.name)) not in {(ws, norm(p)) for ws, p in pairs}:
-                            emit('problem', f'{shown(index, home)} links {shown(report, home)}, whose packages: does '
-                                            f'not list {name}/{folder.name}')
+                            out.emit('problem', f'{shown(index, home)} links {shown(report, home)}, whose '
+                                                  f'packages: does not list {name}/{folder.name}')
                             gaps += 1
                         break
     return gaps
@@ -450,7 +448,7 @@ def write_in_place(path, text):
     os.replace(tmp, real)
 
 
-def keep_additional_dirs(home, workspaces, rows, check, sections):
+def keep_additional_dirs(out, home, workspaces, rows, check, sections):
     paths = {name: home / rel for name, rel in workspaces}
     want = {name: [] for name in paths}
     for name, report, pairs in rows:
@@ -466,68 +464,45 @@ def keep_additional_dirs(home, workspaces, rows, check, sections):
         try:
             settings, have = read_settings(settings_path)
         except (OSError, ValueError) as error:   # json.JSONDecodeError is a ValueError
-            emit('problem', f'{shown(settings_path, home)}: unreadable ({error}), left as it is')
+            out.emit('problem', f'{shown(settings_path, home)}: unreadable ({error}), left as it is')
             gaps += 1
             continue
         # an entry inside a report folder that no report asks for: maybe the user's, so only said
         for d in have:
             if d not in folders and any(_inside(Path(d), parent) for parent in parents):
-                emit('note', f'{shown(settings_path, home)}: additionalDirectories lists {shown(d, home)}, which no '
-                             'report\'s packages: asks for: remove it by hand if it is not yours')
+                out.emit('note', f'{shown(settings_path, home)}: additionalDirectories lists {shown(d, home)}, '
+                                   'which no report\'s packages: asks for: remove it by hand if it is not yours')
         added = [d for d in folders if d not in have]
         if not added:
             continue
         change = ', '.join(f'+{shown(d, home)}' for d in added)
         if check:
-            emit('problem', f'{shown(settings_path, home)}: additionalDirectories to update ({change})')
+            out.emit('problem', f'{shown(settings_path, home)}: additionalDirectories to update ({change})')
             gaps += 1
             continue
         settings.setdefault('permissions', {})['additionalDirectories'] = have + added
         write_in_place(settings_path, json.dumps(settings, indent=2, ensure_ascii=False) + '\n')
-        emit('made', f'{shown(settings_path, home)}: additionalDirectories ({change})')
+        out.emit('made', f'{shown(settings_path, home)}: additionalDirectories ({change})')
     return gaps
 
 
 # --- run ---------------------------------------------------------------------------------------------------------
 
-def main(argv):
+def findings(root, home, check=False):
+    """What the step found and did for the workspace at root, the instance at home: [(tag, text)]. --check of the
+    script is check. A crash is reported as the last finding, after the links made so far, and the caller goes on."""
+    out = Findings()
     try:
-        return run(argv)
-    except Exception as error:   # the links made so far are reported, and the caller goes on
-        emit('problem', f'lib/ws/links.py stopped: {type(error).__name__}: {error}')
-        print('\n'.join(out_lines))
-        return 0
+        _run(out, Path(root).resolve(), Path(home).resolve(), check)
+    except Exception as error:   # noqa: BLE001 (the links made so far are reported, and the caller goes on)
+        out.emit('problem', f'lib/ws/lib/links.py stopped: {type(error).__name__}: {error}')
+    return list(out)
 
 
-def run(argv):
-    check, home, root = False, None, None
-    args = list(argv)
-    while args:
-        arg = args.pop(0)
-        if arg in ('-h', '--help'):
-            print(__doc__.strip())
-            return 0
-        if arg == '--check':
-            check = True
-        elif arg == '--home':
-            if not args:
-                print('links.py: --home needs a path', file=sys.stderr)
-                return 2
-            home = args.pop(0)
-        elif arg.startswith('-') or root:
-            print(f'links.py: unexpected argument {arg!r}', file=sys.stderr)
-            return 2
-        else:
-            root = arg
-    if not root:
-        print('links.py: give the workspace root', file=sys.stderr)
-        return 2
-    home = Path(home or os.environ.get('WS_HOME') or Path.home() / 'ws').resolve()
-    root = Path(root).resolve()
-    if git_conf(home / '.ws' / 'config', '--get', 'workspace.kind').strip() != 'instance':
-        emit('ok', f'no instance at {home}: no links to keep')
-        print('\n'.join(out_lines))
-        return 0
+def _run(out, root, home, check):
+    if conf_get(home / '.ws' / 'config', 'workspace.kind').strip() != 'instance':
+        out.emit('ok', f'no instance at {home}: no links to keep')
+        return
     rows = listed(home)
     bad_paths = [(n, r) for n, r in rows if outside(r)]
     rows = [row for row in rows if row not in bad_paths]
@@ -544,56 +519,48 @@ def run(argv):
     if root != home:
         mine = [(n, r) for n, r in workspaces if (home / r).resolve() == root]
         if not mine:
-            emit('ok', 'not listed by the instance: no links of its own there')
-        else:
-            gaps, _ = keep_links(home, expected_links(home, mine, sections), True, True)
-            problems = [line.split('\t', 1)[1] for line in out_lines if line.startswith('problem\t')]
-            out_lines[:] = [line for line in out_lines if not line.startswith('problem\t')]
-            missing_links = [text for text in problems if ': missing (' in text]
-            for text in problems:
-                if text not in missing_links:
-                    emit('note', f'the root\'s links: {text}')
-            if missing_links:
-                emit('note', f'the root\'s links are out of date for this workspace ({len(missing_links)}): '
-                             f'ws -C {git_conf(home / ".ws" / "config", "--get", "workspace.name").strip()} '
-                             'housekeeping')
-            if not gaps:
-                emit('ok', 'the root\'s links to this workspace are up to date')
-        print('\n'.join(out_lines))
-        return 0
+            out.emit('ok', 'not listed by the instance: no links of its own there')
+            return
+        gaps, _ = keep_links(out, home, expected_links(out, home, mine, sections), True, True)
+        problems = [text for tag, text in out if tag == 'problem']
+        out[:] = [(tag, text) for tag, text in out if tag != 'problem']
+        missing_links = [text for text in problems if ': missing (' in text]
+        for text in problems:
+            if text not in missing_links:
+                out.emit('note', f'the root\'s links: {text}')
+        if missing_links:
+            out.emit('note', f'the root\'s links are out of date for this workspace ({len(missing_links)}): '
+                               f'ws -C {conf_get(home / ".ws" / "config", "workspace.name").strip()} housekeeping')
+        if not gaps:
+            out.emit('ok', 'the root\'s links to this workspace are up to date')
+        return
 
     tops = link_tops(sections)
-    emit('section', 'the instance\'s links (' + (', '.join(f'{top}/' for top in tops) or 'none declared') + ')')
+    out.emit('section', 'the instance\'s links (' + (', '.join(f'{top}/' for top in tops) or 'none declared') + ')')
     for name, problem in bad:
-        emit('problem', f'.ws/config: [link "{name}"]: {problem}; skipped')
+        out.emit('problem', f'.ws/config: [link "{name}"]: {problem}; skipped')
     for name, rel in bad_paths:
-        emit('problem', f'.ws/config: [workspace "{name}"] path = {rel}: a path inside the instance, relative, '
-                        'without ..; skipped')
+        out.emit('problem', f'.ws/config: [workspace "{name}"] path = {rel}: a path inside the instance, relative, '
+                              'without ..; skipped')
     if not sections and not bad:
-        emit('ok', 'no [link "<name>"] section in .ws/config: no links to keep')
+        out.emit('ok', 'no [link "<name>"] section in .ws/config: no links to keep')
     for name, rel in missing:
-        emit('note', f'{name}: listed at {rel}, not there (ws bootstrap clones it)')
-    want = expected_links(home, workspaces, sections)
-    gaps, made = keep_links(home, want, check, False)
+        out.emit('note', f'{name}: listed at {rel}, not there (ws bootstrap clones it)')
+    want = expected_links(out, home, workspaces, sections)
+    gaps, made = keep_links(out, home, want, check, False)
     stray = unexpected_links(home, want, workspaces, sections)
     for path, target in stray:
-        emit('problem', f'{shown(path, home)} -> {target}: a link the step would not make (a workspace or report '
-                        'gone?): remove it by hand')
+        out.emit('problem', f'{shown(path, home)} -> {target}: a link the step would not make (a workspace or '
+                              'report gone?): remove it by hand')
     if sections and not gaps and not stray:
-        emit('ok', f'{len(want)} link(s) for {len(workspaces)} workspace(s)' + (f', {made} made' if made else ''))
+        out.emit('ok', f'{len(want)} link(s) for {len(workspaces)} workspace(s)' + (f', {made} made' if made else ''))
 
     rows = topics(home, workspaces, sections)
-    emit('section', 'the topics\' packages: lists, and their folders in the other workspaces\' settings')
+    out.emit('section', 'the topics\' packages: lists, and their folders in the other workspaces\' settings')
     # a report may list a package of the instance itself (its tools/), named by the instance's name
-    instance = git_conf(home / '.ws' / 'config', '--get', 'workspace.name').strip()
+    instance = conf_get(home / '.ws' / 'config', 'workspace.name').strip()
     everyone = workspaces + ([(instance, '.')] if instance and instance not in dict(workspaces) else [])
-    gaps = check_packages(home, everyone, rows, sections, instance)
-    gaps += keep_additional_dirs(home, everyone, rows, check, sections)
+    gaps = check_packages(out, home, everyone, rows, sections, instance)
+    gaps += keep_additional_dirs(out, home, everyone, rows, check, sections)
     if not gaps:
-        emit('ok', f'{len(rows)} report(s) list packages' + (', each linked both ways' if rows else ''))
-    print('\n'.join(out_lines))
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+        out.emit('ok', f'{len(rows)} report(s) list packages' + (', each linked both ways' if rows else ''))

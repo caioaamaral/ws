@@ -1,0 +1,42 @@
+exit 0
+--- stdout
+ws housekeeping: renderer (packages) at ~/ws/renderer, check only
+
+packages/ and .ws/manifest
+   ok: 1 package(s), packages/ matches
+
+the instance in Claude Code (claudeMdExcludes)
+   ok: isolated, the instance left out
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links to this workspace
+   the root's links are out of date for this workspace (3): ws -C hub-1 housekeeping
+
+closed requests (.ws/agents/requests/)
+   ok: none past the kept days
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   ok: every file is listed
+
+markdown links and anchors
+   ok: no broken link or anchor (12 file(s), 0 problem(s))
+
+PR drafts (prs/)
+   1 draft(s), PRs not looked up (--no-gh, or no gh)
+
+to look at
+   handoffs (delete one when its task is done):
+     .claude/handoffs/draw-next.md  (2026-10-20)
+
+ws housekeeping: nothing to fix
+--- stderr
+--- links
+--- file renderer/.claude/settings.local.json
+{
+  "claudeMdExcludes": [
+    "<home>/ws/CLAUDE.md",
+    "<home>/ws/.claude/rules/**"
+  ]
+}

@@ -1,0 +1,137 @@
+exit 0
+--- stdout
+ws bootstrap: links
+  install ws, claude-metrics in ~/.local/bin (uv tool install --editable <tool>)
+  link    ~/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
+  link    ~/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
+  link    ~/.local/bin/lint-markdown -> <tool>/scripts/linters/markdown.py
+  link    ~/.local/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+  link    ~/.local/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+  note    ~/.local/bin is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)
+ws bootstrap: built-in templates
+  install ~/.local/share/ws/templates (instance package workspace)
+
+ws bootstrap: hub-1 (instance) at ~/ws
+
+ws bootstrap: robots-sim (autoproj) at ~/ws/robots/robots-sim
+  note    ws housekeeping reports what is left (ws -C robots-sim housekeeping):
+            ws housekeeping: robots-sim (autoproj) at ~/ws/robots/robots-sim
+            packages/ and .ws/manifest
+            COLCON_IGNORE in the workspace folders
+            fixed: created plans/COLCON_IGNORE
+            env.sh and the buildconf
+            no env.sh (bootstrap the workspace, then aup)
+            the instance in Claude Code (claudeMdExcludes)
+            mdquill's lookup policy (.ws/mdquill/config)
+            the instance's links to this workspace
+            the root's links are out of date for this workspace (1): ws -C hub-1 housekeeping
+            kind indexes (issues/, prs/, plans/, docs/adr/)
+            markdown links and anchors
+            PR drafts (prs/)
+            to look at
+            ws housekeeping: 1 problem(s)
+  then, by hand:
+            cd ~/ws/robots/robots-sim
+            wget https://raw.githubusercontent.com/rock-core/autoproj/master/bin/autoproj_install
+            ruby autoproj_install && . env.sh && aup && amake
+
+ws bootstrap: renderer (packages) at ~/ws/renderer
+  note    ws housekeeping reports what is left (ws -C renderer housekeeping):
+            ws housekeeping: renderer (packages) at ~/ws/renderer
+            packages/ and .ws/manifest
+            ! shadows: src/shadows does not exist (broken)
+            + shadows -> ../src/shadows
+            + lights -> ../src/lights
+            shadows: src/shadows does not exist (ws manifest remove shadows?)
+            fixed: ran ws manifest sync
+            the instance in Claude Code (claudeMdExcludes)
+            mdquill's lookup policy (.ws/mdquill/config)
+            the instance's links to this workspace
+            the root's links are out of date for this workspace (1): ws -C hub-1 housekeeping
+            kind indexes (issues/, prs/, plans/, docs/adr/)
+            markdown links and anchors
+            PR drafts (prs/)
+            to look at
+            ws housekeeping: 1 problem(s)
+  then, by hand: clone the packages into src/ (shadows), each its own repository
+  skip    robots/notes: exists, holds no workspace
+  skip    ghost: listed with no url
+
+ws bootstrap: the instance's links
+  note    notes: listed at robots/notes, not there (ws bootstrap clones it)
+  note    ghost: listed at ghost, not there (ws bootstrap clones it)
+  link    plans/renderer -> ../renderer/plans
+  link    plans/robots/robots-sim -> ../../robots/robots-sim/plans
+  ok      2 link(s) for 2 workspace(s), 2 made
+  ok      0 report(s) list packages
+
+ws bootstrap: trackable files and mdquill
+  note: mdtrack is not installed, no merge driver for trackable files: uv tool install git+https://github.com/caioaamaral/mdtrack
+  note: neither mdtrailer nor mdtrack is installed, git diff shows trailers: uv tool install git+https://github.com/caioaamaral/mdtrailer
+
+ws bootstrap: workspace settings (Bash(ws claude:*))
+  add     ~/ws/.claude/settings.json: Bash(ws claude:*)
+  add     ~/ws/renderer/.claude/settings.json: Bash(ws claude:*)
+  remove  ~/ws/renderer/.claude/settings.json: CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER (ignored in a project's settings)
+  skip    ~/ws/robots/robots-sim/.claude/settings.json: not a JSON object, left as it is
+
+ws bootstrap: claude-metrics' telemetry (metrics.telemetry in ~/.config/ws/config)
+  add     the user service claude-metrics-otel.service, running
+
+ws bootstrap: not installed (install them, then run ws bootstrap again)
+  missing claude: curl -fsSL https://claude.ai/install.sh | bash
+  missing gh: sudo apt install gh, then: gh auth login
+  missing ruby: sudo apt install ruby (autoproj)
+--- stderr
+ws config: added to ~/.claude/settings.json, Claude Code's settings for every session of yours:
+  env.  CLAUDE_CODE_ENABLE_TELEMETRY=1
+  env.  OTEL_LOGS_EXPORTER=otlp
+  env.  OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+  env.  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+  env.  OTEL_METRICS_EXPORTER=none
+so that claude-metrics records each API request's tokens and cost; its receiver keeps only the ws sessions'.
+To turn it off: ws config --global metrics.telemetry false
+--- tree
+<home>/.local/bin/claude-metrics -> <tool>/bin/claude-metrics
+<home>/.local/bin/lint-markdown -> <tool>/scripts/linters/markdown.py
+<home>/.local/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+<home>/.local/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+<home>/.local/bin/ws -> <tool>/bin/ws
+<home>/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
+<home>/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
+<home>/.local/share/ws/templates: .lint-markdown instance package workspace
+--- file ~/.claude/settings.json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+    "OTEL_METRICS_EXPORTER": "none"
+  }
+}
+--- file <sandbox>/systemctl.log
+--user link <tool>/lib/claude_metrics/claude-metrics-otel.service
+--user enable claude-metrics-otel.service
+--user restart claude-metrics-otel.service
+--- file <sandbox>/uv.log
+tool install --quiet --editable <tool>
+--- file ~/.config/ws/config
+[metrics]
+	telemetry = true
+--- file ~/ws/renderer/.claude/settings.json
+{
+  "permissions": {
+    "allow": [
+      "Bash(make:*)",
+      "Bash(ws claude:*)"
+    ]
+  },
+  "env": {
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://h:1"
+  }
+}
+--- file ~/ws/robots/robots-sim/.claude/settings.json
+[1, 2]
+--- file ~/ws/robots/robots-sim/packages/COLCON_IGNORE
+none

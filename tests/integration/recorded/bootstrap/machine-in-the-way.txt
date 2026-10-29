@@ -1,0 +1,40 @@
+exit 0
+--- stdout
+ws bootstrap: links
+  install ws, claude-metrics in ~/bin (uv tool install --editable <tool>)
+  link    ~/completion/completions/ws -> <tool>/lib/ws/completion.bash
+  link    ~/completion/completions/wcd -> <tool>/lib/ws/completion.bash
+  link    ~/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+  link    ~/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+  note    ~/bin is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)
+ws bootstrap: built-in templates
+  install ~/.local/share/ws/templates (instance package workspace)
+  note    ~/ws/templates links into the package: remove the link, the instance's own templates go in a real folder there
+
+ws bootstrap: trackable files and mdquill
+  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs
+
+ws bootstrap: workspace settings (Bash(ws claude:*))
+
+ws bootstrap: not installed (install them, then run ws bootstrap again)
+  missing claude: curl -fsSL https://claude.ai/install.sh | bash
+  missing gh: sudo apt install gh, then: gh auth login
+ws bootstrap: the machine only (no workspace: give a URL, -C <workspace>, or run it in an activated shell)
+--- stderr
+  skip    ~/bin/lint-markdown (a file, not a link: remove it to let ws bootstrap make the link)
+--- tree
+<home>/bin/claude-metrics -> <tool>/bin/claude-metrics
+<home>/bin/lint-markdown (file)
+<home>/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+<home>/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+<home>/bin/ws -> <tool>/bin/ws
+<home>/completion/completions (folder)
+<home>/.local/share/ws/templates: .lint-markdown instance package workspace
+--- file ~/.claude/settings.json
+none
+--- file <sandbox>/systemctl.log
+none
+--- file <sandbox>/uv.log
+tool install --quiet --editable <tool>
+--- file ~/.config/ws/config
+none

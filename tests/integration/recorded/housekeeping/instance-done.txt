@@ -1,0 +1,48 @@
+exit 0
+--- stdout
+ws housekeeping: hub-1 (instance) at ~/ws, check only
+
+packages/ and .ws/manifest
+   ok: no .ws/manifest and no package linked
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links (plans/, prs/, experiments/)
+   ok: 6 link(s) for 2 workspace(s)
+
+the topics' packages: lists, and their folders in the other workspaces' settings
+   ok: 1 report(s) list packages, each linked both ways
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   ok: every file is listed
+
+markdown links and anchors
+   ok: no broken link or anchor (0 file(s), 0 problem(s))
+
+PR drafts (prs/)
+   ok: no drafts
+
+to look at
+
+ws housekeeping: nothing to fix
+--- stderr
+--- links
+experiments/renderer.draw -> ../renderer/repports/draw
+experiments/robots-sim.arm -> ../robots/robots-sim/repports/arm
+experiments/robots-sim.arm-run -> ../robots/robots-sim/repports/arm-run
+plans/renderer -> ../renderer/plans
+plans/robots/robots-sim -> ../../robots/robots-sim/plans
+prs/renderer -> ../renderer/prs
+--- file renderer/.claude/settings.local.json
+{
+  "claudeMdExcludes": [
+    "<home>/ws/CLAUDE.md",
+    "<home>/ws/.claude/rules/**"
+  ],
+  "permissions": {
+    "additionalDirectories": [
+      "<home>/ws/robots/robots-sim/repports/arm-run"
+    ]
+  }
+}

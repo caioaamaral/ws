@@ -1,0 +1,35 @@
+exit 0
+--- stdout
+ws housekeeping: robots-sim (unreal-dev) at ~/ws/robots/robots-sim
+
+packages/ and .ws/manifest
+   ok: no .ws/manifest and no package linked
+
+COLCON_IGNORE in the workspace folders
+   fixed: created docs/COLCON_IGNORE
+   fixed: created repports/COLCON_IGNORE
+   fixed: created archived/COLCON_IGNORE
+
+the instance in Claude Code (claudeMdExcludes)
+   ok: not isolated, the instance loads
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links to this workspace
+   the root's links are out of date for this workspace (3): ws -C hub-1 housekeeping
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   ok: every file is listed
+
+markdown links and anchors
+   ok: no broken link or anchor (3 file(s), 0 problem(s))
+
+PR drafts (prs/)
+   ok: no drafts
+
+to look at
+
+ws housekeeping: nothing to fix
+--- stderr
+--- links

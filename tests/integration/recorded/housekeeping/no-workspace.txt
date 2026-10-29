@@ -1,0 +1,5 @@
+exit 2
+--- stdout
+--- stderr
+ws housekeeping: no active workspace (ws activate <name>, or ws -C <name> housekeeping ...)
+--- links
