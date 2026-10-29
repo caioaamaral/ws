@@ -59,9 +59,9 @@ ws/
 │   ├── documents/          # markdown (search, links, trailers), write, move, setup: ws document's work
 │   ├── claude/             # the sessions: ws claude's modules, its command line in claude/cli.py
 │   ├── lib/                # helpers that are not things of ws: frontmatter, files written whole or locked
-│   ├── commands/           # the commands written in Python (ls, config, ide, exec, ci, document, claude)
-│   ├── common.sh           # the same rules for the commands still in bash
-│   ├── ws-<command>        # one bash executable per command not ported yet
+│   ├── commands/           # one module per command (ws claude's is claude/cli.py)
+│   ├── shell/              # what stays bash: the activated shell's start file, the wcd function
+│   ├── common.sh           # the same rules in bash, for ci/run and the jobs that source it
 │   └── completion.bash     # bash completion of ws and wcd
 ├── tests/                  # unit/, integration/ (recorded/: outputs from before the port), smoke/
 ├── ci/
@@ -81,13 +81,13 @@ ws/
 `ws` is the Python package `lib/ws/`, installed by `uv tool install --editable` so that `ws` on `PATH` runs the
 checkout itself; `bin/ws` runs the same code from a checkout with nothing installed, which the checks use.
 `ws.cli` reads the options that come before the command (`-C <workspace>`, `-q`, `-v`), then runs the command: a
-module of `ws.commands` in the same process, else the executable `lib/ws/ws-<command>`, the way git runs
-`git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported as before. A command imports only
-the modules it needs, since the hooks run `ws claude` on every prompt and each import costs each prompt its time.
-The port moves the bash commands into `ws.commands` one phase at a time.
+module of `ws.commands` in the same process (an executable `lib/ws/ws-<command>`, which no command is any more,
+would run the way git runs `git-<command>`, with `WS_TOOL`, `WS_HOME`, `WS_TARGET` and `WS_COMMAND` exported). A
+command imports only the modules it needs, since the hooks run `ws claude` on every prompt and each import costs each
+prompt its time.
 
-The rules every command shares are written once, in `ws.workspace` and `ws.config` (and, for the commands still in
-bash, in `common.sh`):
+The rules every command shares are written once, in `ws.workspace` and `ws.config` (`common.sh` repeats them in bash
+for `ci/run`):
 
 - **A workspace** is a folder holding `.ws/config`, a file in git's config format that `ws.config` reads itself.
 - **The target workspace** is `-C`, else `WS_TARGET`, else `WS_ACTIVE` (an activated shell), else
@@ -103,8 +103,7 @@ bash, in `common.sh`):
   `metrics.telemetry`, whose step writes the user's Claude Code settings and starts or stops the receiver's user
   service (`ws.claude.settings`); `ws bootstrap` sets telemetry up through it.
 
-`ws document` is `ws.documents`. `write` reads the roles and templates through `ws.roles`, which follows the same
-lookup policy as `common.sh`'s helpers for the commands still in bash, and checks every kind with `mdquill kinds`
+`ws document` is `ws.documents`. `write` reads the roles and templates through `ws.roles`, and checks every kind with `mdquill kinds`
 before it makes anything. `mv` rewrites links, which needs a real parser of markdown targets
 (`ws.documents.markdown`), and it reads every markdown file of the instance (found through `grep` first, so a large
 workspace costs little). It plans every
@@ -112,8 +111,12 @@ change against the files' present places, then moves, then writes, so a link is 
 moves. `write` puts each document's row in mdquill's table of documents in its workspace's own scope,
 `.ws/mdquill/` (`ws.documents.table`), and `mv` tells mdquill where the file went.
 
-`ws activate` starts a child bash with a generated rc file (the user's `~/.bashrc`, then the workspace's `env.sh`,
-then the exports and `wcd`), so leaving the shell undoes everything: no deactivation code is needed.
+`ws activate` checks the workspace in Python, then replaces itself with a child bash and a generated rc file, filled
+from `lib/ws/shell/start.bash` (the user's `~/.bashrc`, then the workspace's `env.sh`, then the exports and `wcd`,
+whose text is `lib/ws/shell/wcd.bash`), so leaving the shell undoes everything: no deactivation code is needed.
+
+`ws housekeeping` and `ws bootstrap` make the instance's links through `ws.lib.links`, and write the allow rules every
+workspace's `.claude/settings.json` holds through `ws.claude.settings`, whose `check()` is also the job `settings`.
 
 ### Sessions: ws claude
 
@@ -137,7 +140,7 @@ since Claude Code keys a project by the folder the session started in).
 | `briefs`, `requests`, `handoffs`, `inbox` | the brief the window reads; requests between sessions; handoffs asked from inside a session; the MCP server that pushes requests |
 | `entrypoints`, `fork`, `scope`, `cleanup` | setups and refreshes; fork and resume; goal, bounds, done and the handoff archived; rm and prune |
 | `listing`, `context`, `relocate`, `hooks`, `cli` | `list` and its JSON; `context`; a moved workspace followed; the hooks' texts; the command line |
-| `settings` | the OpenTelemetry variables in the user's settings and the receiver's user service, for `metrics.telemetry`'s apply step |
+| `settings` | the OpenTelemetry variables in the user's settings and the receiver's user service, for `metrics.telemetry`'s apply step; the allow rules of a workspace's settings, and their `check()` |
 
 ### The checks: ci/
 
@@ -161,7 +164,7 @@ The jobs, their triggers and how to add one: [ci/README.md](../ci/README.md).
 
 `ws workspace new` copies `templates/workspace/` into a new workspace (`templates/instance/` for an instance), and
 `ws package new` copies `templates/package/` into `src/<name>`, filling `{{name}}`, `{{kind}}` and the other
-placeholders (`ws_copy_template` in `common.sh`). Two rules let one template serve every kind: a file named
+placeholders (`ws.roles.copy_template`). Two rules let one template serve every kind: a file named
 `<file>@<kinds>` is copied only for those kinds, and lines between `{{#<kinds>}}` and `{{/<kinds>}}` are kept only for
 them. It never overwrites a file. A trailing `.template` is dropped when copied: `.ws/config.template`, so the template
 itself is never taken for a workspace, and `.gitignore.template`, so it does not ignore the template's own files in
@@ -172,8 +175,8 @@ this package.
 them from there, unless the instance or the workspace has its own `templates/<role>/`. The reason: `~/ws/templates/` belongs to the instance, and a
 template a user put there must not land in the package's repository.
 
-**The lookup:** `ws.roles` resolves a role and its template for the Python commands, and the helpers of
-`lib/ws/common.sh` (`ws_roles`, `ws_role_get`, `ws_template_dirs`, `ws_template`) for those still in bash. Both read
+**The lookup:** `ws.roles` resolves a role and its template, and the helpers of `lib/ws/common.sh` (`ws_roles`,
+`ws_role_get`, `ws_template_dirs`, `ws_template`) do the same in bash for the job `templates`. Both read
 the roles and the policy (`lookup.scope`, `lookup.order`) from the instance's `~/ws/.ws/config`, a workspace's
 additions from its own `.ws/config`, and look for `templates/<role>/` in the workspace, the instance and the
 built-ins, in the policy's order. What the keys mean:

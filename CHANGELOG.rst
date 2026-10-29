@@ -66,6 +66,13 @@ Added
 Changed
 -------
 
+- ``ws manifest``, ``ws package``, ``ws workspace``, ``ws status``, ``ws activate``, ``ws deactivate``,
+  ``ws housekeeping`` and ``ws bootstrap`` are written in Python (``ws.commands``), with the same options, output and
+  exit codes; no command is a bash script any more. What stays bash is the activated shell's start file and ``wcd``
+  (``lib/ws/shell/``), the completion and ``ci/run``. ``lib/ws/links.py`` is the module ``ws.lib.links``, and the
+  allow rules every workspace's settings hold, with the checks of the job ``settings``, are ``ws.claude.settings``.
+  An option given no value (``ws package new --kind``) is refused as the other wrong options are, exit 2.
+
 - The skills' reports: ``ws:sanity`` writes ``~/ws/reports/sanity-<date>.md``; ``ws:remaining`` writes into the
   session's whiteboard and puts each piece left on its work list; ``ws:overview`` reads them there.
 

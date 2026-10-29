@@ -114,8 +114,8 @@ ws/
 ├── bin/ws                  # ws from this clone with nothing installed (the checks run it)
 ├── bin/claude-metrics      # the record of the Claude Code sessions (doc/claude-metrics.md)
 ├── lib/ws/                 # the package ws: cli, config, workspace, roles, console, commands/, documents/,
-│                           # claude/ (ws claude), lib/ (helpers); the commands not ported yet (ws-workspace...),
-│                           # common.sh, the bash completion
+│                           # claude/ (ws claude), lib/ (helpers), shell/ (the activated shell's start file,
+│                           # wcd); common.sh (still sourced by ci/run), the bash completion
 ├── lib/claude_metrics/     # claude-metrics: the hook, the receiver, the copies, the tables, its tests
 ├── scripts/                # helpers that run alone: linters/, render/, git/, network/, claude/eval/, lib/
 ├── tests/                  # the specs: unit/, integration/, smoke/
@@ -143,7 +143,7 @@ Nothing is guessed from the current folder, so a command never acts on a workspa
 
 ### Commands
 
-`ws <command>` runs the executable `lib/ws/ws-<command>`, the way git runs its subcommands. `ws help` lists the
+`ws <command>` runs the module `lib/ws/commands/<command>.py` (`ws claude`: `lib/ws/claude/cli.py`). `ws help` lists the
 commands that can run where you are, and the completion offers the same.
 
 Anywhere:
