@@ -37,7 +37,8 @@ layout, the same commands and the same Claude Code setup.
   pastes images from the clipboard through `xclip` (X11) or `wl-paste` (Wayland, package `wl-clipboard`); without
   one, a pasted screenshot reads "No image found in clipboard" (`sudo apt install xclip`).
 - **Optional:** the Mermaid CLI (`mmdc`) for `lint-mermaid` and `render-mermaid` ([scripts](scripts/README.md)),
-  VS Code for `ws ide`, `mdquill` (with `kinds --json`) for `ws document write`,
+  VS Code for `ws ide`, `mdquill` (with `kinds --json`) for `ws document write` (and `ls --json` for the
+  `doc-links` check, which reads mdquill's tables itself without it),
   [mdtrack](https://github.com/caioaamaral/mdtrack) and [mdtrailer](https://github.com/caioaamaral/mdtrailer) for
   trackable files (`ws document`, `lint-markdown`).
 
