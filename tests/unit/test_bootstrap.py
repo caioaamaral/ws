@@ -160,6 +160,24 @@ def describe_instance_links():
                                            '  ok      fine\n  note    broken\n  note    later\n')
 
 
+def describe_place():
+    def it_moves_nothing_of_an_instance_whose_files_ws_holds(instance, tmp_path, monkeypatch):
+        source = make_workspace(tmp_path / 'source', 'hub-9', 'instance')
+        (source / 'README.md').write_text('theirs\n')
+        (source / 'other.md').write_text('theirs\n')
+
+        def fake_clone(context, url, path, branch=''):
+            import shutil
+            shutil.copytree(source, path)
+        monkeypatch.setattr(bootstrap, 'clone', fake_clone)
+        home = instance.home / 'fresh'
+        home.mkdir()
+        (home / 'README.md').write_text('mine\n')
+        with pytest.raises(bootstrap.Die, match=r'^~/fresh holds README.md already'):
+            bootstrap.from_url(instance.context(WS_HOME=str(home)), '/srv/hub-9.git', '')
+        assert os.listdir(home) == ['README.md'] and (home / 'README.md').read_text() == 'mine\n'
+
+
 def describe_from_url():
     def it_moves_a_clone_into_an_empty_folder_as_mv_does(instance, tmp_path, monkeypatch, capsys):
         source = make_workspace(tmp_path / 'source', 'sim', 'packages', 'grp')

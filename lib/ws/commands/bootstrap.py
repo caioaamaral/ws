@@ -56,14 +56,6 @@ class Die(Exception):
     """The run stops: `ws bootstrap: <message>` on stderr, exit 2."""
 
 
-class Failed(Exception):
-    """The run stops with this status, its reason already said (a step that failed, as `set -e` ended the bash)."""
-
-    def __init__(self, code: int):
-        super().__init__(code)
-        self.code = code
-
-
 def out(*lines: str) -> None:
     console.out(*lines)
 
@@ -414,16 +406,13 @@ def place(context: Context, url: str, cloned: Path, home: Path) -> Path:
     target = Path(placed)
     if (target.exists() and not empty(target) and placed != str(home)) or is_workspace(target):
         raise Die(f'{context.shown(placed)} exists already (give a <path>)')
-    if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there
-        refused = False
-        for entry in sorted(os.listdir(cloned)):
-            if os.path.lexists(f'{home}/{entry}'):  # mv -n: never replaces, says so, and fails
-                err(f"mv: not replacing '{home}/{entry}'")
-                refused = True
-            else:
-                os.rename(cloned / entry, f'{home}/{entry}')
-        if refused:
-            raise Failed(1)
+    if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there, none replaced
+        clashes = [entry for entry in sorted(os.listdir(cloned)) if os.path.lexists(home / entry)]
+        if clashes:
+            raise Die(f'{context.shown(home)} holds {", ".join(clashes)} already, as the instance does: move '
+                      f'{"them" if len(clashes) > 1 else "it"} away, then run it again')
+        for entry in os.listdir(cloned):
+            os.rename(cloned / entry, home / entry)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(cloned), placed)
@@ -536,7 +525,5 @@ def main(context: Context, args: list[str]) -> int:
         sys.stdout.flush()
         log.error('%s', error)
         return 2
-    except Failed as error:
-        return error.code
     finally:
         sys.stdout.flush()
