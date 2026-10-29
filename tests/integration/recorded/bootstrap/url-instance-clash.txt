@@ -22,7 +22,6 @@ mv: not replacing '<home>/ws/README.md'
 <home>/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
 <home>/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
 <home>/.local/share/ws/templates: .lint-markdown instance package workspace
-staging left: .bootstrap.XXXXXX
 --- file ~/ws/README.md
 mine
 --- file ~/ws/grp/sim/.ws/config

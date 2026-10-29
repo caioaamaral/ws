@@ -176,6 +176,16 @@ def describe_from_url():
         assert (target / 'clone' / '.ws' / 'config').is_file()
         assert not [name for name in os.listdir(context.home) if name.startswith('.bootstrap.')]
 
+    def it_leaves_no_staging_folder_when_the_clone_fails(instance, monkeypatch):
+        def failing_clone(context, url, path, branch=''):
+            path.mkdir(parents=True)
+            raise bootstrap.Die(f'git clone {url} failed')
+        monkeypatch.setattr(bootstrap, 'clone', failing_clone)
+        context = instance.context()
+        with pytest.raises(bootstrap.Die, match='failed'):
+            bootstrap.from_url(context, '/srv/sim.git', '')
+        assert not [name for name in os.listdir(context.home) if name.startswith('.bootstrap.')]
+
     def it_refuses_a_workspace_with_no_name_where_ws_holds_files(instance, tmp_path, monkeypatch, capsys):
         source = tmp_path / 'source'
         (source / '.ws').mkdir(parents=True)

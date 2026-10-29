@@ -90,6 +90,9 @@ Changed
 Fixed
 -----
 
+- ``ws bootstrap <url>`` left its staging folder ``~/ws/.bootstrap.XXXXXX`` behind when the clone failed or the
+  clone could not be placed; it is now removed whatever happened. Those an earlier run left stay: remove them by
+  hand.
 - ``ci/run`` counted the files under a workspace's ``metrics/raw/`` as changes, so the markdown job linted the copies
   ``claude-metrics`` keeps in ``metrics/raw/docs/`` and failed on their relative links, which point nowhere from
   there. ``metrics/raw/`` and ``metrics/derived/`` are now left out of the change list, like ``scratchpads/`` and

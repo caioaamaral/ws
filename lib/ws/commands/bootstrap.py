@@ -401,6 +401,36 @@ def empty(path: Path) -> bool:
         return True
 
 
+def place(context: Context, url: str, cloned: Path, home: Path) -> Path:
+    """Clones url into cloned (a staging folder's), then moves it where its .ws/config says: ~/ws/<group>/<name>, or
+    beside what ~/ws holds for an instance. Returns where it went."""
+    clone(context, url, cloned)
+    if not is_workspace(cloned):
+        raise Die(f'{url} holds no workspace (no .ws/config)')
+    found = Workspace(cloned)
+    name, group = found.name, found.group
+    # The path as bash built it: a string, so an empty name leaves `~/ws/`, which is not ~/ws.
+    placed = str(home) if found.kind == 'instance' else f'{home}/{f"{group}/" if group else ""}{name}'
+    target = Path(placed)
+    if (target.exists() and not empty(target) and placed != str(home)) or is_workspace(target):
+        raise Die(f'{context.shown(placed)} exists already (give a <path>)')
+    if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there
+        refused = False
+        for entry in sorted(os.listdir(cloned)):
+            if os.path.lexists(f'{home}/{entry}'):  # mv -n: never replaces, says so, and fails
+                err(f"mv: not replacing '{home}/{entry}'")
+                refused = True
+            else:
+                os.rename(cloned / entry, f'{home}/{entry}')
+        if refused:
+            raise Failed(1)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(cloned), placed)
+    out(f'  place   {context.shown(placed)}')
+    return target
+
+
 def from_url(context: Context, url: str, path: str) -> Path:
     """Clones the workspace at url into path, or where its .ws/config says; returns its real root."""
     if path:
@@ -412,34 +442,10 @@ def from_url(context: Context, url: str, path: str) -> Path:
         home = context.home
         home.mkdir(parents=True, exist_ok=True)
         staging = temporary_folder(home, '.bootstrap.')
-        cloned = staging / 'clone'
-        clone(context, url, cloned)
-        if not is_workspace(cloned):
+        try:
+            target = place(context, url, staging / 'clone', home)
+        finally:  # whatever happened to the clone, the staging folder goes
             remove(staging)
-            raise Die(f'{url} holds no workspace (no .ws/config)')
-        found = Workspace(cloned)
-        name, group = found.name, found.group
-        # The path as bash built it: a string, so an empty name leaves `~/ws/`, which is not ~/ws.
-        placed = str(home) if found.kind == 'instance' else f'{home}/{f"{group}/" if group else ""}{name}'
-        target = Path(placed)
-        if (target.exists() and not empty(target) and placed != str(home)) or is_workspace(target):
-            remove(staging)
-            raise Die(f'{context.shown(placed)} exists already (give a <path>)')
-        if placed == str(home):  # an instance into an existing ~/ws: its files beside what is there
-            refused = False
-            for entry in sorted(os.listdir(cloned)):
-                if os.path.lexists(f'{home}/{entry}'):  # mv -n: never replaces, says so, and fails
-                    err(f"mv: not replacing '{home}/{entry}'")
-                    refused = True
-                else:
-                    os.rename(cloned / entry, f'{home}/{entry}')
-            if refused:
-                raise Failed(1)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(cloned), placed)
-        remove(staging)
-        out(f'  place   {context.shown(placed)}')
     if not is_workspace(target):
         raise Die(f'{url} holds no workspace (no .ws/config)')
     return Path(os.path.realpath(target))

@@ -22,7 +22,8 @@ exit 2, where bash printed its own `<script>: line <n>: 2: --kind needs a value`
 
 `bootstrap/` holds what `ws bootstrap` printed before its port, one file per case of `../bootstrap_world.py` (fake
 machines with a fake `uv` and `systemctl`, local bare repositories), made by `../record_bootstrap.py` from a checkout
-of f8f917b. `status/`, `activate/` and `deactivate/` hold what those commands printed, one file per case of
+of f8f917b. Changed since, as the fixes of `ws bootstrap <url>` changed its output: `url-clone-fails.txt` and
+`url-instance-clash.txt` leave no staging folder. `status/`, `activate/` and `deactivate/` hold what those commands printed, one file per case of
 `../shell_world.py`, made by `../record_shell.py` from f8f917b with a fake `bash` that keeps the start file and the
 environment `ws activate` hands it instead of opening a shell.
 
