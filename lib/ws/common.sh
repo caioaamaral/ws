@@ -207,14 +207,14 @@ ws_template() {  # ws_template <role> [<ws>]
 WS_ALLOW_RULES=('Bash(ws claude:*)')
 # The OpenTelemetry export the receiver `claude-metrics otel` reads (127.0.0.1:4318): every API request's cost and
 # tokens, including those no transcript holds. Claude Code takes them only from the user's settings or the
-# environment: a project's settings may turn telemetry off, never on. `ws bootstrap` adds them to the user's settings
-# (WS_CLAUDE_SETTINGS) once per machine, as metrics.telemetry in the global config records; the receiver keeps only
-# the ws sessions' events.
+# environment: a project's settings may turn telemetry off, never on. metrics.telemetry's apply step adds them to the
+# user's settings (ws.claude.settings, whose ENV this must stay, as a spec checks); here ws_settings takes them out of
+# a workspace's settings, where an older ws wrote them.
 WS_ENV=(CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_METRICS_EXPORTER=none)
 WS_CLAUDE_SETTINGS=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
 
-# The Python both settings helpers share: a settings file read as an object (None when it is missing; exit 3, nothing
+# The Python the settings helpers share: a settings file read as an object (None when it is missing; exit 3, nothing
 # written, when it is not a JSON object), whether a value turns telemetry off, and a write through a link to its
 # target, atomic, keeping the file's mode.
 WS_SETTINGS_PY='
@@ -291,27 +291,6 @@ except SystemExit:
 env = settings.get("env")
 sys.exit(0 if isinstance(env, dict) and off(env.get("CLAUDE_CODE_ENABLE_TELEMETRY")) else 1)
 ' "$WS_CLAUDE_SETTINGS"
-}
-
-ws_user_telemetry() {  # ws_user_telemetry: adds the missing WS_ENV variables to the user's Claude Code settings
-  # (WS_CLAUDE_SETTINGS, written through a link), keeping every value there, none when CLAUDE_CODE_ENABLE_TELEMETRY is
-  # off there; prints each variable it added as <key>=<value>, one per line, and nothing else; exits 3, changing
-  # nothing, when the file is not a JSON object or its env not an object
-  python3 -c "$WS_SETTINGS_PY"'
-path, env = sys.argv[1], dict(item.split("=", 1) for item in sys.argv[2:])
-settings = read(path) or {}
-current = settings.setdefault("env", {})
-if not isinstance(current, dict):
-    sys.exit(3)
-if off(current.get("CLAUDE_CODE_ENABLE_TELEMETRY")):
-    sys.exit()  # the user opt-out
-unset = [key for key in env if key not in current]
-if not unset:
-    sys.exit()
-current.update({key: env[key] for key in unset})
-write(path, settings, 0o600)
-print("\n".join(f"{key}={env[key]}" for key in unset))
-' "$WS_CLAUDE_SETTINGS" "${WS_ENV[@]}"
 }
 
 ws_copy_template() {  # ws_copy_template <template> <dest> <kind> <name> <dry: 0|1> <sed script>

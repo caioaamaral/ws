@@ -7,7 +7,8 @@
 # the rules already there, and takes out the OpenTelemetry variables an older ws wrote there, but where
 # CLAUDE_CODE_ENABLE_TELEMETRY is 0; it installs ws and claude-metrics with uv (a fake uv here), else links them. Once per machine, with a workspace, it adds those
 # variables to Claude Code's user settings (said on stderr), links and starts the receiver's service (a fake
-# systemctl here) and sets metrics.telemetry; never with the machine only, nor once the key is false. A workspace's
+# systemctl here) and sets metrics.telemetry, through ws config's apply step; never with the machine only, nor once
+# the key is false, which leaves a receiver never set up alone. A workspace's
 # URL alone goes to ~/ws/<group>/<name>, read from its .ws/config; a URL with no workspace in it is refused.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
@@ -24,8 +25,8 @@ remotes=$sandbox/remotes
 mkdir -p "$remotes"
 # never the user's systemd: a fake that records its calls, and says no unit is active
 export WS_SYSTEMCTL=$sandbox/systemctl
-# active while $sandbox/active exists
-printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$*" in *is-active*) [ -e "%s" ] || exit 3 ;; esac\n' \
+# active and enabled while $sandbox/active exists
+printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$*" in *is-active*|*is-enabled*) [ -e "%s" ] || exit 3 ;; esac\n' \
   "$sandbox/systemctl.log" "$sandbox/active" >"$WS_SYSTEMCTL"
 chmod +x "$WS_SYSTEMCTL"
 # never the user's uv tools: a fake uv that records its calls and makes the two commands uv's install would
@@ -88,7 +89,7 @@ grep -q "^--user link $WS_TOOL/lib/claude_metrics/claude-metrics-otel.service" "
 if command -v script >/dev/null; then  # on a terminal, the lines are yellow
   rm "$HOME/.config/ws/config" && echo '{}' >"$sandbox/dotfiles/settings.json"
   tty=$(script -qec "$ws -C sim bootstrap" /dev/null 2>&1)
-  grep -q $'\033\[33mws bootstrap: added to' <<<"$tty" || fail "telemetry: yellow on a terminal ($tty)"
+  grep -q $'\033\[33mws config: added to' <<<"$tty" || fail "telemetry: yellow on a terminal ($tty)"
 fi
 [[ $(git config -f "$HOME/.config/ws/config" metrics.telemetry) == true ]] || fail 'telemetry: metrics.telemetry set'
 printf '{"env": {"OTEL_LOGS_EXPORTER": "console"}}\n' >"$HOME/.claude/settings.json"
@@ -154,7 +155,9 @@ out=$("$ws" -C sim bootstrap 2>&1) || fail "ws -C sim bootstrap: $out"
 [[ -z $(git config -f "$HOME/.config/ws/config" --get metrics.telemetry 2>/dev/null) ]] ||
   fail 'telemetry off in Claude Code: metrics.telemetry written'
 rm "$HOME/.claude/settings.json"
-"$ws" config --global metrics.telemetry no
+out=$("$ws" config --global metrics.telemetry no 2>&1)
+grep -q 'claude-metrics-otel.service: not set up' <<<"$out" && ! grep -q -- '--user disable' "$sandbox/systemctl.log" ||
+  fail "metrics.telemetry false: a receiver never set up left alone ($out)"
 out=$("$ws" -C sim bootstrap 2>&1)
 [[ -e $HOME/.claude/settings.json ]] && fail "telemetry set up although metrics.telemetry is false ($out)"
 grep -q 'ok      off (metrics.telemetry is false)' <<<"$out" || fail "telemetry: off said ($out)"

@@ -13,6 +13,11 @@ Unreleased
 Added
 -----
 
+- ``ws config`` applies a key that changes something outside its file when it sets or unsets it, and prints what
+  changed (``--no-apply`` writes the file alone): ``ws config --global metrics.telemetry false`` takes ``ws``'s
+  OpenTelemetry variables out of ``~/.claude/settings.json`` and stops the receiver's user service, its data kept;
+  ``true`` sets both up at once. A step that cannot run (a settings file that is not a JSON object, or
+  Claude Code's own settings turning telemetry off for ``true``) puts the key back as it was. ``ws bootstrap`` sets telemetry up through the same step, so its warning now reads ``ws config:``.
 - A skill per document role in the ``ws`` plugin, ``ws:plan``, ``ws:report``, ``ws:handoff``, ``ws:issue`` and
   ``ws:pr``: each checks its role with ``ws document roles``, stops on its reason, writes with ``ws document write``
   and adds what the tool knows (the index row, the run script, the fork that takes a handoff); none holds a

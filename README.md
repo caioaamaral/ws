@@ -94,8 +94,9 @@ ws/bin/ws bootstrap https://github.com/<user>/ws-<instance>.git ~/ws
   the global config (`~/.config/ws/config`), the OpenTelemetry variables that send every API request to
   `claude-metrics`' receiver go into Claude Code's user settings (`~/.claude/settings.json`), each one said in yellow
   on stderr, a value already there kept; the receiver's systemd user service is linked and started; the key is then
-  `true`. The receiver keeps only the `ws` sessions' events. `ws config --global metrics.telemetry false` first turns
-  it off.
+  `true`. The receiver keeps only the `ws` sessions' events. `ws config --global metrics.telemetry false` takes them
+  out and stops the receiver, its data kept (before a first bootstrap, it keeps telemetry from being set up);
+  `true` sets it up at once.
 
 - **What is missing:** the commands `ws` needs or uses (`git`, `python3`, `claude`, `gh`, and a kind's own), listed
   with how to install them; `ws bootstrap` installs nothing outside `~/.local` but the receiver's user service.

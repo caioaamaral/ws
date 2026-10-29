@@ -97,6 +97,11 @@ bash, in `common.sh`):
   `$WS_HOME/*/*/`.
 - **The console:** library code logs through `logging` and returns data; only the CLI writes to the terminal, warnings
   in yellow and errors in red on a terminal unless `NO_COLOR` is set.
+- **A key applied:** a config key that changes something outside its file has one apply step, in `ws.apply`'s
+  table. `ws config` writes the key, runs the step on the value it now has and prints what changed; a step that
+  cannot run puts the file back as it was, and `--no-apply` writes the file alone. The one key so far is the global
+  `metrics.telemetry`, whose step writes the user's Claude Code settings and starts or stops the receiver's user
+  service (`ws.claude.settings`); `ws bootstrap` sets telemetry up through it.
 
 `ws document` is `ws.documents`. `write` reads the roles and templates through `ws.roles`, which follows the same
 lookup policy as `common.sh`'s helpers for the commands still in bash, and checks every kind with `mdquill kinds`
@@ -132,6 +137,7 @@ since Claude Code keys a project by the folder the session started in).
 | `briefs`, `requests`, `handoffs`, `inbox` | the brief the window reads; requests between sessions; handoffs asked from inside a session; the MCP server that pushes requests |
 | `entrypoints`, `fork`, `scope`, `cleanup` | setups and refreshes; fork and resume; goal, bounds, done and the handoff archived; rm and prune |
 | `listing`, `context`, `relocate`, `hooks`, `cli` | `list` and its JSON; `context`; a moved workspace followed; the hooks' texts; the command line |
+| `settings` | the OpenTelemetry variables in the user's settings and the receiver's user service, for `metrics.telemetry`'s apply step |
 
 ### The checks: ci/
 

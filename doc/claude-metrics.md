@@ -59,10 +59,12 @@ own records and the transcripts' copies are kept.
 
 **Turning telemetry off.** Telemetry is off for the machine when either says so: `metrics.telemetry = false` in
 `~/.config/ws/config` (`ws config --global metrics.telemetry false`), or `CLAUDE_CODE_ENABLE_TELEMETRY` set to `0`
-in `~/.claude/settings.json`. `ws bootstrap` then sets nothing up and says why. What an earlier setup made (the
-variables, the service) is to be taken away by `ws upgrade`, not built yet: it will take `ws`'s variables out of
-`~/.claude/settings.json` and stop and unlink the service (`systemctl --user disable --now`, then the link
-removed), keeping the recorded data. Until then, do both by hand. A workspace may also set `CLAUDE_CODE_ENABLE_TELEMETRY` to `0` in its own
+in `~/.claude/settings.json`. `ws bootstrap` then sets nothing up and says why. `ws config --global
+metrics.telemetry false` also takes away what an earlier setup made, at once: `ws`'s variables still holding
+`ws`'s values out of `~/.claude/settings.json` (a value you changed stays; one you had set yourself to the same
+value as `ws`'s goes too, since `ws` does not yet record what it added), and the service stopped and unlinked
+(`systemctl --user disable --now`), keeping the recorded data; it prints each change. `true` sets it all up again
+the same way; `--no-apply` writes the key alone. A workspace may also set `CLAUDE_CODE_ENABLE_TELEMETRY` to `0` in its own
 `.claude/settings.json`. Otherwise every session of the machine exports to `127.0.0.1:4318`, whether the receiver
 runs or not, and the receiver drops the events of sessions the `ws` plugin's hook did not mark (sessions outside
 the workspaces): it writes only the `ws` sessions' events.
