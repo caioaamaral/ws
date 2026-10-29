@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+Usage: ws activate [--root] [--dry-run] <workspace>
+       ws activate --print-wcd
+Starts an interactive bash that runs ~/.bashrc, then env.sh (if any), and exports WS_ACTIVE, WS_ROOT and
+WS_NAME (the caller's WS_* and AUTOPROJ_CURRENT_ROOT cleared first). It starts in the current folder (--root:
+in the workspace root) and defines the shell functions deactivate (leave the shell, like exit or Ctrl-D) and
+wcd [<workspace>] [<folder>] (cd to a workspace's root or a folder in it). The prompt gets "(<name>) " in front
+unless PS1 already shows WS_NAME or __ws_ps1. In an activated shell, `ws activate <other>` replaces that shell:
+shells do not nest. <workspace> is a name, or a path: the deepest workspace holding it, so `ws activate .` works
+from any folder inside one. --dry-run checks the workspace and says what it would do.
+--print-wcd prints the shell function wcd, for a shell that is not activated (your ~/.bashrc).
+
+--- stderr

@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+renderer       main: 0 changed, 1 not tracked; no commit yet
+                 ?? .ws/
+--- stderr

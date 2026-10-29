@@ -1,0 +1,21 @@
+exit 0
+--- stdout
+Usage: ws bootstrap [<url> [<path>]]
+Always starts with the machine, quick and idempotent: the links ~/.local/bin/ws and lint-markdown, lint-mermaid,
+render-mermaid, claude-metrics, the bash completion of ws and wcd, the built-in templates
+(~/.local/share/ws/templates, where ws reads them), and the commands ws needs or uses (git, python3, claude, gh),
+listed with how to install them.
+Then the target workspace: cloned first from <url> into <path> (default: ~/ws/<group>/<name>, or ~/ws/<name>, read
+from the clone's .ws/config; ~/ws itself for an instance), else -C, the active one or $CLAUDE_PROJECT_DIR; with
+none, the machine only. For it: clones the upstream it wraps ([source] url, branch, path) when missing; runs ws
+housekeeping (packages/, COLCON_IGNORE, isolated workspaces); prints the kind's build steps, to run by hand. On an
+instance, also every workspace it lists ([workspace "<name>"] path, url): cloned when missing, then prepared the
+same way, and the instance's links to their documents, reports and metrics made (ws.lib.links). Last, git's
+drivers for trackable files in every repository that holds one (mdtrack, mdtrailer), .ws/mdquill in mdquill's
+[lookup] dirs, and the settings every workspace holds (the allow rules). With a workspace, once per
+machine (metrics.telemetry unset in the global config): claude-metrics' telemetry, the OpenTelemetry variables added
+to Claude Code's user settings, said in yellow on stderr, and the receiver's systemd user service linked and
+started; `ws config --global metrics.telemetry false` before turns it off. ws bootstrap never commits, never
+pushes, and installs nothing outside ~/.local but that user service.
+--- stderr
+--- tree

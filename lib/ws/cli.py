@@ -4,8 +4,8 @@ Usage: ws [-C <workspace>] [-q|-v] <command> [args...]
 
 A shell has at most one active workspace (`ws activate <name>` opens a shell in it), and workspace commands act on
 it: the workspace named by -C (a name or a path, like git -C), else $WS_ACTIVE, else $CLAUDE_PROJECT_DIR when it
-holds .ws/config. A command written in Python (ws.commands) runs in this process; any other is the executable
-lib/ws/ws-<command>, run with WS_TOOL, WS_HOME, WS_TARGET (-C) and WS_COMMAND exported, as before the port.
+holds .ws/config. A command of ws.commands runs in this process; a name not there is looked up as an executable
+lib/ws/ws-<command> (the package ships none), run with WS_TOOL, WS_HOME, WS_TARGET (-C) and WS_COMMAND exported.
 """
 from __future__ import annotations
 
@@ -117,7 +117,8 @@ def parse_options(argv: list[str]) -> tuple[str | None, int, list[str]]:
 
 
 def run_script(context: Context, command: str, args: list[str], target_root: str | None) -> int:
-    """Run lib/ws/ws-<command> as before the port: a Python script in this process, any other with exec."""
+    """Run an executable lib/ws/ws-<command> (the package ships none): a Python script in this process, any other
+    with exec."""
     path = script(context, command)
     os.environ['WS_TOOL'] = str(context.tool)
     os.environ['WS_HOME'] = str(context.home)

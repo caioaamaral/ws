@@ -1,0 +1,12 @@
+exit 0
+--- stdout
+Usage: ws manifest list | available | add <name>... | remove <name>... | edit | sync [--check]
+.ws/manifest (git config format, one [package "<name>"] section with path = src/<path>) is the selection; packages/
+holds relative symlinks generated from it (packages/<name> -> ../src/<path>), like env.sh. add, remove and edit
+change the manifest, then sync; sync makes packages/ match it (links added, removed, broken ones reported);
+sync --check changes nothing and exits 1 when packages/ is out of date. A package is a folder under src/ with a
+package.xml (autoproj), or a .uproject or .uplugin (unreal-dev, plugins in src/<Project>/Plugins/<Plugin>); in a
+workspace of kind packages, also every folder directly under src/. packages/ gets a COLCON_IGNORE, except in kind
+packages. Acts on the active workspace, or -C <workspace>.
+
+--- stderr

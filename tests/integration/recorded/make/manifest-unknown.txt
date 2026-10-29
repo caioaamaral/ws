@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws manifest: unknown command 'frob' (list, available, add, remove, edit, sync)

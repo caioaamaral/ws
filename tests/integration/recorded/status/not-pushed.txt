@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+renderer       main: 1 changed, 0 not tracked; 2 not pushed to origin/main
+                  M .ws/config
+--- stderr

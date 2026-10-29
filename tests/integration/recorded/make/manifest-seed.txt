@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+ws manifest: .ws/manifest made from the 2 link(s) of packages/
+  sub                                  src/ros/sub
+  tool                                 src/tool
+--- stderr
+--- file ws/renderer/.ws/manifest
+[package "sub"]
+	path = src/ros/sub
+[package "tool"]
+	path = src/tool

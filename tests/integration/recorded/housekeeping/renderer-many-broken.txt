@@ -1,0 +1,56 @@
+exit 1
+--- stdout
+ws housekeeping: renderer (packages) at ~/ws/renderer, check only
+
+packages/ and .ws/manifest
+   draw: in the manifest, no link in packages/
+   old: a link in packages/, not in the manifest
+   fix: ws manifest sync
+
+the instance in Claude Code (claudeMdExcludes)
+   isolated, but the instance still loads
+   fix: ws housekeeping
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links to this workspace
+   the root's links are out of date for this workspace (3): ws -C hub-1 housekeeping
+
+closed requests (.ws/agents/requests/)
+   1 closed request(s) past 30 day(s) to delete (ws housekeeping deletes them)
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   issues/: 1 file(s) and no README.md index
+   plans/draw/other.md: in no index (plans/README.md or its folder's README.md)
+   fix: add the rows by hand (or drop the file)
+
+markdown links and anchors
+   README.md:3: missing file: docs/gone-0.md
+   README.md:4: missing file: docs/gone-1.md
+   README.md:5: missing file: docs/gone-2.md
+   README.md:6: missing file: docs/gone-3.md
+   README.md:7: missing file: docs/gone-4.md
+   README.md:8: missing file: docs/gone-5.md
+   README.md:9: missing file: docs/gone-6.md
+   README.md:10: missing file: docs/gone-7.md
+   README.md:11: missing file: docs/gone-8.md
+   README.md:12: missing file: docs/gone-9.md
+   README.md:13: missing file: docs/gone-10.md
+   README.md:14: missing file: docs/gone-11.md
+   README.md:15: missing file: docs/gone-12.md
+   README.md:16: missing file: docs/gone-13.md
+   README.md:17: missing file: docs/gone-14.md
+   ... 2 more
+   17 broken link(s) or anchor(s): fix them (lint-markdown <file>)
+
+PR drafts (prs/)
+   1 draft(s), PRs not looked up (--no-gh, or no gh)
+
+to look at
+   handoffs (delete one when its task is done):
+     .claude/handoffs/draw-next.md  (2026-10-20)
+
+ws housekeeping: 6 problem(s); run ws housekeeping to fix the mechanical ones
+--- stderr
+--- links

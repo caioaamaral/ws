@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+ws activate: <home>/ws/robots/robots-sim/env.sh is missing (bootstrap the workspace first)

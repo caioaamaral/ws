@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package new: 'Tool_C': a name is lowercase letters, digits and dashes, starting with a letter

@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+  ! packages/COLCON_IGNORE is missing
+  + nav -> ../src/nav
+ws manifest: packages/ is out of date (2 change(s)); run: ws manifest sync
+--- stderr

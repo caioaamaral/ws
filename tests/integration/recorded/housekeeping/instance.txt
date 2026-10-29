@@ -1,0 +1,51 @@
+exit 1
+--- stdout
+ws housekeeping: hub-1 (instance) at ~/ws
+
+packages/ and .ws/manifest
+   ok: no .ws/manifest and no package linked
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links (plans/, prs/, experiments/)
+   fixed: made experiments/renderer.draw -> ../renderer/repports/draw
+   fixed: made experiments/robots-sim.arm -> ../robots/robots-sim/repports/arm
+   fixed: made experiments/robots-sim.arm-run -> ../robots/robots-sim/repports/arm-run
+   fixed: made plans/renderer -> ../renderer/plans
+   fixed: made plans/robots/robots-sim -> ../../robots/robots-sim/plans
+   fixed: made prs/renderer -> ../renderer/prs
+   ok: 6 link(s) for 2 workspace(s), 6 made
+
+the topics' packages: lists, and their folders in the other workspaces' settings
+   robots/robots-sim/repports/arm-run: packages: renderer/draw: neither renderer/repports/draw/README.md nor renderer/repports/README.md links it
+   fixed: made renderer/.claude/settings.local.json: additionalDirectories (+robots/robots-sim/repports/arm-run)
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   ok: every file is listed
+
+markdown links and anchors
+   ok: no broken link or anchor (0 file(s), 0 problem(s))
+
+PR drafts (prs/)
+   ok: no drafts
+
+to look at
+
+ws housekeeping: 1 problem(s)
+--- stderr
+--- links
+experiments/renderer.draw -> ../renderer/repports/draw
+experiments/robots-sim.arm -> ../robots/robots-sim/repports/arm
+experiments/robots-sim.arm-run -> ../robots/robots-sim/repports/arm-run
+plans/renderer -> ../renderer/plans
+plans/robots/robots-sim -> ../../robots/robots-sim/plans
+prs/renderer -> ../renderer/prs
+--- file renderer/.claude/settings.local.json
+{
+  "permissions": {
+    "additionalDirectories": [
+      "<home>/ws/robots/robots-sim/repports/arm-run"
+    ]
+  }
+}

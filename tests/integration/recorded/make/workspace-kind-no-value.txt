@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: --kind needs a value

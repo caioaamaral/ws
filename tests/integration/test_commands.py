@@ -249,8 +249,8 @@ def describe_a_stale_ws_tool():
                                   capture_output=True, text=True)
             assert done.stdout == f'{TOOL}\n', script
 
-    def it_is_ignored_by_a_bash_command_run_directly(tmp_path):
-        done = subprocess.run([str(TOOL / 'lib' / 'ws' / 'ws-workspace'), '--help'],
+    def it_is_ignored_by_a_command_run_through_bin_ws(tmp_path):
+        done = subprocess.run([sys.executable, str(TOOL / 'bin' / 'ws'), 'workspace', '--help'],
                               env={'HOME': str(tmp_path), 'PATH': '/usr/bin:/bin',
                                    'WS_TOOL': str(tmp_path / 'deleted-sandbox')}, capture_output=True, text=True)
         assert done.returncode == 0 and 'No such file' not in done.stderr

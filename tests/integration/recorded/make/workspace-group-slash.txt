@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: the group is a flag now: ws workspace new n --group g ...

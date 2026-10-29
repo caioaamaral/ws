@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: 'Bad_Name': a name is lowercase letters, digits and dashes, starting with a letter

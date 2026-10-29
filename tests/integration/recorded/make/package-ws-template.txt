@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+ws package new: tool-c in ~/ws/renderer/src/tool-c (template ~/data/templates/package-ros)
+   create README.md
+   create package.xml
+   2 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+     + tool-c -> ../src/tool-c
+--- stderr
+--- dir ws/renderer/src/
+--- dir ws/renderer/src/tool-c/
+--- git ws/renderer/src/tool-c/.git ref: refs/heads/main
+--- file ws/renderer/src/tool-c/README.md
+# tool-c (packages)
+--- file ws/renderer/src/tool-c/package.xml
+<package><name>tool-c</name><description>TODO: one-line description.</description></package>

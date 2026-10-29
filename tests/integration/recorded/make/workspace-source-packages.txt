@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: --source is for the kinds autoproj and unreal-dev

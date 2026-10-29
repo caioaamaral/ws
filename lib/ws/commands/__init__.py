@@ -1,6 +1,7 @@
 """The commands written in Python: name -> (module, the summary `ws help` shows).
 
-A command not listed here is still the executable `lib/ws/ws-<name>`, run as it was before the port.
+Every command of the package is listed here; `ws.cli` still runs an executable `lib/ws/ws-<name>` for a name not
+listed, and the package ships none.
 """
 
 COMMANDS = {
@@ -14,4 +15,17 @@ COMMANDS = {
     'claude': ('ws.claude.cli', "manage the workspace's Claude Code sessions (entrypoints, forks, context)"),
     'document': ('ws.commands.document', 'place a new document as its role says, or move one with every link to it '
                                          'rewritten'),
+    'status': ('ws.commands.status', "what is not committed or not pushed in the workspace's repository; on the "
+                                     "instance, in every workspace's too"),
+    'activate': ('ws.commands.activate', 'open a shell in a workspace (its env.sh loaded, if it has one); from an '
+                                         'activated shell, replace it'),
+    'deactivate': ('ws.commands.deactivate', 'leave the activated shell (exit, Ctrl-D)'),
+    'bootstrap': ('ws.commands.bootstrap', 'make this machine and a workspace ready: ws, its completion and '
+                                           'templates, then the workspace (cloned first from a URL)'),
+    'manifest': ('ws.commands.manifest', 'choose the packages of the workspace (.ws/manifest); packages/ follows it'),
+    'package': ('ws.commands.package', "make a package in the workspace's src/: ws package new <name> "
+                                       '[--kind <kind>]'),
+    'workspace': ('ws.commands.workspace', 'make a workspace: ws workspace new <name> --kind <kind>'),
+    'housekeeping': ('ws.commands.housekeeping', "check the active workspace's layout; fix what is mechanical, list "
+                                                 'the rest'),
 }

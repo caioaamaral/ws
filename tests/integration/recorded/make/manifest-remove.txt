@@ -1,0 +1,19 @@
+exit 1
+--- stdout
+  ! gone: src/gone does not exist (broken)
+  + gone -> ../src/gone
+  ! real: packages/real is not a link; left alone
+  - old
+  - tool
+  - .dot
+--- stderr
+ws manifest: 'nope' is not in the manifest
+--- file ws/renderer/.ws/manifest
+# the packages
+[package "gone"]
+	path = src/gone
+[package "real"]
+	path = src/a
+--- dir ws/renderer/packages/
+--- link ws/renderer/packages/gone -> ../src/gone
+--- dir ws/renderer/packages/real/

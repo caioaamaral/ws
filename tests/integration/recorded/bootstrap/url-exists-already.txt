@@ -1,0 +1,24 @@
+exit 2
+--- stdout
+ws bootstrap: links
+  install ws, claude-metrics in ~/.local/bin (uv tool install --editable <tool>)
+  ok      ~/.local/share/bash-completion/completions/ws
+  ok      ~/.local/share/bash-completion/completions/wcd
+  ok      ~/.local/bin/lint-markdown
+  ok      ~/.local/bin/lint-mermaid
+  ok      ~/.local/bin/render-mermaid
+  note    ~/.local/bin is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)
+ws bootstrap: built-in templates
+  ok      ~/.local/share/ws/templates
+  clone   <sandbox>/remotes/ws-sim.git -> ~/ws/.bootstrap.XXXXXX/clone
+--- stderr
+ws bootstrap: ~/ws/grp/sim exists already (give a <path>)
+--- tree
+<home>/.local/bin/claude-metrics -> <tool>/bin/claude-metrics
+<home>/.local/bin/lint-markdown -> <tool>/scripts/linters/markdown.py
+<home>/.local/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+<home>/.local/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+<home>/.local/bin/ws -> <tool>/bin/ws
+<home>/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
+<home>/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
+<home>/.local/share/ws/templates: .lint-markdown instance package workspace

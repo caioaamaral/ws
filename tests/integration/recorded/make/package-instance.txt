@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package new: the instance has no packages of its own: ws -C <workspace> package new x

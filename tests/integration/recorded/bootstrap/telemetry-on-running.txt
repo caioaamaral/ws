@@ -1,0 +1,66 @@
+exit 0
+--- stdout
+ws bootstrap: links
+  install ws, claude-metrics in ~/.local/bin (uv tool install --editable <tool>)
+  ok      ~/.local/share/bash-completion/completions/ws
+  ok      ~/.local/share/bash-completion/completions/wcd
+  ok      ~/.local/bin/lint-markdown
+  ok      ~/.local/bin/lint-mermaid
+  ok      ~/.local/bin/render-mermaid
+  note    ~/.local/bin is not on PATH in this shell (Ubuntu's ~/.profile adds it at the next login)
+ws bootstrap: built-in templates
+  ok      ~/.local/share/ws/templates
+
+ws bootstrap: renderer (packages) at ~/ws/renderer
+  note    ws housekeeping reports what is left (ws -C renderer housekeeping):
+            ws housekeeping: renderer (packages) at ~/ws/renderer
+            packages/ and .ws/manifest
+            ! shadows: src/shadows does not exist (broken)
+            + shadows -> ../src/shadows
+            + lights -> ../src/lights
+            shadows: src/shadows does not exist (ws manifest remove shadows?)
+            fixed: ran ws manifest sync
+            the instance in Claude Code (claudeMdExcludes)
+            mdquill's lookup policy (.ws/mdquill/config)
+            the instance's links to this workspace
+            the root's links are out of date for this workspace (1): ws -C hub-1 housekeeping
+            kind indexes (issues/, prs/, plans/, docs/adr/)
+            markdown links and anchors
+            PR drafts (prs/)
+            to look at
+            ws housekeeping: 1 problem(s)
+  then, by hand: clone the packages into src/ (shadows), each its own repository
+
+ws bootstrap: trackable files and mdquill
+  ok      every repository holding *.trailer.md, and mdquill's [lookup] dirs
+
+ws bootstrap: workspace settings (Bash(ws claude:*))
+  add     ~/ws/.claude/settings.json: Bash(ws claude:*)
+  add     ~/ws/renderer/.claude/settings.json: Bash(ws claude:*)
+  add     ~/ws/robots/robots-sim/.claude/settings.json: Bash(ws claude:*)
+
+ws bootstrap: claude-metrics' telemetry (metrics.telemetry in ~/.config/ws/config)
+  ok      on, the receiver running
+
+ws bootstrap: not installed (install them, then run ws bootstrap again)
+  missing claude: curl -fsSL https://claude.ai/install.sh | bash
+  missing gh: sudo apt install gh, then: gh auth login
+--- stderr
+--- tree
+<home>/.local/bin/claude-metrics -> <tool>/bin/claude-metrics
+<home>/.local/bin/lint-markdown -> <tool>/scripts/linters/markdown.py
+<home>/.local/bin/lint-mermaid -> <tool>/scripts/linters/mermaid.sh
+<home>/.local/bin/render-mermaid -> <tool>/scripts/render/mermaid.sh
+<home>/.local/bin/ws -> <tool>/bin/ws
+<home>/.local/share/bash-completion/completions/wcd -> <tool>/lib/ws/completion.bash
+<home>/.local/share/bash-completion/completions/ws -> <tool>/lib/ws/completion.bash
+<home>/.local/share/ws/templates: .lint-markdown instance package workspace
+--- file ~/.claude/settings.json
+none
+--- file <sandbox>/systemctl.log
+--user is-active --quiet claude-metrics-otel.service
+--- file <sandbox>/uv.log
+tool install --quiet --editable <tool>
+--- file ~/.config/ws/config
+[metrics]
+	telemetry = yes

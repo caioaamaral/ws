@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws status: no active workspace (ws activate <name>, or ws -C <name> status ...)

@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+  tool                                 src/tool
+  a-b                                  src/a-b  (not linked: ws manifest sync)
+  gone                                 src/gone  (missing)
+  real                                 src/a  (not linked: ws manifest sync)
+--- stderr

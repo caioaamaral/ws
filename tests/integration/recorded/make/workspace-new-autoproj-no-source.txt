@@ -1,0 +1,34 @@
+exit 0
+--- stdout
+ws workspace new: bare (autoproj) in ~/ws/bare
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   create README.md
+   create docs-x/README.md
+   create docs/adr/README.md
+   create packages/COLCON_IGNORE
+   create scratchpads/COLCON_IGNORE
+   create bare.code-workspace
+   create a-b/
+   create a-b/c/
+   create archived/
+   10 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+   list   [workspace "bare"] in ~/ws/.ws/config: path = bare
+allow rules (Bash(ws claude:*)):
+ add     ~/ws/bare/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C bare bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/ws/bare remote add origin <url>
+  and list it: git config -f ~/ws/.ws/config workspace.bare.url <url>
+--- stderr
+--- file ws/bare/README.md
+# bare
+
+name bare, group bare, kind autoproj
+path ~/ws/bare
+buildconf <buildconf url> (main) in autoproj/
+home ..

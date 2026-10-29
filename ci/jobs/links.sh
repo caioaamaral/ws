@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The instance's links (lib/ws/links.py, run by ws housekeeping) on a scratch instance (never a real one), holding a
-# workspace with no group and two of a group: with no [link] section it makes no links; with the instance template's
+# The instance's links (lib/ws/lib/links.py, run by ws housekeeping) on a scratch instance (never a real one), holding
+# a workspace with no group and two of a group: with no [link] section it makes no links; with the instance template's
 # sections, --check reports the missing links and changes nothing; a run makes the document, report and metrics links
 # at each workspace's path, relative, only where the target exists, skips a section it cannot apply, links each
 # workspace's ci/ beside the instance's own jobs/ (a workspace at the path jobs, or below triggers while the instance
@@ -10,7 +10,7 @@
 # user's own entries kept.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
-[[ -f $WS_TOOL/lib/ws/links.py ]] || { echo "   missing $WS_TOOL/lib/ws/links.py"; exit 1; }
+[[ -f $WS_TOOL/lib/ws/lib/links.py ]] || { echo "   missing $WS_TOOL/lib/ws/lib/links.py"; exit 1; }
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
 sandbox=$(mktemp -d)
@@ -40,13 +40,13 @@ touch "$home/tools/repports/README.md"
 mkdir -p "$home/prs/tools"   # a real folder where a link goes: reported, left alone
 touch "$home/prs/tools/mine.md"
 mkdir -p "$home/tools/prs"
-# links.py reports its own crash and exits 0: every run's output is checked for it, so a negative grep cannot pass
-# on a crash
+# ws.lib.links reports its own crash as a problem: every run's output is checked for it, so a negative grep cannot
+# pass on a crash
 hk() {
   local out code
   out=$(env -i HOME="$sandbox" PATH=/usr/bin:/bin WS_HOME="$home" "$ws" -C "$1" housekeeping --no-gh "${@:2}" 2>&1)
   code=$?
-  grep 'lib/ws/links.py \(stopped\|failed\)' <<<"$out" >>"$sandbox/crashes"
+  grep 'lib/ws/lib/links.py \(stopped\|failed\)' <<<"$out" >>"$sandbox/crashes"
   printf '%s\n' "$out"
   return $code
 }

@@ -1,0 +1,11 @@
+exit 1
+--- stdout
+hub-1          main: no remote
+robots-sim     main: no remote
+renderer       not a git repository (git init -b main ~/ws/renderer)
+gone           missing at gone (ws -C hub-1 bootstrap clones it)
+my-long-workspace-name main: clean
+               not listed in the instance: git config -f ~/ws/.ws/config workspace.my-long-workspace-name.path my-long-workspace-name
+scratch        main: 0 changed, 1 not tracked; no commit yet
+               not listed in the instance: git config -f ~/ws/.ws/config workspace.scratch.path scratch
+--- stderr

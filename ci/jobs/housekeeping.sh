@@ -5,7 +5,7 @@
 # kind packages is neither asked for nor given a COLCON_IGNORE. A posted PR draft is found by its file name.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
-[[ -x $WS_TOOL/lib/ws/ws-housekeeping ]] || { echo "   missing $WS_TOOL/lib/ws/ws-housekeeping"; exit 1; }
+[[ -f $WS_TOOL/lib/ws/commands/housekeeping.py ]] || { echo "   missing $WS_TOOL/lib/ws/commands/housekeeping.py"; exit 1; }
 status=0
 fail() { echo "   FAIL: $*"; status=1; }
 sandbox=$(mktemp -d)

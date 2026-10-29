@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+Usage: ws status [--short]
+One line per repository: its branch, the files changed or not tracked yet, the commits not pushed (or "no remote",
+"no upstream"), and "clean" when there is nothing; the files follow, as git status --short shows them, unless
+--short. On the instance: its own repository, then each workspace it lists ([workspace "<name>"]), each one found
+under it that it does not list, and each one listed but missing. Only the workspaces' own repositories: the
+packages in src/ have theirs (git -C src/<package> status). Exits 1 when something is not committed or not pushed.
+--- stderr

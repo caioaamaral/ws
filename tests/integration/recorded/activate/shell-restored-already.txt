@@ -1,0 +1,78 @@
+exit 0
+--- stdout
+--- stderr
+--- shell
+bash --rcfile <home>/run/ws-activate.<random> -i
+--- rcfile
+rm -f -- <home>/run/ws-activate.<random>
+[ -f ~/.bashrc ] && . ~/.bashrc
+unset WS_ROOT WS_ACTIVE WS_NAME WS_TARGET WS_SHELL_ROOT AUTOPROJ_CURRENT_ROOT
+if [ -f <home>/ws/robots/robots-sim/env.sh ]; then
+  . <home>/ws/robots/robots-sim/env.sh >/dev/null || echo ws\ activate:\ sourcing\ <home>/ws/robots/robots-sim/env.sh\ failed >&2
+fi
+WS_ACTIVE=<home>/ws/robots/robots-sim WS_ROOT=<home>/ws/robots/robots-sim WS_NAME=robots-sim
+export WS_ACTIVE WS_ROOT WS_NAME
+# deactivate: leave this shell (the workspace's environment goes with it).
+deactivate() { exit "${1:-0}"; }
+# ws: activate replaces this shell (no nesting), deactivate leaves it; anything else is the ws command.
+ws() {
+  case "${1-}" in
+    activate)
+      case " $* " in *" -h "*|*" --help "*) <tool>/bin/ws "$@"; return ;; esac
+      <tool>/bin/ws activate --dry-run "${@:2}" >/dev/null || return
+      exec <tool>/bin/ws "$@" ;;
+    deactivate) exit 0 ;;
+    *) <tool>/bin/ws "$@" ;;
+  esac
+}
+# wcd [<workspace>] [<folder>]: cd to a workspace's root, or a folder in it; without a workspace, the active one.
+wcd() {
+  local root=
+  if [ $# -ge 2 ] || { [ $# -eq 1 ] && root=$(ws -C "$1" config workspace.root 2>/dev/null); }; then
+    [ -n "$root" ] || root=$(ws -C "$1" config workspace.root) || return
+    shift
+  elif [ -n "${WS_ACTIVE-}" ]; then
+    root=$WS_ACTIVE
+  else
+    echo "wcd: no active workspace; name one (see: ws ls)" >&2; return 2
+  fi
+  cd "$root${1:+/$1}"
+}
+case "${PS1-}" in *__ws_ps1*|*WS_NAME*) ;; *) PS1='(${WS_NAME}) '"${PS1-}" ;; esac
+true
+--- environment
+GIT_AUTHOR_DATE=2026-10-01T00:00:00Z
+GIT_AUTHOR_EMAIL=ci@example.com
+GIT_AUTHOR_NAME=ci
+GIT_COMMITTER_DATE=2026-10-01T00:00:00Z
+GIT_COMMITTER_EMAIL=ci@example.com
+GIT_COMMITTER_NAME=ci
+GIT_CONFIG_GLOBAL=/dev/null
+GIT_CONFIG_NOSYSTEM=1
+HOME=<home>
+LANG=C.UTF-8
+LEAKED=yes
+PATH=/leaked/bin:<fakebin>:/usr/bin:/bin
+SHLVL=3
+WS_BASE_ENV=<home>/run/ws-base-env.saved
+WS_HOME=<home>/ws
+WS_TOOL=<tool>
+XDG_RUNTIME_DIR=<home>/run
+--- base-env
+ws-base-env.saved (mode 600)
+GIT_AUTHOR_DATE=2026-10-01T00:00:00Z
+GIT_AUTHOR_EMAIL=ci@example.com
+GIT_AUTHOR_NAME=ci
+GIT_COMMITTER_DATE=2026-10-01T00:00:00Z
+GIT_COMMITTER_EMAIL=ci@example.com
+GIT_COMMITTER_NAME=ci
+GIT_CONFIG_GLOBAL=/dev/null
+GIT_CONFIG_NOSYSTEM=1
+HOME=<home>
+LANG=C.UTF-8
+MULTI=one\ntwo
+PATH=<fakebin>:/usr/bin:/bin
+SAVED=yes
+WS_HOME=<home>/ws
+WS_TOOL=/old/tool
+XDG_RUNTIME_DIR=<home>/run

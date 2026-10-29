@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+Usage: ws deactivate
+In a shell opened by `ws activate`, deactivate (or `ws deactivate`) is a shell function that leaves the shell; the
+workspace's environment goes with it. Run as a command (from a script, say), it cannot leave the caller's shell, so
+it only says so.
+--- stderr

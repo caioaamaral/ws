@@ -1,0 +1,22 @@
+exit 1
+--- stdout
+ws package new: bare-x in ~/ws/robots/robots-sim/src/bare-x (template ~/data/templates/package-bare)
+   create README.md
+   1 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+--- stderr
+ws manifest: no package 'bare-x' under src/
+--- dir ws/robots/robots-sim/
+--- dir ws/robots/robots-sim/.ws/
+--- file ws/robots/robots-sim/.ws/config
+[workspace]
+	name = robots-sim
+	kind = autoproj
+	group = robots
+--- dir ws/robots/robots-sim/packages/
+--- file ws/robots/robots-sim/packages/COLCON_IGNORE
+--- dir ws/robots/robots-sim/src/
+--- dir ws/robots/robots-sim/src/bare-x/
+--- git ws/robots/robots-sim/src/bare-x/.git ref: refs/heads/main
+--- file ws/robots/robots-sim/src/bare-x/README.md
+# bare-x

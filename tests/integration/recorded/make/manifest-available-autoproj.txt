@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+  cam                                  src/drivers/cam
+  lidar                                src/drivers/lidar
+* nav                                  src/nav
+* nav                                  src/tools/nav
+--- stderr

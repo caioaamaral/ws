@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package: unknown command 'make' (new)

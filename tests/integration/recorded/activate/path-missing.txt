@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws activate: no workspace './nowhere' holds that path (see: ws ls)

@@ -1,0 +1,69 @@
+exit 0
+--- stdout
+ws workspace new: fresh (packages) in ~/ws/team/fresh
+   create .claude/README.md
+   create .gitignore
+   create .ws/config
+   create .ws/manifest
+   skip   README.md (exists)
+   create docs-x/README.md
+   skip   docs/adr/README.md (exists)
+   create fresh.code-workspace
+   create a-b/
+   create a-b/c/
+   create archived/
+   create packages/
+   create scratchpads/
+   6 file(s) created, 2 skipped
+   git    a repository already
+   list   [workspace "fresh"] in ~/ws/.ws/config: path = team/fresh
+allow rules (Bash(ws claude:*)):
+ add     ~/ws/team/fresh/.claude/settings.json: Bash(ws claude:*)
+
+Then:
+  ws -C fresh bootstrap   # its upstream, links and VS Code file, the build steps to run
+  its remote, once it has one: git -C ~/ws/team/fresh remote add origin <url>
+  and list it: git config -f ~/ws/.ws/config workspace.fresh.url <url>
+--- stderr
+--- dir ws/team/fresh/
+--- dir ws/team/fresh/.claude/
+--- file ws/team/fresh/.claude/README.md
+# .claude of fresh
+--- file ws/team/fresh/.claude/settings.json
+{
+  "permissions": {
+    "allow": [
+      "Bash(ws claude:*)"
+    ]
+  }
+}
+--- git ws/team/fresh/.git ref: refs/heads/trunk
+--- file ws/team/fresh/.gitignore
+/*
+!/README.md
+--- dir ws/team/fresh/.ws/
+--- file ws/team/fresh/.ws/config
+[workspace]
+	name = fresh
+	kind = packages
+	group = team
+--- file ws/team/fresh/.ws/manifest
+# the packages
+--- file ws/team/fresh/README.md
+mine
+--- dir ws/team/fresh/a-b/
+--- dir ws/team/fresh/a-b/c/
+--- dir ws/team/fresh/archived/
+--- dir ws/team/fresh/docs/
+--- dir ws/team/fresh/docs/adr/
+--- file ws/team/fresh/docs/adr/README.md
+mine too
+--- dir ws/team/fresh/docs-x/
+--- file ws/team/fresh/docs-x/README.md
+x
+--- file ws/team/fresh/fresh.code-workspace
+{
+  "folders": [{"path": "packages"}]
+}
+--- dir ws/team/fresh/packages/
+--- dir ws/team/fresh/scratchpads/

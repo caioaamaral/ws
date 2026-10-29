@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package new: a workspace of kind autoproj has no package template: its buildconf lists the packages (or give --kind)

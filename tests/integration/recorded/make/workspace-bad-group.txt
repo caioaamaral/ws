@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws workspace new: 'G': a group is lowercase letters, digits and dashes

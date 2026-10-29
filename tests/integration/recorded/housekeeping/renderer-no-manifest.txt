@@ -1,0 +1,38 @@
+exit 1
+--- stdout
+ws housekeeping: renderer (packages) at ~/ws/renderer
+
+packages/ and .ws/manifest
+   no .ws/manifest, but packages/ holds links (ws manifest add <name>... records them)
+
+the instance in Claude Code (claudeMdExcludes)
+   fixed: wrote the instance in claudeMdExcludes (.claude/settings.local.json)
+
+mdquill's lookup policy (.ws/mdquill/config)
+   ok: mdquill is not installed: nothing to check
+
+the instance's links to this workspace
+   the root's links are out of date for this workspace (3): ws -C hub-1 housekeeping
+
+closed requests (.ws/agents/requests/)
+   fixed: 1 closed request(s) past 30 day(s) deleted
+
+kind indexes (issues/, prs/, plans/, docs/adr/)
+   issues/: 1 file(s) and no README.md index
+   plans/draw/other.md: in no index (plans/README.md or its folder's README.md)
+   fix: add the rows by hand (or drop the file)
+
+markdown links and anchors
+   README.md:4: missing file: docs/gone.md
+   1 broken link(s) or anchor(s): fix them (lint-markdown <file>)
+
+PR drafts (prs/)
+   1 draft(s), PRs not looked up (--no-gh, or no gh)
+
+to look at
+   handoffs (delete one when its task is done):
+     .claude/handoffs/draw-next.md  (2026-10-20)
+
+ws housekeeping: 4 problem(s)
+--- stderr
+--- links

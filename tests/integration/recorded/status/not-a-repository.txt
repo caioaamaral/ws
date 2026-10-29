@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+renderer       not a git repository (git init -b main ~/ws/renderer)
+--- stderr

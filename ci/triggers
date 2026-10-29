@@ -28,16 +28,20 @@ ci/*                        self
 ~ws/pyproject.toml          unit integration scripts bootstrap
 ~ws/ci/lib/specs.sh         unit integration
 ~ws/lib/ws/common.sh        workspace package bootstrap status housekeeping relocate templates claude-metrics
-~ws/lib/ws/ws-housekeeping  housekeeping bootstrap links
-~ws/lib/ws/links.py         links housekeeping bootstrap
+~ws/lib/ws/commands/housekeeping.py housekeeping bootstrap links
+~ws/lib/ws/lib/links.py     links housekeeping bootstrap
 ~ws/lib/ws/claude/*         relocate housekeeping document
-~ws/lib/ws/ws-workspace     workspace templates
-~ws/lib/ws/ws-package       package
-~ws/lib/ws/ws-bootstrap     bootstrap scripts templates
-~ws/lib/ws/ws-status        status
-~ws/lib/ws/ws-manifest      package
+~ws/lib/ws/claude/settings.py settings housekeeping workspace bootstrap
+~ws/lib/ws/commands/workspace.py workspace templates
+~ws/lib/ws/commands/package.py package
+~ws/lib/ws/commands/bootstrap.py bootstrap scripts templates
+~ws/lib/ws/commands/status.py status
+~ws/lib/ws/commands/manifest.py package housekeeping
+~ws/lib/ws/commands/@(activate|deactivate).py cli completion
+~ws/lib/ws/shell/*          cli completion
+~ws/lib/ws/lib/collate.py   workspace package templates
 ~ws/lib/ws/documents/*      document bootstrap
-~ws/lib/ws/@(roles|config|workspace).py document
+~ws/lib/ws/@(roles|config|workspace).py document workspace package templates bootstrap
 ~ws/lib/ws/commands/document.py document bootstrap
 ~ws/lib/ws/@(apply.py|claude/settings.py|commands/config.py) bootstrap
 ~ws/templates/*             workspace package bootstrap templates links

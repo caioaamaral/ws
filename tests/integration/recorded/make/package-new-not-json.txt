@@ -1,0 +1,25 @@
+exit 0
+--- stdout
+ws package new: tool-a in ~/ws/renderer/src/tool-a (template ~/data/templates/package)
+   create .gitignore
+   create CHANGELOG.rst
+   create README.md
+   create Upper.md
+   create bin/run.sh
+   create blocks.md
+   create docs-extra/notes.md
+   create docs/adr/README.md
+   create noeol.txt
+   create tool-a.txt
+   create empty/
+   create ros/
+   10 file(s) created, 0 skipped
+   git    init (branch main, nothing committed)
+     + tool-a -> ../src/tool-a
+   note   add src/tool-a to renderer.code-workspace by hand (not plain JSON)
+--- stderr
+--- file ws/renderer/renderer.code-workspace
+{
+  // a comment
+  "folders": []
+}

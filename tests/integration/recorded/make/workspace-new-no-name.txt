@@ -1,0 +1,16 @@
+exit 2
+--- stdout
+--- stderr
+Usage: ws workspace new <name> --kind autoproj|unreal-dev|packages|instance [--group <group>] [--path <dir>]
+                        [--source <url> [--branch <b>] [--source-path <dir>]] [--url <repository url>]
+                        [--no-plugins] [--dry-run]
+Makes a workspace where none exists: copies the template (workspace/, or instance/ for --kind instance: the
+instance's, else the built-in one ws bootstrap installs; WS_TEMPLATE names another) into ~/ws/<group>/<name>, or
+~/ws/<name> without a group, or <dir>, filling its placeholders and never overwriting a file; makes it a git
+repository (nothing committed), its .gitignore tracking what is workspace-only; lists it in the instance's .ws/config
+([workspace "<name>"] path, and url with --url); installs the ws marketplace and its plugins at project scope and
+adds the settings every workspace holds (the allow rules). --source names the upstream a workspace wraps (an
+autoproj or unreal-dev buildconf), written to [source] for ws bootstrap to clone: into autoproj/ (autoproj), or the
+folder named after the URL (unreal-dev); --branch defaults to main. A name is lowercase letters, digits and dashes, a
+letter first, and must be new to the instance. --kind instance makes a new instance (default path: WS_HOME, when it
+is not one yet). Then: ws -C <name> bootstrap.

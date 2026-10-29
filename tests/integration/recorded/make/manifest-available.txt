@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+  Proj                                 src/Proj
+  Beta                                 src/Proj/Plugins/Beta
+  Zeta                                 src/Zeta
+  a                                    src/a
+* a-b                                  src/a-b
+  deep                                 src/deep
+  2                                    src/deep/1/2
+  game                                 src/game
+  ros                                  src/ros
+  sub                                  src/ros/sub
+* tool                                 src/tool
+  web                                  src/web
+--- stderr

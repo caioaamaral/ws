@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws activate: no workspace 'nope' (see: ws ls)

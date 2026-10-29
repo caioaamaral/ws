@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+ws package new: ~/ws/renderer/src/tool exists already

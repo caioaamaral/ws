@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+Usage: ws housekeeping [--check] [--no-gh]
+Checks: packages/ against .ws/manifest, markdown links and anchors, the kind indexes (issues/, prs/, plans/,
+docs/adr/) list every file, COLCON_IGNORE in the workspace folders (kinds autoproj and unreal-dev; packages has no colcon),
+env.sh newer than the buildconf (autoproj), PR drafts whose PR is posted (gh), the instance's files left out of an
+isolated workspace's sessions (claudeMdExcludes), mdquill's [lookup] root and order in .ws/mdquill/config, the
+instance's links to every workspace's documents, reports and metrics with the topics' packages: lists (ws.lib.links;
+in a workspace, only whether the root is behind), the closed requests past the kept days, and lists the handoffs,
+the entrypoints waiting for a refresh and the stale sessions. Without --check it runs `ws manifest sync`, creates the
+missing COLCON_IGNORE files, writes claudeMdExcludes and the lookup lines, makes the missing links and deletes the old
+closed requests; the rest is reported with the command that fixes it. --check changes nothing and exits 1 when
+something is wrong. --no-gh skips the PR lookups.
+
+--- stderr
+--- links
