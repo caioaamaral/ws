@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Tasks (`ws task`, ADR 0003) through bin/ws in a sandbox workspace: a task and its gates, subtasks proposed and
+# approved, a lead and two forks started with `ws claude fork --task` (a fake claude), a fork proposing a subtask, the
+# user's answer reaching the lead as a request, the JSON of `show`, `list` and `inbox list`, the start hook writing
+# WS_TASK and WS_SUBTASK, and a task fork's brief refusing a question that is not --side. Each command's cases are
+# specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+set -uo pipefail
+ws=$WS_TOOL/bin/ws
+[[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
+sandbox=$(mktemp -d)
+trap 'rm -rf "$sandbox"' EXIT
+mkdir -p "$sandbox/home/.claude" "$sandbox/w/.claude" "$sandbox/bin" "$sandbox/state"
+cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
+mkdir -p "$sandbox/w/.ws" && git config -f "$sandbox/w/.ws/config" workspace.name robots-sim
+git config -f "$sandbox/w/.ws/config" claude.channel false
+# Every input ws resolves a workspace from points at the sandbox; never at a real workspace.
+export HOME=$sandbox/home WS_HOME=$sandbox PATH=$sandbox/bin:$PATH XDG_STATE_HOME=$sandbox/state \
+  WS_TARGET=$sandbox/w WS_ACTIVE=$sandbox/w WS_ROOT=$sandbox/w
+unset CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID CLAUDE_ENV_FILE WS_TASK WS_SUBTASK
+cd "$sandbox/w" || exit 1
+echo '{"entrypoints": {"robots-sim": {"id": "e-1", "scope": "workspace"}}, "forks": {}}' >.claude/sessions.json
+
+status=0
+fail() { echo "   FAIL: $*"; status=1; }
+mt() { python3 "$ws" task "$@"; }
+jq_() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+fork_id() { python3 -c 'import json,sys; print(next(i for i,f in json.load(open(".claude/sessions.json"))["forks"].items() if f["name"]==sys.argv[1]))' "$1"; }
+
+# --- the task and its first gates
+mt new bridge --package renderer --goal 'Bring the lidar in' --accept 'points drawn' >/dev/null || fail 'new'
+[[ -f tasks/renderer/bridge/task.md ]] || fail 'new writes tasks/<package>/<name>/task.md'
+mt new bridge --package renderer --goal 'again' >/dev/null 2>&1 && fail 'new refuses a task that exists'
+mt inbox add bridge --type gate --gate G0 --title 'the spec' >/dev/null || fail 'inbox add G0'
+out=$(mt inbox approve bridge i1 2>&1) || fail 'inbox approve G0'
+grep -q 'no lead' <<<"$out" || fail "approve without a lead says so ($out)"
+[[ $(mt show bridge --json | jq_ 'd["task"]["status"]') == active ]] || fail 'G0 makes the task active'
+
+# --- the lead, the split, two forks
+python3 "$ws" claude fork robots-sim lead --task bridge --lead >/dev/null || fail 'fork --lead'
+lead=$(fork_id robots-sim:lead)
+[[ $(mt show bridge --json | jq_ 'd["task"]["lead"]') == robots-sim:lead ]] || fail 'fork --lead sets lead in task.md'
+CLAUDE_CODE_SESSION_ID=$lead mt subtask propose bridge --title 'Read it' --why device --paths 'src/driver/**' >/dev/null
+CLAUDE_CODE_SESSION_ID=$lead mt subtask propose bridge --title 'Draw it' --why view --paths 'src/view/**' >/dev/null
+CLAUDE_CODE_SESSION_ID=$lead mt inbox add bridge --type gate --gate G1 --title split --refs s1 s2 >/dev/null || fail 'G1'
+python3 "$ws" claude fork robots-sim early --task bridge --subtask s1 >/dev/null 2>&1 && fail 'fork refuses a proposed subtask'
+mt inbox approve bridge i4 | grep -q 'request' || fail 'approving G1 sends the lead a request'
+ls .ws/agents/requests/robots-sim--lead/*.md >/dev/null 2>&1 || fail "the lead's request file"
+out=$(python3 "$ws" claude fork robots-sim driver --task bridge --subtask s1) || fail 'fork --subtask s1'
+grep -q 'WS_TASK\|fake claude' <<<"$out" || fail "fork starts claude ($out)"
+python3 "$ws" claude fork robots-sim view --task bridge --subtask s2 >/dev/null || fail 'fork --subtask s2'
+driver=$(fork_id robots-sim:driver)
+[[ $(python3 -c 'import json; f=json.load(open(".claude/sessions.json"))["forks"]; print([v["paths"] for v in f.values() if v["name"]=="robots-sim:driver"][0])') \
+  == "['src/driver/**', 'tasks/renderer/bridge/subtasks/s1.md']" ]] || fail "the subtask's paths are the fork's bounds"
+
+# --- a fork proposes, the user approves
+out=$(CLAUDE_CODE_SESSION_ID=$driver mt subtask propose bridge --title 'A point type' --why shared --json)
+[[ $(jq_ 'd["parent"]' <<<"$out") == s1 ]] || fail "a fork's proposal grows from its subtask ($out)"
+item=$(jq_ 'd["item"]' <<<"$out")
+[[ $(mt inbox list --json | jq_ '[i["id"] for i in d["items"]]') == "['$item']" ]] || fail 'inbox list has the proposal'
+mt inbox approve bridge "$item" --note 'keep it small' >/dev/null || fail 'approve the proposal'
+shown=$(mt show bridge --json)
+[[ $(jq_ '[(s["id"], s["status"], s["fork"]) for s in d["subtasks"]]' <<<"$shown") == \
+   "[('s1', 'active', 'robots-sim:driver'), ('s2', 'active', 'robots-sim:view'), ('s3', 'active', None)]" ]] \
+  || fail "show: three subtasks, the forks named ($(jq_ 'd["subtasks"]' <<<"$shown"))"
+[[ $(mt list --json | jq_ 'd["tasks"][0]["next_gate"]') == G2 ]] || fail 'list: the next gate'
+[[ $(python3 "$ws" claude list --json | jq_ '[f.get("subtask") for f in d["workspaces"][0]["entrypoints"][0]["forks"]]' | tr -d "'" ) \
+   == *s1* ]] || fail 'claude list --json shows the subtask'
+
+# --- the start hook and the brief
+env_file=$sandbox/env
+echo "{\"session_id\": \"$driver\", \"hook_event_name\": \"SessionStart\"}" |
+  CLAUDE_ENV_FILE=$env_file python3 "$ws" claude peers --hook | grep -q 'You work on the task' || fail 'the start context'
+grep -qx 'export WS_TASK=renderer/bridge' "$env_file" && grep -qx 'export WS_SUBTASK=s1' "$env_file" \
+  || fail "the start hook writes WS_TASK and WS_SUBTASK ($(cat "$env_file" 2>/dev/null))"
+CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Which type?' >/dev/null 2>&1 \
+  && fail 'a task fork asks a blocking question in the inbox, not its brief'
+CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Off topic?' --side >/dev/null || fail 'a side question'
+
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, show/list/inbox JSON, the hook'
+exit $status

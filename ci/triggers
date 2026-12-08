@@ -31,6 +31,8 @@ ci/*                        self
 ~ws/lib/ws/commands/housekeeping.py housekeeping bootstrap links
 ~ws/lib/ws/lib/links.py     links housekeeping bootstrap
 ~ws/lib/ws/claude/*         relocate housekeeping document
+~ws/lib/ws/task/*           task
+~ws/lib/ws/claude/@(fork|hooks|peers|briefs|requests|listing|handoffs).py task
 ~ws/lib/ws/claude/settings.py settings housekeeping workspace bootstrap
 ~ws/lib/ws/commands/workspace.py workspace templates
 ~ws/lib/ws/commands/package.py package
