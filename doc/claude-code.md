@@ -321,9 +321,12 @@ Without a lead, the answer says so on stderr and still succeeds.
 | `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. |
 | `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal` or `decision-batch` (its decisions in `--refs`). |
 | `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first. |
-| `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]...` | Approves an item, once. |
-| `ws task inbox changes <task> i<N> --note "<n>"` | Asks for changes; a new item supersedes it. |
-| `ws task inbox park <task> i<N> [--note "<n>"]` | Sets it aside. |
+| `ws task inbox diff <task> i<N> [--json]` | The item's `range` as hunks, each line with its numbers in the old and the new file ([the review page](#the-review-page)); exit 1 "no diff" without a range. |
+| `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]... [--comment "<file>:<n>=<text>"]... [--from-ask <n>=a<N>]...` | Approves an item, once, with the review's comments. |
+| `ws task inbox changes <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Asks for changes, with a note, comments or both; a new item supersedes it. |
+| `ws task inbox park <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Sets it aside. |
+| `ws task ask <task> i<N> [--line <file>:<n> \| --file <file>] "<question>" [--json]` | A read-only question on the item's diff, answered by the explainer; kept in `inbox/i<N>/asks/a<N>.md`, sent to no session. |
+| `ws task asks <task> [i<N>] [--json]` | The asks of the task, or of one item, oldest first. |
 
 `<task>` is `<package>/<name>`, or `<name>` alone when it is unique in the workspace; `ws -C <workspace> task ...`
 reaches another one. Every command takes `--json`: a read prints the shapes of [Tasks as JSON](#tasks-as-json), a
@@ -384,6 +387,37 @@ subtask's paths; without either, the notes alone count. A passing run is kept ag
 diff) of the repositories the paths lie in, and not repeated while it holds. After three blocks in a row
 (`WS_TASK_STOP_BLOCKS`), the next stop goes through and the user is told what is missing; `WS_TASK_STOP=off` turns it
 off, `WS_TASK_TEST_TIMEOUT` (600 s) bounds a run.
+
+#### The review page
+
+The window's review page of an inbox item with a `range` shows its diff (`ws task inbox diff`) with two things on
+every line: a review comment and a read-only question. They are two channels, kept apart
+([ADR 0003](adr/0003-task-layer.md), D10). A line is named `<file>:<n>`, `<n>` its number in the new file; a removed
+line `<file>:-<n>`, its number in the old file; a whole file `<file>` alone.
+
+**Review comments** reach the lead, and through it the worker, only when the user answers the item: each
+`--comment "<file>:<n>=<text>"` of `approve`, `changes` or `park` is kept in the item's front matter (`comments`, one
+line of JSON), and the request to the lead lists them, one per line, as `<file>:<n>: <text>`. `changes` needs a note
+or a comment. A comment the user turned from an ask names it (`--from-ask <comment n>=a<N>`, the comments counted
+from 1); the request then quotes the ask's question, the user's own words, never its answer.
+
+**Asks** go to the explainer, the plugin's subagent `ws:explainer` (`plugins/ws/agents/explainer.md`: tools Read, Grep
+and Glob, model sonnet), which explains what the code does and why, citing `file:line`, and never says what to change.
+`ws task ask` takes the next `a<N>` in `inbox/<item>/asks/` with `O_EXCL`, writes the question `pending`, runs
+`claude -p --agent ws:explainer --tools Read,Grep,Glob --no-session-persistence` from the workspace root without
+holding the task's lock, and writes the answer (`answered`) or the reason (`failed`, then exit 1, the ask still
+printed). The explainer gets the item's range, the hunk around the line (the file's hunks, or the list of files),
+`task.md`, the subtask files the item refers to without their handoff notes, and `contracts/`: never a transcript, a
+handoff or another ask. It runs with `WS_EXPLAINER=1` and `WS_ASK_FILE` set and without `WS_TASK`, `WS_SUBTASK` or the
+calling session's id; `WS_EXPLAINER_CLAUDE` replaces the `claude` command (the tests use a stub) and `WS_ASK_TIMEOUT`
+its 300 s. An ask sends no request and changes no other file.
+
+**The asks stay out of the task's forks:** `ws task ask` and `asks` refuse a fork on the task (`WS_TASK` set, or a
+task in its registry entry) and its subagents; `show` and `inbox list` give it its items with `asks` empty; its start
+context never holds one. The guard refuses its Read, Grep and Glob of an `asks/` folder and its shell commands naming
+`/asks/` or `ws task ask|asks` (best effort: a search of a wider folder still finds them). The explainer's own hook,
+`explainer-guard.py`, refuses it every tool but Read, Grep and Glob, and those on other asks, `.ws/agents/` and
+transcripts.
 
 ## Daily workflow
 
@@ -503,7 +537,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; the subagent `ws:reviewer`; and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
@@ -539,7 +573,8 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
 | `PreToolUse` (Bash) | `ws/hooks/reviewer-bash.py` | In the subagent `ws:reviewer` only (the event's `agent_type`), refuses every command but builds, tests, reading and `ws task review add` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-reviewer-bash.sh` checks it. |
-| `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-guard.sh` checks it. |
+| `PreToolUse` (every tool) | `ws/hooks/explainer-guard.py` | For the explainer only (`agent_type` `ws:explainer`, or `WS_EXPLAINER` set), refuses every tool but Read, Grep and Glob, and those on other asks, `.ws/agents/` and transcripts ([the review page](#the-review-page)). `ws/hooks/test-explainer-guard.sh` checks it. |
+| `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep, Glob) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)), and any reading of the asks ([the review page](#the-review-page)). `ws/hooks/test-task-guard.sh` checks it. |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 | `Stop` | `ws/hooks/task-stop.py` | In a fork on a subtask, blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
@@ -764,7 +799,10 @@ plus `acceptance` and `body`:
   "review": {"id": "r3", "verdict": "pass", "findings": [], "criteria": []},
   "diff": {"repo": "/home/me/ws/robots/robots-sim/src/driver", "range": "abc123..def456",
            "files": [{"file": "driver/points.cpp", "added": 52, "removed": 6}]},
-  "vetoed": []
+  "vetoed": [],
+  "comments": [{"file": "driver/points.cpp", "line": 55, "side": "new", "text": "Clamp before publishing.",
+                "from_ask": "a2"}],
+  "asks": ["<ask>, oldest first"]
 }
 ```
 
@@ -775,6 +813,54 @@ plus `acceptance` and `body`:
 - `review`: the first review among `evidence`, or `null`. `diff`: from the item's `range` front matter field
   (`<repo path>@<base>..<head>`, the path relative to the workspace or absolute, set with `inbox add --range`), by
   `git diff --numstat`, or `null`. `vetoed`: the decisions a `decision-batch` approval vetoed.
+- `comments`: the review's comments of the answer, `side` `new` or `old` (a removed line), `line` `null` for a whole
+  file, `from_ask` the ask it was turned from or `null`. `asks`: its asks, as `ws task asks` gives them; empty for a
+  fork on the task.
+
+**The diff:** `ws task inbox diff <task> <item> --json` prints the item's `range` as hunks:
+
+```json
+{
+  "version": 1, "task": "renderer/lidar-bridge", "item": "i7",
+  "repo": "/home/me/ws/robots/robots-sim/src/driver", "range": "abc123..def456",
+  "files": [
+    {"file": "driver/points.cpp", "old_file": null, "status": "modified", "added": 52, "removed": 6,
+     "binary": false,
+     "hunks": [
+       {"header": "@@ -40,6 +40,12 @@ void Reader::spin()",
+        "lines": [
+          {"sign": " ", "old": 40, "new": 40, "text": "  auto scan = take();"},
+          {"sign": "-", "old": 41, "new": null, "text": "  publish(scan);"},
+          {"sign": "+", "old": null, "new": 41, "text": "  if (scan.valid) publish(scan);"}
+        ]}
+     ]}
+  ]
+}
+```
+
+- `status`: `added`, `modified`, `deleted` or `renamed` (`old_file` set); a binary file has `binary: true`, no hunks
+  and `added` and `removed` `null`.
+
+**An ask**, in `ws task asks --json` (`{"version": 1, "asks": [<ask>...]}`, oldest first), in an item's `asks`, and
+printed by `ws task ask --json` with `"version": 1`:
+
+```json
+{
+  "id": "a2", "task": "renderer/lidar-bridge", "item": "i7",
+  "file": "driver/points.cpp", "line": 55, "side": "new",
+  "question": "Why is the covariance copied without its frame?",
+  "answer": "Line 55 copies ...; the frame is set at line 61 (driver/points.cpp:61).",
+  "status": "answered", "error": null,
+  "created": "2026-12-08T10:00:00Z", "answered": "2026-12-08T10:00:21Z",
+  "repeats": ["i3/a1"],
+  "path": ".../inbox/i7/asks/a2.md"
+}
+```
+
+- `status`: `pending`, `answered` or `failed` (`error` the reason). `file`, `line` and `side` are `null` for a question
+  on the whole item; `line` is `null` for one on a whole file.
+- `repeats`: the asks of the task's other items with the same question, compared lower case without punctuation or
+  spaces at the ends: a question asked on several reviews says the handoff or the docs miss something.
 
 **The inbox:** `ws task inbox list --json` prints `{"version": 1, "items": [<item>...]}`, the open items of the
 workspace's tasks (every workspace's with `--all`), sorted gates first (G0 to G3), then by `blocked_count`, largest
@@ -782,7 +868,9 @@ first, then oldest first.
 
 **Writes:** each prints one line and exits 0, or prints the reason on stderr and exits 1 (2 for a wrong use); with
 `--json` it prints the object it wrote, with `"version": 1` (a task, a subtask, a decision, an item). The window
-answers with `ws -C <workspace_root> task inbox approve|changes|park <task> <item> [--note "<n>"] [--veto d<N>]...`.
+answers with `ws -C <workspace_root> task inbox approve|changes|park <task> <item> [--note "<n>"] [--veto d<N>]...
+[--comment "<file>:<n>=<text>"]... [--from-ask <n>=a<N>]...`, and asks with `ws -C <workspace_root> task ask <task>
+<item> [--line <file>:<n> | --file <file>] "<question>" --json`.
 
 ### Events for claude-metrics
 

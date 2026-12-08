@@ -184,9 +184,12 @@ ws task decision add <task> --title "<t>" [--subtask s<N>]  the lead's reversibl
 ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...]
                   [--evidence <path>...] [--supersedes i<N>]
 ws task inbox list [--all] [--json]              open items of every task, sorted by what they block
-ws task inbox approve <task> <i<N>> [--note "<n>"] [--veto d<N>]...
-ws task inbox changes <task> <i<N>> --note "<n>"
-ws task inbox park <task> <i<N>> [--note "<n>"]
+ws task inbox diff <task> <i<N>> [--json]       the item's range as hunks (D10)
+ws task inbox approve <task> <i<N>> [--note "<n>"] [--veto d<N>]... [--comment "<file>:<n>=<text>"]...
+ws task inbox changes <task> <i<N>> --note "<n>" | --comment "<file>:<n>=<text>"...
+ws task inbox park <task> <i<N>> [--note "<n>"] [--comment ...]...
+ws task ask <task> <i<N>> [--line <file>:<n> | --file <file>] "<question>"   a read-only question (D10)
+ws task asks <task> [<i<N>>] [--json]
 ws claude fork <entrypoint> <topic> --task <task> [--subtask s<N>] [--lead]
 ```
 
@@ -234,6 +237,49 @@ file and the open inbox items that name it in `blocks` or `refs`, or that it rai
 it would have to join every event to `sessions.json`. The environment file is the way Claude Code gives a variable
 to every later command of the session.
 
+### D10: The review page's asks MUST stay apart from the review
+
+The window's review page shows an item's diff (`ws task inbox diff`) and offers two things on every line: a
+**review comment** and a read-only **ask**. A comment goes to the lead, and through it the worker, only with the
+user's answer (`approve`, `changes` or `park --comment "<file>:<n>=<text>"`), kept in the item's front matter and
+listed in the request as `<file>:<n>: <text>`. An ask goes to the **explainer**, a subagent `ws:explainer` with the
+tools Read, Grep and Glob only, and its answer stays in `inbox/<item>/asks/a<N>.md`:
+
+```yaml
+---
+kind: ask
+id: a2
+task: renderer/lidar-bridge
+item: i7
+file: driver/points.cpp                # null for the whole item
+line: 55                               # null for a whole file
+side: new                              # old for a removed line
+question: Why is the covariance copied without its frame?
+status: answered                       # pending | answered | failed
+error: null
+created: 2026-12-08T10:00:00Z
+answered: 2026-12-08T10:00:21Z
+---
+## Answer
+
+Line 55 copies ...; the frame is set at line 61 (driver/points.cpp:61).
+```
+
+Nothing of an ask reaches the lead or a worker: `ws task ask` sends no request, `ws task ask|asks` refuse a fork on
+the task, `show` and `inbox list` give a fork its items without their asks, its start context holds none, and the
+guard refuses its Read, Grep and Glob of `asks/` and its shell commands naming them. The explainer gets the diff
+range, the hunk around the line, `task.md`, the subtask files the item refers to and `contracts/`, never a
+transcript, a handoff or another ask, and a hook refuses it every other tool. When the user turns an ask into a
+comment (`--from-ask <comment n>=a<N>`), the request quotes the ask's question, the user's own words, never its
+answer. An ask's `repeats` lists the same question asked on the task's other items.
+
+**Rationale:** a question is not a request for a change. If the lead saw the user's questions, it would read each
+as a hint of what to fix and act on it, and the worker would get a change nobody asked for; if it saw the
+explainer's answers, a model's reading of the code would steer the work as if the user had said it. What reaches
+the lead is only what the user chose to send, in their own words. The explainer only reads and cites, so an answer
+can be checked line by line, and it is not the reviewer: it does not judge the diff against the criteria. A question
+asked on several reviews is a gap in the handoff or the docs, which `repeats` shows.
+
 ## Considered options
 
 - **`.ws/tasks/<name>/`, by ADR 0002:** a task in the tool's data folder; set aside because tasks are documents people
@@ -245,6 +291,9 @@ to every later command of the session.
   write the same file, and a merge of the workspace's repository would conflict.
 - **Briefs as a view onto the inbox:** keep brief questions, and show inbox items in the brief form too; set aside
   because two places to ask would stay, and the same decision could be asked in both (D5).
+- **Asks answered by the lead:** the review page's questions sent to the lead, which knows the plan; set aside
+  because the lead would take each question for a change to make, and the user's questions would steer the work
+  without being a decision (D10).
 - **Subagents as workers:** the lead spawns its workers as subagents; set aside because a subagent cannot spawn
   another one, cannot be resumed by the user, and has no terminal of its own: workers stay forks.
 
@@ -258,6 +307,8 @@ to every later command of the session.
   `--json` commands and writing only through `ws task`.
 - **The lead and the reviewer** (a skill `ws:lead`, a subagent `reviewer`, the write-ownership and stop hooks) come
   after this record, in their own changes.
+- **The review page** (D10): `ws task inbox diff`, comments on the answers, `ws task ask|asks`, the subagent
+  `explainer` and its hook `explainer-guard.py`; the guard also refuses a task fork any reading of the asks.
 - **Harder:** a task is one more kind of document to keep; `ws housekeeping` must check that every subtask's `fork`
   exists and every open item's `refs` resolve.
 
