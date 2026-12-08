@@ -1,9 +1,16 @@
-"""ws.task's review page: an item's diff as hunks (`inbox diff`), on a made-up workspace with a git repository."""
+"""ws.task's review page on a made-up workspace with a git repository: an item's diff as hunks (`inbox diff`), the
+review's comments on the answers, and the asks (`ask`, `asks`) answered by a stub that stands in for claude: the real
+claude never runs here."""
 import json
+import re
 import subprocess
+import sys
 import types
 
 import pytest
+
+from ws.context import Context
+from ws.task import cli
 
 from test_task import data, fields_of, root, started, task_dir, ws  # noqa: F401 (fixtures)
 
@@ -169,3 +176,157 @@ def describe_comments_from_asks():
         assert ws(*base, '--from-ask', 'a1')[0] == 1
         assert ws('inbox', 'approve', 'bridge', item, '--from-ask', '1=a1')[0] == 1   # no comment
         assert ws(*base, '--from-ask', '1=a1')[0] == 0
+
+
+STUB = '''#!{python}
+"""Stands in for claude: keeps its arguments, environment and prompt, and answers as STUB_MODE says."""
+import json, os, sys, time
+prompt = sys.stdin.read()
+with open(os.environ['STUB_LOG'], 'a') as log:
+    log.write(json.dumps({{'argv': sys.argv[1:], 'prompt': prompt, 'cwd': os.getcwd(),
+                          'env': {{k: os.environ.get(k) for k in ('WS_EXPLAINER', 'WS_ASK_FILE', 'WS_TASK',
+                                                                 'WS_SUBTASK', 'CLAUDE_CODE_SESSION_ID')}}}}) + '\\n')
+mode = os.environ.get('STUB_MODE', 'ok')
+if mode == 'fail':
+    print('model overloaded', file=sys.stderr)
+    sys.exit(3)
+if mode == 'sleep':
+    time.sleep(30)
+if mode == 'empty':
+    sys.exit(0)
+print('Line 2 upper-cases it (x.py:2).')
+'''
+
+
+@pytest.fixture
+def asker(root, tmp_path, capsys):
+    """Runs `ws task <args>` with the stub as the explainer's claude; `.calls()` are its runs."""
+    stub, log = tmp_path / 'stub-claude', tmp_path / 'stub.log'
+    stub.write_text(STUB.format(python=sys.executable))
+    stub.chmod(0o755)
+
+    def run(*args, mode='ok', **extra):
+        environ = {'HOME': str(root.parent.parent), 'WS_HOME': str(root.parent), 'WS_EXPLAINER_CLAUDE': str(stub),
+                   'STUB_LOG': str(log), 'STUB_MODE': mode, **extra}
+        code = cli.main(Context.from_environ(environ, target=str(root)), list(args))
+        out, err = capsys.readouterr()
+        return code, out, err
+    run.calls = lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return run
+
+
+def describe_ask():
+    def it_writes_the_question_runs_the_explainer_and_keeps_its_answer(asker, root, repo, item):
+        code, out, err = asker('ask', 'bridge', item, '--line', 'x.py:2', 'Why upper case?', '--json')
+        assert code == 0, err
+        ask = json.loads(out)
+        path = task_dir(root) / 'inbox' / item / 'asks' / 'a1.md'
+        assert ask == {'version': 1, 'id': 'a1', 'task': 'renderer/bridge', 'item': 'i5', 'file': 'x.py', 'line': 2,
+                       'side': 'new', 'question': 'Why upper case?', 'answer': 'Line 2 upper-cases it (x.py:2).',
+                       'status': 'answered', 'error': None, 'created': ask['created'], 'answered': ask['answered'],
+                       'repeats': [], 'path': str(path)}
+        fields = fields_of(path)
+        assert fields['kind'] == 'ask' and fields['status'] == 'answered' and ask['answered'] >= ask['created']
+        [call] = asker.calls()
+        assert call['argv'][:6] == ['-p', '--agent', 'ws:explainer', '--tools', 'Read,Grep,Glob', '--allowed-tools']
+        assert '--no-session-persistence' in call['argv'] and call['cwd'] == str(root)
+        assert call['env'] == {'WS_EXPLAINER': '1', 'WS_ASK_FILE': str(path), 'WS_TASK': None, 'WS_SUBTASK': None,
+                               'CLAUDE_CODE_SESSION_ID': None}
+
+    def it_gives_the_explainer_the_hunk_the_task_the_subtasks_and_contracts_only(asker, root, repo, item):
+        (task_dir(root) / 'contracts').mkdir()
+        (task_dir(root) / 'contracts' / 'Points.md').write_text('# Points\n\nx, y, z in metres.\n')
+        s1 = task_dir(root) / 'subtasks' / 's1.md'
+        s1.write_text(s1.read_text().replace('<!-- The owning fork', 'MY NOTES\n<!-- The owning fork'))
+        an_ask(root, item, 'a1', 'An earlier question?', 'AN EARLIER ANSWER')
+        asker('ask', 'bridge', item, '--line', 'x.py:-2', 'What was b?')
+        prompt = asker.calls()[0]['prompt']
+        assert f'git -C {repo.path} diff {repo.range}' in prompt
+        assert 'the removed line 2 of the old file' in prompt and '@@ -1,4 +1,5 @@\n a\n-b\n+B' in prompt
+        assert 'goal: Expose the lidar' in prompt and '`subtasks/s1.md`' in prompt and 'title: adapter' in prompt
+        assert 'x, y, z in metres.' in prompt and prompt.rstrip().endswith('What was b?')
+        assert 'MY NOTES' not in prompt and 'AN EARLIER' not in prompt and 'subtasks/s2.md' not in prompt
+        assert fields_of(task_dir(root) / 'inbox' / item / 'asks' / 'a2.md')['side'] == 'old'
+
+    def it_asks_on_a_whole_file_or_the_whole_item(asker, root, repo, item):
+        file_ask = json.loads(asker('ask', 'bridge', item, '--file', 'moved.txt', 'Why the move?', '--json')[1])
+        assert (file_ask['file'], file_ask['line'], file_ask['side']) == ('moved.txt', None, 'new')
+        whole = json.loads(asker('ask', 'bridge', item, 'What does it do?', '--json')[1])
+        assert (whole['id'], whole['file'], whole['line'], whole['side']) == ('a2', None, None, None)
+        assert '- renamed moved.txt (from mv.txt)' in asker.calls()[1]['prompt']
+
+    def it_records_a_failure_with_its_reason(asker, root, repo, item):
+        code, out, err = asker('ask', 'bridge', item, '--line', 'x.py:2', 'Why?', '--json', mode='fail')
+        ask = json.loads(out)
+        assert code == 1 and ask['status'] == 'failed' and ask['answer'] is None
+        assert 'exit 3' in ask['error'] and 'model overloaded' in ask['error'] and 'failed' in err
+        assert fields_of(task_dir(root) / 'inbox' / item / 'asks' / 'a1.md')['status'] == 'failed'
+        assert 'empty answer' in json.loads(asker('ask', 'bridge', item, 'Why?', '--json', mode='empty')[1])['error']
+
+    def it_gives_up_after_the_timeout(asker, repo, item):
+        code, out, _ = asker('ask', 'bridge', item, 'Why?', '--json', mode='sleep', WS_ASK_TIMEOUT='0.5')
+        assert code == 1 and 'within 0.5 s' in json.loads(out)['error']
+
+    def it_fails_when_the_explainer_cannot_start(asker, repo, item):
+        code, out, _ = asker('ask', 'bridge', item, 'Why?', WS_EXPLAINER_CLAUDE='/nonexistent/claude')
+        assert code == 1 and 'did not start' in out
+
+    def it_refuses_a_bad_place_before_writing_anything(asker, root, repo, item):
+        assert asker('ask', 'bridge', item, '--line', 'x.py', 'q')[0] == 1
+        assert asker('ask', 'bridge', item, '--line', 'x.py:0', 'q')[0] == 1
+        assert asker('ask', 'bridge', item, '--line', 'nope.py:1', 'q')[0] == 1
+        assert asker('ask', 'bridge', item, '--line', 'x.py:1', '--file', 'x.py', 'q')[0] == 2
+        assert asker('ask', 'bridge', item, ' ')[0] == 1
+        assert asker('ask', 'bridge', 'i99', 'q')[0] == 1
+        assert asker('ask', 'bridge', 'i1', '--file', 'x.py', 'q')[0] == 1    # i1 has no range
+        assert not (task_dir(root) / 'inbox' / item / 'asks').exists() and asker.calls() == []
+        assert asker('ask', 'bridge', 'i1', 'What is G0?')[0] == 0            # the whole item needs no diff
+
+    def it_sends_no_request_and_changes_no_other_file(asker, root, repo, item):
+        with_lead(root)
+        before = {p: p.read_bytes() for p in task_dir(root).rglob('*') if p.is_file()}
+        asker('ask', 'bridge', item, 'Why?')
+        after = {p: p.read_bytes() for p in task_dir(root).rglob('*') if p.is_file()}
+        assert {p for p in after if p not in before} == {task_dir(root) / 'inbox' / item / 'asks' / 'a1.md'}
+        assert all(after[p] == before[p] for p in before if p.name != '.lock')
+        assert not (root / '.ws' / 'agents' / 'requests').exists()
+
+
+def describe_asks():
+    def it_lists_the_asks_oldest_first_with_the_repeats_across_items(asker, root, repo, item):
+        asker('inbox', 'add', 'bridge', '--type', 'contract', '--title', 'other', '--range', f'src/driver@{repo.range}')
+        asker('ask', 'bridge', item, '--line', 'x.py:2', 'Why upper case?')
+        asker('ask', 'bridge', 'i6', '--line', 'x.py:2', '  why UPPER case ')
+        asker('ask', 'bridge', item, 'Something else?')
+        # the three asks ran within one second: make their times tell them apart
+        for (iid, aid), second in ((('i5', 'a1'), 1), (('i6', 'a1'), 2), (('i5', 'a2'), 3)):
+            path = task_dir(root) / 'inbox' / iid / 'asks' / f'{aid}.md'
+            path.write_text(re.sub(r'^created: .*$', f'created: 2026-12-08T10:00:0{second}Z', path.read_text(),
+                                   flags=re.M))
+        found = json.loads(asker('asks', 'bridge', '--json')[1])
+        assert found['version'] == 1
+        assert [(a['item'], a['id'], a['repeats']) for a in found['asks']] == [
+            ('i5', 'a1', ['i6/a1']), ('i6', 'a1', ['i5/a1']), ('i5', 'a2', [])]
+        assert [a['id'] for a in json.loads(asker('asks', 'bridge', 'i5', '--json')[1])['asks']] == ['a1', 'a2']
+        code, out, _ = asker('asks', 'bridge', 'i5')
+        assert code == 0 and 'i5/a1  answered  x.py:2  (also asked: i6/a1)' in out and 'A: Line 2' in out
+        assert asker('asks', 'bridge', 'i9')[0] == 1
+        assert asker('asks', 'bridge')[0] == 0
+
+    def it_puts_the_asks_in_the_items_json(asker, root, repo, item):
+        asker('ask', 'bridge', item, 'Why?')
+        shown = json.loads(asker('show', 'bridge', '--json')[1])
+        entry = next(i for i in shown['inbox'] if i['id'] == item)
+        assert [a['id'] for a in entry['asks']] == ['a1'] and entry['asks'][0]['answer']
+        assert all(i['asks'] == [] for i in shown['inbox'] if i['id'] != item)
+        listed = json.loads(asker('inbox', 'list', '--json')[1])['items']
+        assert next(i for i in listed if i['id'] == item)['asks'][0]['id'] == 'a1'
+
+    def it_quotes_an_asks_question_in_a_comment_turned_from_it(asker, root, repo, item):
+        with_lead(root)
+        asker('ask', 'bridge', item, '--line', 'x.py:2', 'Why upper case?')
+        code, _, err = asker('inbox', 'changes', 'bridge', item, '--comment', 'x.py:2=Keep it lower.',
+                             '--from-ask', '1=a1')
+        assert code == 0, err
+        text = request_text(root)
+        assert 'x.py:2: Keep it lower. (the user asked: "Why upper case?")' in text and 'upper-cases' not in text

@@ -222,8 +222,11 @@ def comments_of(fields: dict) -> list[dict]:
 
 
 def item_object(task: Task, item_id: str, fields: dict, body: str,
-                subtasks: list[tuple[str, dict, str]] | None = None) -> dict:
+                subtasks: list[tuple[str, dict, str]] | None = None, asked: dict | None = None) -> dict:
+    """An inbox item; `asked` is asks.by_item() of its task, read once for a list of items."""
+    from . import asks
     subtasks = items(task, 's') if subtasks is None else subtasks
+    asked = asks.by_item(task) if asked is None else asked
     evidence = [str(e) for e in as_list(fields.get('evidence'))]
     review = None
     for path in evidence:
@@ -255,11 +258,14 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
         'diff': diff_of(task, fields.get('range')),
         'vetoed': [str(v) for v in as_list(fields.get('vetoed'))],
         'comments': comments_of(fields),
+        'asks': asked.get(item_id, []),
     }
 
 
 def show(task: Task) -> dict:
     """Everything of a task, as `show --json` prints it."""
+    from . import asks
+    asked = asks.by_item(task)
     known = Sessions(task.place)
     subtasks = items(task, 's')
     gates = gates_of(store.read(task.file)[0])
@@ -276,7 +282,7 @@ def show(task: Task) -> dict:
         'contracts': contracts,
         'subtasks': [subtask_object(task, i, f, b, known) for i, f, b in subtasks],
         'decisions': [decision_object(task, i, f, b) for i, f, b in items(task, 'd')],
-        'inbox': [item_object(task, i, f, b, subtasks) for i, f, b in by_age],
+        'inbox': [item_object(task, i, f, b, subtasks, asked) for i, f, b in by_age],
         'reviews': [review_object(task, i, f) for i, f, _ in items(task, 'r')],
     }
 
@@ -296,10 +302,12 @@ def inbox_key(item: dict):
 def open_items(tasks: list[Task]) -> list[dict]:
     """The open items of the tasks, sorted gates first (G0 to G3), then by blocked_count, largest first, then oldest
     first."""
+    from . import asks
     found = []
     for task in tasks:
-        subtasks = items(task, 's')
-        found += [item_object(task, i, f, b, subtasks) for i, f, b in items(task, 'i') if f.get('status') == 'open']
+        subtasks, asked = items(task, 's'), asks.by_item(task)
+        found += [item_object(task, i, f, b, subtasks, asked) for i, f, b in items(task, 'i')
+                  if f.get('status') == 'open']
     return sorted(found, key=inbox_key)
 
 

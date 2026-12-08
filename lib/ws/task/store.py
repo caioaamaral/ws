@@ -158,10 +158,24 @@ def write(path: Path, fields: dict, body: str, order) -> None:
 def new_file(task: Task, prefix: str) -> tuple[str, Path]:
     """Takes the next number of an item kind by creating its file with O_EXCL: (id, path). A number taken meanwhile
     moves to the next, so two writers never share one. The file is empty until the caller writes it."""
-    folder = task.folder / FOLDERS[prefix]
+    return take(task.folder / FOLDERS[prefix], prefix)
+
+
+def numbered(folder: Path, prefix: str) -> list[str]:
+    """The ids `<prefix><N>` of the files `<prefix><N>.md` of a folder, in their numbers' order."""
+    found = []
+    for path in folder.glob(f'{prefix}*.md') if folder.is_dir() else []:
+        match = re.fullmatch(rf'{prefix}(\d+)\.md', path.name)
+        if match:
+            found.append(int(match[1]))
+    return [f'{prefix}{n}' for n in sorted(found)]
+
+
+def take(folder: Path, prefix: str) -> tuple[str, Path]:
+    """Creates the next `<prefix><N>.md` of a folder with O_EXCL: (id, path)."""
     folder.mkdir(parents=True, exist_ok=True)
-    taken = task.ids(prefix)
-    number = int(taken[-1][1:]) + 1 if taken else 1
+    taken = numbered(folder, prefix)
+    number = int(taken[-1][len(prefix):]) + 1 if taken else 1
     while True:
         path = folder / f'{prefix}{number}.md'
         try:

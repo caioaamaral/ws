@@ -8,7 +8,7 @@ import argparse
 import json
 import sys
 
-from . import TaskError, actions, diff, store, views
+from . import TaskError, actions, asks, diff, store, views
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -95,6 +95,18 @@ def parser() -> argparse.ArgumentParser:
                           'true|false} (repeat)')
     sub.add_argument('--item', metavar='i<N>', help="the inbox item it is evidence for: added to the item's evidence")
     sub.add_argument('--text', help='the report\'s text ("-" reads stdin)')
+
+    sub = command(commands, 'ask', "a read-only question on an item's diff, answered by the explainer subagent; "
+                  'it stays in inbox/<item>/asks/ and reaches no session', cmd_ask)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>')
+    on = sub.add_mutually_exclusive_group()
+    on.add_argument('--line', metavar='FILE:[-]N', help='a line of the new file, or -N a removed line of the old one')
+    on.add_argument('--file', metavar='FILE', help='a whole file of the diff')
+    sub.add_argument('question')
+    sub = command(commands, 'asks', "the asks of a task's items, or of one item, oldest first", cmd_asks, read=True)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>', nargs='?')
 
     inbox = commands.add_parser('inbox', help='the items waiting for the user')
     actions_in = inbox.add_subparsers(dest='action', metavar='<action>', required=True)
@@ -234,6 +246,24 @@ def cmd_inbox_diff(place: Place, args) -> int:
     task = store.find(place, args.task)
     shown = diff.of_item(task, args.item, actions.item_fields(task, args.item, 'diff')[0])
     say(dump(shown) if args.json else diff.text(shown))
+    return 0
+
+
+def cmd_ask(place: Place, args) -> int:
+    asked = asks.ask(store.find(place, args.task), args.item, args.line, args.file, args.question)
+    say(dump({'version': views.VERSION, **asked.obj}) if args.json else asks.text(asked.obj))
+    if asked.error:
+        warn(asked.error)
+        return 1
+    return 0
+
+
+def cmd_asks(place: Place, args) -> int:
+    found = asks.listing(store.find(place, args.task), args.item)
+    if args.json:
+        say(dump(found))
+    else:
+        say('\n'.join(asks.text(a) for a in found['asks']) or 'no asks')
     return 0
 
 
