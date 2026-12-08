@@ -59,12 +59,16 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('--parent', metavar='s<N>', help="the subtask it grew from (default: the proposing fork's)")
     sub.add_argument('--paths', nargs='+', metavar='GLOB', help="its bounds, relative to the workspace (default: the "
                      "parent's)")
+    sub.add_argument('--test', metavar='COMMAND', help="the command that tests its bounds, run from the workspace root "
+                     "by its fork's stop hook (default: the parent's)")
     for verb, help_text in (('approve', "the lead's or the user's direct approval: active"),
                             ('park', 'set it aside: parked')):
         sub = command(actions_sub, verb, help_text, cmd_answer_subtask)
         sub.add_argument('task')
         sub.add_argument('subtask', metavar='s<N>')
         sub.add_argument('--note')
+        if verb == 'approve':
+            sub.add_argument('--test', metavar='COMMAND', help='set the command that tests its bounds')
     sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back',
                   cmd_subtask_done)
     sub.add_argument('task')
@@ -76,6 +80,21 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('--title', required=True)
     sub.add_argument('--subtask', metavar='s<N>')
+
+    review = commands.add_parser('review', help="record a reviewer's report")
+    actions_rev = review.add_subparsers(dest='action', metavar='<action>', required=True)
+    sub = command(actions_rev, 'add', 'write reviews/r<N>.md: the verdict, the criteria met, the findings', cmd_review)
+    sub.add_argument('task')
+    sub.add_argument('--subtask', required=True, metavar='s<N>', help='the subtask reviewed')
+    sub.add_argument('--range', required=True, metavar='[REPO@]BASE..HEAD', help='the diff reviewed')
+    sub.add_argument('--verdict', required=True, choices=store.VERDICTS)
+    sub.add_argument('--criterion', action='append', default=[], metavar='a<N>=met|unmet|unknown',
+                     help="an acceptance criterion of task.md and whether the diff meets it (repeat)")
+    sub.add_argument('--finding', action='append', default=[], metavar='JSON',
+                     help='{"severity": "high|medium|low", "file": "<path>", "issue": "<what>", "confirmed": '
+                          'true|false} (repeat)')
+    sub.add_argument('--item', metavar='i<N>', help="the inbox item it is evidence for: added to the item's evidence")
+    sub.add_argument('--text', help='the report\'s text ("-" reads stdin)')
 
     inbox = commands.add_parser('inbox', help='the items waiting for the user')
     actions_in = inbox.add_subparsers(dest='action', metavar='<action>', required=True)
@@ -166,11 +185,13 @@ def cmd_close(place: Place, args) -> int:
 
 
 def cmd_propose(place: Place, args) -> int:
-    return written(args, actions.propose(store.find(place, args.task), args.title, args.why, args.parent, args.paths))
+    return written(args, actions.propose(store.find(place, args.task), args.title, args.why, args.parent, args.paths,
+                                          args.test))
 
 
 def cmd_answer_subtask(place: Place, args) -> int:
-    return written(args, actions.answer_subtask(store.find(place, args.task), args.subtask, args.action, args.note))
+    return written(args, actions.answer_subtask(store.find(place, args.task), args.subtask, args.action, args.note,
+                                                 getattr(args, 'test', None)))
 
 
 def cmd_subtask_done(place: Place, args) -> int:
@@ -179,6 +200,12 @@ def cmd_subtask_done(place: Place, args) -> int:
 
 def cmd_decision(place: Place, args) -> int:
     return written(args, actions.add_decision(store.find(place, args.task), args.title, args.subtask))
+
+
+def cmd_review(place: Place, args) -> int:
+    text = sys.stdin.read() if args.text == '-' else args.text
+    return written(args, actions.add_review(store.find(place, args.task), args.subtask, args.range, args.verdict,
+                                            args.criterion, args.finding, args.item, text))
 
 
 def cmd_inbox_add(place: Place, args) -> int:

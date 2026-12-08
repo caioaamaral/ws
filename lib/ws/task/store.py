@@ -25,14 +25,17 @@ SUBTASK_STATES = ('proposed', 'active', 'done', 'parked')
 ITEM_TYPES = ('gate', 'contract', 'subtask-proposal', 'decision-batch')
 ITEM_STATES = ('open', 'approved', 'changes', 'parked')
 DECISION_STATES = ('taken', 'vetoed')
+VERDICTS = ('pass', 'changes', 'escalate')
+SEVERITIES = ('high', 'medium', 'low')
 
 TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance', 'gates', 'created', 'closed',
                'reason')
-SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'status', 'why', 'proposed_by', 'item', 'created',
-                  'answered', 'note', 'done')
+SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'test', 'status', 'why', 'proposed_by', 'item',
+                  'created', 'answered', 'note', 'done')
 ITEM_FIELDS = ('kind', 'id', 'task', 'type', 'gate', 'title', 'from', 'blocks', 'refs', 'evidence', 'range', 'status',
                'note', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes')
 DECISION_FIELDS = ('id', 'title', 'subtask', 'status', 'by', 'created', 'vetoed')
+REVIEW_FIELDS = ('kind', 'id', 'item', 'subtask', 'range', 'verdict', 'criteria', 'findings', 'by', 'created')
 
 # The folder and file prefix of each numbered item.
 FOLDERS = {'s': 'subtasks', 'd': 'decisions', 'i': 'inbox', 'r': 'reviews'}

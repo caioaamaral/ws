@@ -306,3 +306,49 @@ def describe_outside_a_workspace():
         place = Place(Context.from_environ({'HOME': str(root)}, target=str(root)), root)
         with pytest.raises(TaskError):
             store.find(place, 'renderer/none')
+
+
+def describe_reviews():
+    def it_writes_a_review_as_one_line_json_and_attaches_it_to_an_item(ws, root):
+        started(ws)
+        ws('inbox', 'add', 'bridge', '--type', 'gate', '--gate', 'G3', '--title', 'integration')    # i5
+        finding = '{"severity": "high", "file": "src/a/x.py", "issue": "off by one", "confirmed": true}'
+        review = data(ws, 'review', 'add', 'bridge', '--subtask', 's1', '--range', 'src/a@abc..def', '--verdict',
+                      'changes', '--criterion', 'a1=met', '--criterion', 'a2=unknown', '--finding', finding,
+                      '--item', 'i5', '--text', 'The loop skips the last point.')
+        assert review['id'] == 'r1' and review['verdict'] == 'changes' and review['item'] == 'i5'
+        assert review['criteria'] == [{'id': 'a1', 'met': True}, {'id': 'a2', 'met': None}]
+        written = (task_dir(root) / 'reviews' / 'r1.md').read_text()
+        assert 'criteria: [{"id": "a1", "met": true}' in written and 'The loop skips the last point.' in written
+        assert fields_of(task_dir(root) / 'inbox' / 'i5.md')['evidence'] == ['reviews/r1.md']
+        shown = data(ws, 'show', 'bridge')
+        assert shown['reviews'][0]['findings'][0]['issue'] == 'off by one'
+        item = next(i for i in shown['inbox'] if i['id'] == 'i5')
+        assert item['review']['id'] == 'r1' and item['review']['criteria'][0] == {'id': 'a1', 'met': True}
+
+    def it_refuses_what_a_review_cannot_say(ws):
+        started(ws)
+        base = ('review', 'add', 'bridge', '--subtask', 's1', '--range', 'abc..def')
+        high = '{"severity": "high", "file": "f", "issue": "i", "confirmed": true}'
+        assert ws(*base, '--verdict', 'pass', '--finding', high)[0] == 1           # a confirmed high cannot pass
+        assert ws(*base, '--verdict', 'pass', '--criterion', 'a9=met')[0] == 1     # not a criterion of task.md
+        assert ws(*base, '--verdict', 'pass', '--criterion', 'a1=yes')[0] == 1
+        assert ws(*base, '--verdict', 'pass', '--finding', '{severity: high}')[0] == 1   # YAML, not JSON
+        assert ws(*base, '--verdict', 'pass', '--item', 'i99')[0] == 1
+        assert ws('review', 'add', 'bridge', '--subtask', 's9', '--range', 'a..b', '--verdict', 'pass')[0] == 1
+        assert ws('review', 'add', 'bridge', '--subtask', 's1', '--range', 'abc', '--verdict', 'pass')[0] == 1
+        assert ws(*base, '--verdict', 'maybe')[0] == 2
+        assert ws(*base, '--verdict', 'pass')[0] == 0
+
+
+def describe_subtask_tests():
+    def it_keeps_a_test_command_and_passes_it_to_proposals_grown_from_it(ws, root):
+        started(ws)
+        assert data(ws, 'subtask', 'propose', 'bridge', '--title', 'x', '--why', 'w', '--paths',
+                    'src/c/**', '--test', 'pytest src/c')['test'] == 'pytest src/c'
+        child = data(ws, 'subtask', 'propose', 'bridge', '--title', 'y', '--why', 'w', '--parent', 's3')
+        assert child['test'] == 'pytest src/c' and child['paths'] == ['src/c/**']
+        assert data(ws, 'subtask', 'approve', 'bridge', 's4', '--test', 'make -C src/c test')['test'] == \
+            'make -C src/c test'
+        assert fields_of(task_dir(root) / 'subtasks' / 's4.md')['test'] == 'make -C src/c test'
+        assert ws('subtask', 'propose', 'bridge', '--title', 'z', '--why', 'w', '--test', ' ')[0] == 1
