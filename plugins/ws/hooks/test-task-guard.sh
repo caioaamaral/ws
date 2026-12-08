@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # task-guard.py in a sandbox workspace with a task: what a worker, the lead and a session without a task may write,
-# through Write, Edit, MultiEdit, NotebookEdit and Bash. Prints PASS or BLOCK per call and checks it.
+# through Write, Edit, MultiEdit, NotebookEdit and Bash, and that no fork on the task reads the asks (Read, Grep,
+# Glob, Bash). Prints PASS or BLOCK per call and checks it.
 set -uo pipefail
 hook=$(cd "$(dirname "$0")" && pwd)/task-guard.py
 sandbox=$(mktemp -d)
@@ -96,6 +97,34 @@ call PASS worker Edit "$(edit "$t/contracts/points.md" 'points' 'point')"
 sed -i 's/"G2": {"status": "open"}/"G2": {"status": "approved"}/' "$t/task.md"
 call BLOCK worker Edit "$(edit "$t/contracts/points.md" 'points' 'point')"
 grep -q 'ws task inbox add renderer/bridge --type contract' "$sandbox/err" || { echo 'FAIL: the refusal names the command'; failed=1; }
+
+# the asks of the review page: no fork on the task reads or writes them
+mkdir -p "$t/inbox/i1/asks"
+printf -- '---\nkind: ask\nid: a1\n---\n## Answer\n' >"$t/inbox/i1/asks/a1.md"
+read_() { jq -n --arg p "$1" '{file_path: $p}'; }
+search() { jq -n --arg p "$1" --arg g "$2" '{pattern: "x", path: $p, glob: $g}'; }
+for who in worker lead; do
+  call BLOCK $who Read "$(read_ "$t/inbox/i1/asks/a1.md")"
+  call BLOCK $who Grep "$(search "$t/inbox/i1/asks" '')"
+  call BLOCK $who Grep "$(search "$t/inbox/i1" '')"
+  call BLOCK $who Grep "$(search "$t" '**/asks/*.md')"
+  call BLOCK $who Glob "$(jq -n '{pattern: "tasks/*/*/inbox/*/asks/*"}')"
+  call BLOCK $who Glob "$(jq -n --arg p "$t/inbox" '{pattern: "*/asks/*.md", path: $p}')"
+  call BLOCK $who Bash "$(bash_ "cat $t/inbox/i1/asks/a1.md")"
+  call BLOCK $who Bash "$(bash_ "grep -r frame tasks/renderer/bridge/inbox/i1/asks")"
+  call BLOCK $who Bash "$(bash_ 'ws task asks renderer/bridge --json')"
+  call BLOCK $who Bash "$(bash_ "ws -C $w task ask renderer/bridge i1 'why?'")"
+  call PASS $who Read "$(read_ "$t/inbox/i1.md")"
+  call PASS $who Grep "$(search "$w/src" '*.py')"
+  call PASS $who Glob "$(jq -n --arg p "$w/src" '{pattern: "**/*.py", path: $p}')"
+  call PASS $who Bash "$(bash_ 'ws task show renderer/bridge --json')"
+  call PASS $who Bash "$(bash_ 'grep -rn tasks src/a/asks.py')"
+done
+call BLOCK lead Write "$(write "$t/inbox/i1/asks/a2.md" 'x')"
+call BLOCK lead Edit "$(edit "$t/inbox/i1/asks/a1.md" '## Answer' '## Answer x')"
+grep -q "the user's asks" "$sandbox/err" || { echo 'FAIL: the refusal says why'; failed=1; }
+call PASS none Read "$(read_ "$t/inbox/i1/asks/a1.md")"
+call PASS none Bash "$(bash_ 'ws task asks renderer/bridge')"
 
 [[ $failed == 0 ]] && echo 'task-guard.py: all cases pass'
 exit $failed

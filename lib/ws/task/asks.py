@@ -97,6 +97,32 @@ def ask_object(task: Task, iid: str, aid: str, fields: dict, body: str, found) -
     }
 
 
+def kept_out(task: Task) -> str | None:
+    """Why the session running this command may not read the asks: it is a fork on a task (`WS_TASK` in its
+    environment, or a task in its registry entry), the lead or a worker, or a subagent of one; None for the user's
+    own shell and the window."""
+    place = task.place
+    if place.env('WS_TASK'):
+        return f"a fork on the task {place.env('WS_TASK')} (WS_TASK)"
+    from .actions import caller_fork
+    fork = caller_fork(place)
+    if fork.get('task'):
+        return f"a fork on the task {fork['task']} ({fork.get('name') or 'this session'})"
+    return None
+
+
+def visible(task: Task) -> dict[str, list[dict]]:
+    """by_item() for the user and the window; {} for a task fork, whose items show no asks."""
+    return {} if kept_out(task) else by_item(task)
+
+
+def refuse_forks(task: Task, verb: str) -> None:
+    why = kept_out(task)
+    if why:
+        raise TaskError(f"ws task {verb}: the asks are the user's and stay apart from the review; {why} neither asks "
+                        'nor reads them. Ask the user, or the lead (SendMessage), instead.')
+
+
 def by_item(task: Task) -> dict[str, list[dict]]:
     """Every ask of the task as its objects, by item, oldest first."""
     found = every(task)
@@ -110,6 +136,7 @@ def by_item(task: Task) -> dict[str, list[dict]]:
 
 def listing(task: Task, iid: str | None) -> dict:
     """`ws task asks <task> [<item>] --json`: the asks of the task, or of one item, oldest first."""
+    refuse_forks(task, 'asks')
     if iid is not None:
         item_check(task, iid, 'asks')
     found = [a for item, objects in by_item(task).items() if iid in (None, item) for a in objects]
@@ -224,6 +251,7 @@ def explain(task: Task, path, prompt: str, repo) -> tuple[str | None, str | None
 def ask(task: Task, iid: str, line: str | None, file: str | None, question: str) -> Asked:
     """`ws task ask`: writes the question `pending`, runs the explainer without the lock, writes its answer
     (`answered`) or the reason (`failed`)."""
+    refuse_forks(task, 'ask')
     if not (question or '').strip():
         raise TaskError('ws task ask: the question is empty')
     name, number, side = where(line, file)

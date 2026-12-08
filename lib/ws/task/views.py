@@ -226,7 +226,7 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
     """An inbox item; `asked` is asks.by_item() of its task, read once for a list of items."""
     from . import asks
     subtasks = items(task, 's') if subtasks is None else subtasks
-    asked = asks.by_item(task) if asked is None else asked
+    asked = asks.visible(task) if asked is None else asked
     evidence = [str(e) for e in as_list(fields.get('evidence'))]
     review = None
     for path in evidence:
@@ -265,7 +265,7 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
 def show(task: Task) -> dict:
     """Everything of a task, as `show --json` prints it."""
     from . import asks
-    asked = asks.by_item(task)
+    asked = asks.visible(task)
     known = Sessions(task.place)
     subtasks = items(task, 's')
     gates = gates_of(store.read(task.file)[0])
@@ -305,7 +305,7 @@ def open_items(tasks: list[Task]) -> list[dict]:
     from . import asks
     found = []
     for task in tasks:
-        subtasks, asked = items(task, 's'), asks.by_item(task)
+        subtasks, asked = items(task, 's'), asks.visible(task)
         found += [item_object(task, i, f, b, subtasks, asked) for i, f, b in items(task, 'i')
                   if f.get('status') == 'open']
     return sorted(found, key=inbox_key)

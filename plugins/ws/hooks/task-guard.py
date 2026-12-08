@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit and Bash: who may write which file of a task (ADR 0003, D2).
+"""PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep and Glob: who may write which file of a
+task (ADR 0003, D2), and the asks no fork reads (D10).
 
 Acts only in a session on a task (`WS_TASK` set, as `ws claude fork --task` sets it); every other session passes. The
 role comes from `WS_SUBTASK`: a worker on that subtask, or the lead when it is empty. Refused, with what to run
@@ -11,6 +12,11 @@ instead (exit 2, the reason on stderr):
     is applied to the file as it is, and its front matter compared;
   - outside the task folder, through Write, Edit and NotebookEdit, a file of the workspace outside the session's
     bounds (its `paths` in .claude/sessions.json); files outside the workspace are not the guard's.
+
+The asks of the review page (`inbox/<item>/asks/`) are the user's: no fork on the task reads or writes them. Read,
+Grep and Glob are refused a path in such a folder (or an item's folder, or a pattern naming `asks/`), and Bash a
+command naming `/asks/` or running `ws task ask|asks`; a Grep or Glob of a wider folder still finds them, which this
+guard cannot tell apart from honest work (best effort).
 
 Bash is checked for writes into the task folder only (redirections, tee, sed -i, cp, mv, rm, touch, truncate):
 outside it a command writes build trees, caches and logs the bounds do not name, and catching those by parsing the
@@ -29,6 +35,9 @@ OWNED = ('task.md', 'subtasks/', 'decisions/', 'inbox/', 'reviews/')   # front m
 SEPARATORS = {';', '&&', '||', '|', '&', '|&', '(', ')', ';;'}
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 WRITERS = {'tee', 'sed', 'perl', 'cp', 'mv', 'rm', 'touch', 'truncate', 'install', 'ln', 'dd'}
+ASKS = re.compile(r'(?:^|/)inbox/[^/]+/asks(?:/|\Z)')
+ASKS_GLOB = re.compile(r'(?:^|/)asks(?:/|\Z)')
+ASKS_COMMAND = re.compile(r'/asks(?:/|[\s\'"]|\Z)|\bws(?:\s+-C\s+\S+)?\s+task\s+asks?\b')
 
 
 class Refused(Exception):
@@ -155,8 +164,29 @@ class Guard:
                 raise Refused(f"the front matter of {rel} is ws task's: change it with ws task ({self.how(in_task)}), "
                               'and edit only the text below it')
 
+    def asks_refusal(self, rel):
+        return Refused(f"{rel} is the user's asks of the review page, kept apart from the review: no fork on the task "
+                       'reads or writes them. What the user wants changed reaches the lead as review comments.')
+
+    def check_read(self, path, pattern=''):
+        """Refuses a Read, Grep or Glob of the task's asks: a path in an asks folder or an item's folder, or a
+        pattern naming asks/."""
+        if pattern and ASKS_GLOB.search(pattern.replace(os.sep, '/')):
+            raise self.asks_refusal(pattern)
+        if not path:
+            return
+        rel, in_task = self.place(path)
+        if in_task is None:
+            return
+        if ASKS.search(in_task) or re.fullmatch(r'inbox/i\d+/?', in_task):
+            raise self.asks_refusal(rel)
+        if pattern and ASKS.search(f'{in_task}/{pattern}'.replace(os.sep, '/')):
+            raise self.asks_refusal(rel)
+
     def check_task_file(self, in_task, rel):
         own = f'subtasks/{self.subtask}.md'
+        if ASKS.search(in_task) or re.fullmatch(r'inbox/i\d+', in_task):
+            raise self.asks_refusal(rel)
         if in_task == 'task.md':
             raise Refused(f"task.md is the user's: ws task new, ws task close and the answers to gate items write it "
                           f'(ws task inbox approve {self.task} i<N>)')
@@ -285,8 +315,19 @@ def decide(event, environ):
             guard.check(path, edited(path, given, tool == 'MultiEdit'), tool)
         elif tool == 'NotebookEdit':
             guard.check(given.get('notebook_path') or '', None, tool)
+        elif tool == 'Read':
+            guard.check_read(given.get('file_path') or '')
+        elif tool in ('Grep', 'Glob'):
+            cwd = event.get('cwd') or root
+            path = os.path.join(cwd, os.path.expanduser(given.get('path') or '.'))
+            guard.check_read(path, (given.get('glob') or '') if tool == 'Grep' else (given.get('pattern') or ''))
         elif tool == 'Bash':
             cwd = event.get('cwd') or root
+            command = given.get('command') or ''
+            if ASKS_COMMAND.search(command):
+                raise Refused("the command reaches the user's asks of the review page (an asks/ folder, or ws task "
+                              'ask|asks), kept apart from the review: no fork on the task reads or writes them. What '
+                              'the user wants changed reaches the lead as review comments.')
             for target in bash_targets(given.get('command') or '', cwd):
                 rel, in_task = guard.place(target)
                 if in_task is not None:

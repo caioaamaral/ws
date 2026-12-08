@@ -330,3 +330,33 @@ def describe_asks():
         assert code == 0, err
         text = request_text(root)
         assert 'x.py:2: Keep it lower. (the user asked: "Why upper case?")' in text and 'upper-cases' not in text
+
+
+def describe_task_forks_and_the_asks():
+    def it_refuses_ask_and_asks_to_a_fork_on_the_task(asker, root, repo, item):
+        asker('ask', 'bridge', item, 'Why?')
+        for extra in ({'WS_TASK': 'renderer/bridge', 'WS_SUBTASK': 's1'}, {'CLAUDE_CODE_SESSION_ID': 'f-lead'}):
+            code, _, err = asker('ask', 'bridge', item, 'Me too?', **extra)
+            assert code == 1 and 'stay apart from the review' in err
+            assert asker('asks', 'bridge', **extra)[0] == 1
+        assert len(asker.calls()) == 1
+
+    def it_shows_a_fork_the_items_without_their_asks(asker, root, repo, item):
+        asker('ask', 'bridge', item, 'SECRET QUESTION?')
+        for extra in ({'WS_TASK': 'renderer/bridge'}, {'CLAUDE_CODE_SESSION_ID': 'f-1'}):
+            code, out, _ = asker('show', 'bridge', '--json', **extra)
+            assert code == 0 and 'SECRET' not in out
+            assert all(i['asks'] == [] for i in json.loads(out)['inbox'])
+            assert 'SECRET' not in asker('inbox', 'list', '--json', **extra)[1]
+        assert 'SECRET' in asker('show', 'bridge', '--json')[1]
+
+    def it_never_puts_an_ask_in_a_forks_start_context(asker, root, repo, item):
+        from ws.claude import hooks
+        from ws.claude.place import Place
+        asker('ask', 'bridge', item, 'SECRET QUESTION?')
+        place = Place(Context.from_environ({'HOME': str(root.parent.parent), 'WS_HOME': str(root.parent)},
+                                           target=str(root)), root)
+        for session in ('f-1', 'f-lead'):
+            said = hooks.on_peers(place, json.dumps({'session_id': session, 'hook_event_name': 'SessionStart'}))
+            text = json.loads(said)['hookSpecificOutput']['additionalContext']
+            assert 'You work on the task' in text and 'i5' in text and 'SECRET' not in text and 'Line 2' not in text
