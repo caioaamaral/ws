@@ -1,5 +1,5 @@
 {
-  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
+  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); who writes which file of a task (task-guard.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
   "hooks": {
     "PreToolUse": [
       {
@@ -12,6 +12,15 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/reviewer-bash.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-guard.py"
           }
         ]
       }
