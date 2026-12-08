@@ -13,3 +13,4 @@ Never delete a record: a later record supersedes it and links back to it.
 | --- | --- | --- |
 | [0001](0001-git-permissions-hook.md) | A PreToolUse hook decides read-only git and gh commands, not wildcard allow rules | Accepted |
 | [0002](0002-tool-data-in-ws-folder.md) | Inside a workspace, a tool keeps its data in `.ws/<tool>/`, and `ws bootstrap` tells the tool the folder name | Accepted |
+| [0003](0003-task-layer.md) | Work is organized in tasks above forks (`tasks/<package>/<name>/`), approved only at four gates through one inbox | Proposed |
