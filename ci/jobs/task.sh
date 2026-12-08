@@ -3,7 +3,8 @@
 # approved, a lead and two forks started with `ws claude fork --task` (a fake claude), a fork proposing a subtask, the
 # user's answer reaching the lead as a request, the JSON of `show`, `list` and `inbox list`, the start hook writing
 # WS_TASK and WS_SUBTASK, a review recorded and attached to a gate item, and a task fork's brief refusing a question
-# that is not --side. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+# that is not --side; the review page: an item's diff as hunks, a question to the explainer (a stub claude), the asks
+# kept from the task's forks, and a review comment turned from an ask reaching the lead. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -89,5 +90,36 @@ CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Which type?' >/de
   && fail 'a task fork asks a blocking question in the inbox, not its brief'
 CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Off topic?' --side >/dev/null || fail 'a side question'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook'
+# --- the review page: a diff, an ask to the explainer (a stub: the real claude never runs here), a comment from it
+repo=src/driver
+mkdir -p "$repo" && git -C "$repo" init -q && printf 'a\nb\n' >"$repo/points.py"
+g() { git -C "$repo" -c user.email=ci@example.org -c user.name=ci "$@"; }
+g add -A && g commit -qm one && printf 'a\nB\n' >"$repo/points.py" && g commit -qam two
+mt inbox add bridge --type contract --title 'the reader' --blocks s1 --range "$repo@HEAD~1..HEAD" >/dev/null \
+  || fail 'inbox add --range'
+[[ $(mt inbox diff bridge i8 --json | jq_ '[(l["sign"], l["old"], l["new"]) for l in d["files"][0]["hunks"][0]["lines"]]') \
+   == "[(' ', 1, 1), ('-', 2, None), ('+', None, 2)]" ]] || fail 'inbox diff: the hunk and its numbers'
+cat >"$sandbox/bin/stub-claude" <<'EOF'
+#!/bin/sh
+cat >"$STUB_PROMPT"
+echo "$*" >"$STUB_ARGS"
+echo 'Line 2 upper-cases b (points.py:2).'
+EOF
+chmod +x "$sandbox/bin/stub-claude"
+export WS_EXPLAINER_CLAUDE=$sandbox/bin/stub-claude STUB_PROMPT=$sandbox/prompt STUB_ARGS=$sandbox/args
+ask=$(mt ask bridge i8 --line points.py:2 'Why upper case?' --json) || fail "ask ($ask)"
+[[ $(jq_ '(d["id"], d["status"], d["line"], d["side"])' <<<"$ask") == "('a1', 'answered', 2, 'new')" ]] \
+  || fail "ask: the answer kept ($ask)"
+grep -q -- '--agent ws:explainer --tools Read,Grep,Glob' "$STUB_ARGS" || fail "ask runs the explainer ($(cat "$STUB_ARGS"))"
+grep -q '^+B' "$STUB_PROMPT" && grep -q 'Bring the lidar in' "$STUB_PROMPT" || fail 'ask: the hunk and task.md in the prompt'
+[[ $(mt asks bridge --json | jq_ '[a["id"] for a in d["asks"]]') == "['a1']" ]] || fail 'asks --json'
+WS_TASK=renderer/bridge mt asks bridge >/dev/null 2>&1 && fail 'a fork on the task cannot read the asks'
+[[ $(WS_TASK=renderer/bridge mt show bridge --json | jq_ '[i["asks"] for i in d["inbox"] if i["id"] == "i8"]') == "[[]]" ]] \
+  || fail 'show gives a fork its items without asks'
+mt inbox changes bridge i8 --comment 'points.py:2=Keep it lower.' --from-ask 1=a1 >/dev/null || fail 'changes --comment'
+request=$(cat .ws/agents/requests/robots-sim--lead/*.md)
+grep -q 'points.py:2: Keep it lower. (the user asked: "Why upper case?")' <<<"$request" \
+  && ! grep -q 'upper-cases' <<<"$request" || fail "the request quotes the question, never the answer"
+
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page'
 exit $status
