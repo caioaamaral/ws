@@ -93,6 +93,8 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('text', nargs='?', help='what to do ("-" reads it from stdin)')
     sub.add_argument('--now', action='store_true', help='ask for the session to be resumed at once (a ws window does '
                      'it; without one the request waits like any other)')
+    sub.add_argument('--queue', action='store_true', help='leave the request even when the session runs without the '
+                     'ws inbox: it takes it at its next start')
     sub.add_argument('--done', metavar='ID', help='mark a request done')
     sub.add_argument('--decline', metavar='ID', help='mark a request declined (with --reason)')
     sub.add_argument('--take', metavar='ID', help='mark a pending request taken; fails when it is not pending')
@@ -309,8 +311,8 @@ def cmd_request(place: Place, args) -> int:
     actions = [a for a in ('done', 'decline', 'take', 'back', 'list', 'hook') if getattr(args, a)]
     if len(actions) > 1:
         raise ClaudeError('ws claude: give one of --done, --decline, --take, --back, --list, --hook')
-    if actions and (args.session or args.now):
-        raise ClaudeError(f'ws claude: --{actions[0]} takes no session, text or --now')
+    if actions and (args.session or args.now or args.queue):
+        raise ClaudeError(f'ws claude: --{actions[0]} takes no session, text, --now or --queue')
     if args.reason and not (args.decline or args.back):
         raise ClaudeError('ws claude: --reason goes with --decline or --back')
     if args.by and not args.take:
@@ -337,7 +339,7 @@ def cmd_request(place: Place, args) -> int:
             return 0
     if not args.session or args.text is None:
         raise ClaudeError('ws claude: usage: ws claude request <session> "<text>" [--now] (or --list, --done <id>)')
-    say(requests.ask(place, args.session, stdin_text if args.text == '-' else args.text, args.now))
+    say(requests.ask(place, args.session, stdin_text if args.text == '-' else args.text, args.now, args.queue))
     return 0
 
 

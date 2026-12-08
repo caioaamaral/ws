@@ -118,3 +118,23 @@ def describe_fork():
         with pytest.raises(ClaudeError, match='--prompt'):
             fork.fork(place, fork_args(claude_args=['do', 'it']), lambda q: False, print)
         fork.check_claude_args(['--model', 'opus'])
+
+
+def describe_ask():
+    def _running_without_inbox(place, monkeypatch):
+        from ws.claude import inbox
+        monkeypatch.setattr(sessions, 'running', lambda place: {'f-1': {'pid': 1, 'sessionId': 'f-1'}})
+        monkeypatch.setattr(inbox, 'has_channel', lambda place, info: False)
+
+    def it_refuses_a_session_running_without_the_inbox(place, monkeypatch):
+        _running_without_inbox(place, monkeypatch)
+        with pytest.raises(ClaudeError, match='--queue'):
+            requests.ask(place, 'robots-sim:lidar', 'do it', False)
+        assert not place.requests_dir.exists()
+
+    def it_leaves_the_file_for_its_next_start_with_queue(place, monkeypatch):
+        _running_without_inbox(place, monkeypatch)
+        said = requests.ask(place, 'robots-sim:lidar', 'do it', False, queue=True)
+        assert 'next start' in said
+        [request] = requests.open_ones(place)
+        assert request['for'] == 'robots-sim:lidar' and request['state'] == 'pending' and request['text'] == 'do it'

@@ -186,17 +186,20 @@ def describe(request: dict) -> str:
             f"{request.get('title') or ''}")
 
 
-def ask(place: Place, key: str, text: str | Callable[[], str], now: bool) -> str:
+def ask(place: Place, key: str, text: str | Callable[[], str], now: bool, queue: bool = False) -> str:
     """Writes a request for a session; returns the line that says when it will take it. A text given as a function
-    (reading stdin) is read once the session is known to take requests."""
+    (reading stdin) is read once the session is known to take requests. A session running without the ws inbox
+    would not see the request until its next start: refused, unless `queue` says to leave it for then (`ws task`
+    answering a lead that runs without one: the answer is recorded in the task either way)."""
     from .inbox import has_channel
     registry = load(place.registry_file)
     found = target(place, key, registry)
     live = sessions.running(place).get(found['id'])
-    if live and not has_channel(place, live):
+    unreachable = bool(live) and not has_channel(place, live)
+    if unreachable and not queue:
         raise ClaudeError(f"ws claude: {found['name']} is running without the ws inbox (started before it, by hand, "
                           'or with claude.channel off): send it a message (SendMessage) instead, or ask again once it '
-                          'stopped')
+                          'stopped (or leave it for its next start with --queue)')
     if callable(text):
         text = text()
     if not text.strip():
@@ -208,7 +211,8 @@ def ask(place: Place, key: str, text: str | Callable[[], str], now: bool) -> str
     prune(place)
     atomic_write(place.requests_dir / stem(found['name']) / f'{request_id}.md',
                  frontmatter.write(fields, text.strip() + '\n', FIELDS))
-    when = ('it is running: its inbox hands it the request now' if live else
+    when = ('it is running without the ws inbox: it takes the request at its next start' if unreachable else
+            'it is running: its inbox hands it the request now' if live else
             'a ws window resumes it now, or it takes the request at its next start' if now else
             'it takes the request when it is next resumed')
     return f"request {request_id} for {found['name']}: {when}"
