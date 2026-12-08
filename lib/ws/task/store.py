@@ -33,7 +33,7 @@ TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance'
 SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'test', 'status', 'why', 'proposed_by', 'item',
                   'created', 'answered', 'note', 'done')
 ITEM_FIELDS = ('kind', 'id', 'task', 'type', 'gate', 'title', 'from', 'blocks', 'refs', 'evidence', 'range', 'status',
-               'note', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes')
+               'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes')
 DECISION_FIELDS = ('id', 'title', 'subtask', 'status', 'by', 'created', 'vetoed')
 REVIEW_FIELDS = ('kind', 'id', 'item', 'subtask', 'range', 'verdict', 'criteria', 'findings', 'by', 'created')
 
@@ -68,6 +68,10 @@ class Task:
             if match:
                 found.append(int(match[1]))
         return [f'{prefix}{n}' for n in sorted(found)]
+
+    def asks_folder(self, item_id: str) -> Path:
+        """Where the asks of an inbox item are: inbox/i<N>/asks/."""
+        return self.folder / 'inbox' / item_id / 'asks'
 
     def has(self, item_id: str) -> bool:
         return bool(re.fullmatch(r'[sdir]\d+', item_id or '')) and self.path(item_id).is_file()
@@ -154,10 +158,24 @@ def write(path: Path, fields: dict, body: str, order) -> None:
 def new_file(task: Task, prefix: str) -> tuple[str, Path]:
     """Takes the next number of an item kind by creating its file with O_EXCL: (id, path). A number taken meanwhile
     moves to the next, so two writers never share one. The file is empty until the caller writes it."""
-    folder = task.folder / FOLDERS[prefix]
+    return take(task.folder / FOLDERS[prefix], prefix)
+
+
+def numbered(folder: Path, prefix: str) -> list[str]:
+    """The ids `<prefix><N>` of the files `<prefix><N>.md` of a folder, in their numbers' order."""
+    found = []
+    for path in folder.glob(f'{prefix}*.md') if folder.is_dir() else []:
+        match = re.fullmatch(rf'{prefix}(\d+)\.md', path.name)
+        if match:
+            found.append(int(match[1]))
+    return [f'{prefix}{n}' for n in sorted(found)]
+
+
+def take(folder: Path, prefix: str) -> tuple[str, Path]:
+    """Creates the next `<prefix><N>.md` of a folder with O_EXCL: (id, path)."""
     folder.mkdir(parents=True, exist_ok=True)
-    taken = task.ids(prefix)
-    number = int(taken[-1][1:]) + 1 if taken else 1
+    taken = numbered(folder, prefix)
+    number = int(taken[-1][len(prefix):]) + 1 if taken else 1
     while True:
         path = folder / f'{prefix}{number}.md'
         try:

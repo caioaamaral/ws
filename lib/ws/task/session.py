@@ -194,7 +194,8 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
     if sid and task.has(sid):
         lines += ['', f'`{place.short_rel(task.path(sid))}`:', '', task.path(sid).read_text().strip()]
     subtasks = views.items(task, 's')
-    mine = [views.item_object(task, i, f, b, subtasks) for i, f, b in views.items(task, 'i')
+    # never an ask: the asks stay apart from the review (ADR 0003, D10)
+    mine = [views.item_object(task, i, f, b, subtasks, asked={}) for i, f, b in views.items(task, 'i')
             if f.get('status') == 'open']
     mine = [item for item in mine if concerns(item, name, sid) or (not sid)]
     if mine:

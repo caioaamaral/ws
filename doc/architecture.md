@@ -155,8 +155,10 @@ of a task fork's questions.
 | --- | --- |
 | `store` | where tasks are (the role's path), finding one by `<package>/<name>` or `<name>`, the lock, the files and their numbers |
 | `views` | the JSON objects of `list`, `show` and `inbox list` ([Tasks as JSON](claude-code.md#tasks-as-json)) and their text forms |
-| `actions` | every write: new, close, the subtasks, decisions, inbox items and their answers, the request to the lead |
+| `actions` | every write: new, close, the subtasks, decisions, inbox items and their answers with the review's comments, the request to the lead |
 | `session` | a fork on a task: its checks, bounds and registry fields, `WS_TASK`/`WS_SUBTASK`, its peers within the task, its start context |
+| `diff` | an item's `range` as hunks for the review page (`inbox diff`), from `git diff --raw -z` and the patch read by its hunk counts |
+| `asks` | the review page's questions (`ask`, `asks`): the ask files, the explainer's context and run, `repeats`, and the refusal to a task fork |
 | `cli` | the command line; only it prints |
 
 ### The checks: ci/

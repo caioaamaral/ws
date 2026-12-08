@@ -36,7 +36,9 @@ ws task show <task> --json     # the same, as data
 
 Then read `task.md` (goal, acceptance criteria `a1`, `a2`..., out of scope), `plan.md` if it exists, every
 `subtasks/s<N>.md` (its "Handoff notes" say where its fork stopped) and every open `inbox/i<N>.md`. Requests the
-user's answers sent you arrive at start or through the ws inbox: each says which item was answered and how.
+user's answers sent you arrive at start or through the ws inbox: each says which item was answered and how, with the
+review's comments on the diff, one per line as `<file>:<n>: <text>`. The user's questions on a diff
+(`inbox/<item>/asks/`, `ws task ask`) are theirs alone: you never read or run them, and a hook refuses it.
 
 Act on the state you find:
 
@@ -99,7 +101,8 @@ Re-read the task (step 1) and update `plan.md` when:
 - a subtask is done (`ws task subtask done` by its fork, or its request): what it changes for the others, which
   subtasks can start now, whether a gate is due;
 - a contract changes: which subtasks depend on it, which need a `contract` item for the user;
-- the user answers an item with `changes`: what their note asks, and the new item that supersedes it.
+- the user answers an item with `changes`: what their note and comments ask (pass each comment to the fork whose
+  subtask owns that file), and the new item that supersedes it.
 
 ## 6. Review before a gate
 

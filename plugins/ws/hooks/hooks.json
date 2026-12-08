@@ -1,5 +1,5 @@
 {
-  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); who writes which file of a task (task-guard.py); a subtask's fork stops only with its tests passing and its handoff notes written (task-stop.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
+  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); the explainer subagent limited to Read, Grep and Glob, other asks out of its reach (explainer-guard.py); who writes which file of a task, and no task fork reading the asks (task-guard.py); a subtask's fork stops only with its tests passing and its handoff notes written (task-stop.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
   "hooks": {
     "PreToolUse": [
       {
@@ -16,7 +16,16 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/explainer-guard.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob",
         "hooks": [
           {
             "type": "command",
