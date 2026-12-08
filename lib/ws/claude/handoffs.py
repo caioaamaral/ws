@@ -21,9 +21,10 @@ from .registry import load
 from .requests import change_file
 from .text import now_iso
 
-FIELDS = ('from', 'for', 'entrypoint', 'topic', 'goal', 'paths', 'asked', 'state', 'taken', 'taken_by',
-          'started', 'declined', 'reason')
+FIELDS = ('from', 'for', 'entrypoint', 'topic', 'goal', 'paths', 'task', 'subtask', 'lead', 'asked', 'state', 'taken',
+          'taken_by', 'started', 'declined', 'reason')
 STATES = ('pending', 'taken', 'started', 'declined')
+TASK_FIELDS = ('task', 'subtask', 'lead')  # only in a handoff written by `fork --task`
 LEGACY = Path('.claude') / 'handoffs'
 
 log = logging.getLogger('ws.claude.handoffs')
@@ -73,7 +74,28 @@ def start_command(place: Place, fields: dict, path: Path) -> str:
         words += ['--goal', fields['goal']]
     if fields.get('paths'):
         words += ['--paths'] + list(fields['paths'])
+    words += task_words(fields)
     return ' '.join(shlex.quote(word) for word in words + ['--start'])
+
+
+def task_words(fields: dict) -> list[str]:
+    """`--task <t> [--subtask s<N>] [--lead]` of a handoff's (or fork's) task fields; [] without a task."""
+    if not fields.get('task'):
+        return []
+    words = ['--task', fields['task']]
+    if fields.get('subtask'):
+        words += ['--subtask', fields['subtask']]
+    if fields.get('lead'):
+        words.append('--lead')
+    return words
+
+
+def task_defaults(path: Path) -> tuple[str | None, str | None, bool]:
+    """(task, subtask, lead) a handoff written by `fork --task` from inside a session names in its frontmatter."""
+    fields = frontmatter.read(path.read_text())[0]
+    task = fields.get('task') if isinstance(fields.get('task'), str) else None
+    subtask = fields.get('subtask') if isinstance(fields.get('subtask'), str) else None
+    return task or None, subtask or None, fields.get('lead') is True
 
 
 def as_object(place: Place, path: Path, registry: dict) -> dict | None:
@@ -91,7 +113,7 @@ def as_object(place: Place, path: Path, registry: dict) -> dict | None:
         return None
     out = {'name': Path(path).stem, 'path': rel}
     for key in FIELDS:
-        if key not in ('started',):
+        if key not in ('started',) and (key not in TASK_FIELDS or fields.get('task')):
             out[key] = fields.get(key)
     out['paths'] = list(out['paths'] or [])
     out['command'] = start_command(place, fields, path)

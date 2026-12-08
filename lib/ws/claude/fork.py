@@ -50,8 +50,14 @@ def start_line(place: Place, args, handoff: Path | None) -> str:
             words += [flag, value]
     if args.paths:
         words += ['--paths'] + args.paths
+    words += handoffs.task_words({'task': task_arg(args), 'subtask': getattr(args, 'subtask', None),
+                                  'lead': getattr(args, 'lead', False)})
     words += args.claude_args + ['--start']
     return ' '.join(shlex.quote(word) for word in words)
+
+
+def task_arg(args) -> str | None:
+    return getattr(args, 'task', None)
 
 
 def fork(place: Place, args, confirm, say) -> Exec | list[str]:
@@ -75,8 +81,13 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
     if name in {f.get('name') for sid, f in registry['forks'].items() if sid not in unstarted}:
         raise ClaudeError(f'ws claude: a session named {name} exists; resume it with: ws claude resume {name}')
     written_goal, written_paths = handoffs.defaults(place, handoff) if handoff else (None, None)
+    if handoff and not task_arg(args):
+        args.task, args.subtask, args.lead = handoffs.task_defaults(handoff)
+    from ..task import session as task_session
+    on_task = task_session.prepare(place, task_arg(args), getattr(args, 'subtask', None),
+                                   bool(getattr(args, 'lead', False)), registry)
     goal = args.goal or written_goal or (handoffs.goal_of(handoff) if handoff else None) or (
-        first_line(args.prompt, 100) if args.prompt else None)
+        first_line(args.prompt, 100) if args.prompt else None) or (on_task.goal if on_task else None)
     if args.print:
         return [start_line(place, args, handoff)]
     # The printed command leaves them to the handoff, read again when it runs.
@@ -96,12 +107,17 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
         first_message.append(f'Read `{place.short_rel(handoff)}` and follow it.')
     if args.prompt:
         first_message.append(args.prompt)
+    if on_task:
+        from .bounds import entry_paths
+        args.paths = task_session.bounds(on_task, place, entry_paths(entry, place.root), args.paths)
     session_id = str(uuid.uuid4())
     record = {'name': name, 'entrypoint': args.entrypoint, 'created': local_now()}
     if goal:
         record['goal'] = goal
     if args.paths:
         record['paths'] = args.paths
+    if on_task:
+        record.update(task=on_task.task.id, subtask=on_task.subtask or '')
     if handoff:
         record['handoff'] = place.short_rel(handoff)
     if args.prompt:
@@ -120,6 +136,8 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
             said.append(f'dropped the fork {name} ({sid[:8]}), quit before its first message')
         registry['forks'][session_id] = record
         save(registry, place.registry_file)
+    if on_task:
+        task_session.record(on_task, name, registry)
     # The handoff's version as written, before ws marks it started (which changes it).
     handoff_version = blob_hash(handoff) if handoff else None
     if handoff:
@@ -130,6 +148,7 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
                  handoff_version=handoff_version, goal=goal, paths=args.paths,
                  inherited_lines=line_count(place.project / f"{entry['id']}.jsonl"))
     channel, environ = inbox.channel_args(place, session_id)
+    environ.update(task_session.environ(record))
     argv = (['claude'] + channel + ['--resume', entry['id'], '--fork-session', '--session-id', session_id, '-n', name]
             + args.claude_args + (['\n\n'.join(first_message)] if first_message else []))
     return Exec(argv, place.root, environ, said)
@@ -149,6 +168,9 @@ def write_handoff(place: Place, args, name: str, goal: str | None, handoff: Path
     fields_new = {'from': asker['name'] if asker else None, 'for': name, 'entrypoint': args.entrypoint,
                   'topic': args.topic, 'goal': goal, 'paths': args.paths or [], 'asked': now_iso(),
                   'state': 'pending'}
+    if task_arg(args):
+        fields_new.update(task=task_arg(args), subtask=getattr(args, 'subtask', None) or None,
+                          lead=bool(getattr(args, 'lead', False)))
     if handoff:
         path = handoff
         with FileLock(path):
@@ -179,8 +201,10 @@ def write_handoff(place: Place, args, name: str, goal: str | None, handoff: Path
 
 
 def resume(place: Place, key: str, claude_args: list[str]) -> Exec:
+    from ..task.session import environ as task_environ
     session = sessions.find(place, key)
     events.write('resume', place.root, session=session.id, name=session.name)
     channel, environ = inbox.channel_args(place, session.id)
+    environ.update(task_environ(load(place.registry_file)['forks'].get(session.id)))
     return Exec(['claude'] + channel + ['--resume', session.id] + claude_args, Path(session.cwd or place.root),
                 environ, [])

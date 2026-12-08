@@ -104,7 +104,7 @@ def session_object(place: Place, session_id: str, kind: str, registry: dict, liv
         session.name if session else None)
     if kind == 'legacy':
         paths = []
-    return {
+    item = {
         'id': session_id,
         'name': name,
         'kind': kind,
@@ -126,6 +126,10 @@ def session_object(place: Place, session_id: str, kind: str, registry: dict, liv
         'pending': pending.get(session_id, 0),
         'peers': peers.listed(place, session_id, registry) if info and kind != 'entrypoint' else [],
     }
+    if fork.get('task'):
+        # Only for a fork started with --task (ADR 0003, D8): the others keep the shape they had.
+        item.update(task=fork['task'], subtask=fork.get('subtask') or '')
+    return item
 
 
 def workspace_object(place: Place, live: dict) -> dict:

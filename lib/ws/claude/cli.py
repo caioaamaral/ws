@@ -79,6 +79,12 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('--prompt', metavar='TEXT',
                      help='the first message ("-" reads it from stdin); its first line is the goal unless --goal or '
                      '--handoff gives one; with --handoff it follows the handoff line')
+    sub.add_argument('--task', metavar='TASK', help='work on a task (ws task): <package>/<name>, or <name>; the fork '
+                     'gets WS_TASK and WS_SUBTASK, and its peers within the task first')
+    sub.add_argument('--subtask', metavar='s<N>', help="with --task: the active subtask it works on; the subtask's "
+                     'paths become its bounds, and the subtask names it in `fork`')
+    sub.add_argument('--lead', action='store_true', help="with --task: make it the task's lead (task.md's `lead`), "
+                     'which gets the answers to the inbox as requests')
     sub.add_argument('--start', action='store_true',
                      help='start Claude even from inside a Claude Code session (there, fork writes a handoff instead)')
     sub.add_argument('--print', action='store_true', help='print the command that starts this fork; record nothing')
