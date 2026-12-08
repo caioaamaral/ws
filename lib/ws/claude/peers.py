@@ -1,5 +1,7 @@
 """Peers: the running sessions whose bounds overlap a session's, in its workspace or any other the search finds. The
-SessionStart and UserPromptSubmit hooks (`peers --hook`, ws.claude.hooks) tell each session about its peers.
+SessionStart and UserPromptSubmit hooks (`peers --hook`, ws.claude.hooks) tell each session about its peers. A fork
+with a task (`fork --task`) sees first every running fork of the same task, overlap or not (ws.task.session.peers),
+then the others by overlap, those already listed left out.
 """
 from __future__ import annotations
 
@@ -90,10 +92,13 @@ def describe(place: Place, session_id: str, registry: dict) -> tuple[str, list[d
              + (f'Your goal: {goal}.' if declared else 'You have no declared goal.')]
     lines.append(bounds.nag(place, session_id, registry) or
                  'Keep them current with `ws claude scope`: `--goal "<one line>"`; ' + PATHS_OPTIONS + '.')
-    peers = of(place, session_id, registry)
+    from ..task import session as task_session
+    in_task = task_session.peers(place, session_id, registry, sessions.running(place))
+    lines += task_session.describe_peers(in_task)
+    peers = [p for p in of(place, session_id, registry) if p['id'] not in {t['id'] for t in in_task}]
     if not peers:
         lines.append('No other running session overlaps your bounds.')
-        return '\n'.join(lines), peers
+        return '\n'.join(lines), in_task + peers
     lines.append('Other sessions running now whose bounds overlap yours. Do not edit files inside their bounds '
                  'without need; when you must, or when your work changes something they rely on, tell them '
                  '(SendMessage to their name) or tell the user:')
@@ -102,4 +107,4 @@ def describe(place: Place, session_id: str, registry: dict) -> tuple[str, list[d
             f'no declared goal; first request: "{peer["request"]}"' if peer['request'] else 'no declared goal')
         where = f', in the workspace {peer["workspace"]}' if peer.get('workspace') else ''
         lines.append(f'- `{peer["name"]}` ({peer["status"]}{where}); bounds: {", ".join(peer["paths"])}; {what}')
-    return '\n'.join(lines), peers
+    return '\n'.join(lines), in_task + peers
