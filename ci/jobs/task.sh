@@ -2,8 +2,8 @@
 # Tasks (`ws task`, ADR 0003) through bin/ws in a sandbox workspace: a task and its gates, subtasks proposed and
 # approved, a lead and two forks started with `ws claude fork --task` (a fake claude), a fork proposing a subtask, the
 # user's answer reaching the lead as a request, the JSON of `show`, `list` and `inbox list`, the start hook writing
-# WS_TASK and WS_SUBTASK, and a task fork's brief refusing a question that is not --side. Each command's cases are
-# specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+# WS_TASK and WS_SUBTASK, a review recorded and attached to a gate item, and a task fork's brief refusing a question
+# that is not --side. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -66,6 +66,19 @@ shown=$(mt show bridge --json)
 [[ $(python3 "$ws" claude list --json | jq_ '[f.get("subtask") for f in d["workspaces"][0]["entrypoints"][0]["forks"]]' | tr -d "'" ) \
    == *s1* ]] || fail 'claude list --json shows the subtask'
 
+# --- a review, written by ws task review add, attached to the G3 item
+mt subtask propose bridge --title 'Its tests' --why tests --paths 'src/driver/**' --test true >/dev/null || fail 'propose --test'
+mt inbox add bridge --type gate --gate G3 --title integration --blocks all >/dev/null || fail 'G3'
+mt review add bridge --subtask s1 --range src/driver@a..b --verdict changes --criterion a1=unmet --item i7 \
+  --finding '{"severity": "high", "file": "driver.cpp", "issue": "drops the last point", "confirmed": true}' >/dev/null \
+  || fail 'review add'
+shown=$(mt show bridge --json)
+[[ $(jq_ '[(r["id"], r["verdict"], r["criteria"][0]["met"], r["findings"][0]["confirmed"]) for r in d["reviews"]]' <<<"$shown") == \
+   "[('r1', 'changes', False, True)]" ]] || fail "show: the review's fields ($(jq_ 'd["reviews"]' <<<"$shown"))"
+[[ $(jq_ '[i["review"]["id"] for i in d["inbox"] if i["id"] == "i7"]' <<<"$shown") == "['r1']" ]] \
+  || fail 'the review is the G3 item'"'"'s evidence'
+[[ $(jq_ '[s["test"] for s in d["subtasks"] if s["id"] == "s4"]' <<<"$shown") == "['true']" ]] || fail "the subtask's test"
+
 # --- the start hook and the brief
 env_file=$sandbox/env
 echo "{\"session_id\": \"$driver\", \"hook_event_name\": \"SessionStart\"}" |
@@ -76,5 +89,5 @@ CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Which type?' >/de
   && fail 'a task fork asks a blocking question in the inbox, not its brief'
 CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Off topic?' --side >/dev/null || fail 'a side question'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, show/list/inbox JSON, the hook'
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook'
 exit $status
