@@ -142,6 +142,23 @@ since Claude Code keys a project by the folder the session started in).
 | `listing`, `context`, `relocate`, `hooks`, `cli` | `list` and its JSON; `context`; a moved workspace followed; the hooks' texts; the command line |
 | `settings` | the OpenTelemetry variables in the user's settings and the receiver's user service, for `metrics.telemetry`'s apply step; the allow rules of a workspace's settings, and their `check()` |
 
+### Tasks: ws task
+
+`ws.task` keeps a workspace's tasks ([ADR 0003](adr/0003-task-layer.md)): folders of the role `task`
+(`tasks/<package>/<name>/`), one file per subtask, decision, inbox item and review, their front matter written only by
+`ws task`, each write under the task folder's lock and through a temporary file, each new number taken with `O_EXCL`.
+It reuses `ws.claude`'s `Place` and registry, and its requests to tell the task's lead of each answer; `ws.claude`
+calls `ws.task.session` back for `fork --task`, the start hook's context and the task's peers, and the brief's refusal
+of a task fork's questions.
+
+| Module | Holds |
+| --- | --- |
+| `store` | where tasks are (the role's path), finding one by `<package>/<name>` or `<name>`, the lock, the files and their numbers |
+| `views` | the JSON objects of `list`, `show` and `inbox list` ([Tasks as JSON](claude-code.md#tasks-as-json)) and their text forms |
+| `actions` | every write: new, close, the subtasks, decisions, inbox items and their answers, the request to the lead |
+| `session` | a fork on a task: its checks, bounds and registry fields, `WS_TASK`/`WS_SUBTASK`, its peers within the task, its start context |
+| `cli` | the command line; only it prints |
+
 ### The checks: ci/
 
 `ws ci` checks a workspace's setup and this package the way a CI pipeline would, on the user's machine. `ci/run`

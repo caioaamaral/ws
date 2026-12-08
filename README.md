@@ -172,6 +172,7 @@ In a workspace (active, or named with `-C`):
 | `ws package new <name> [--kind <kind>]` | A package in `src/<name>` from the template `package/` (or `package-<kind>/`): a git repository with nothing committed, linked in `packages/`, added to the VS Code file. Only a `packages` workspace has one without `--kind`. |
 | `ws status [--short]` | The workspace's repository: what is not committed or not pushed; on the instance, every workspace's too. |
 | `ws claude ...` | Claude Code sessions: entrypoints, forks, peers, refreshes, requests left for a session that is not running (`request`) and handoffs for new ones (`handoff`) ([Claude Code in the workspaces](doc/claude-code.md)). |
+| `ws task ...` | Tasks above forks: a goal with acceptance criteria in `tasks/<package>/<name>/`, its subtasks (`subtask propose\|approve\|park\|done`), the lead's decisions (`decision add`) and the inbox the user approves at four gates (`inbox add\|list\|approve\|changes\|park`); `list` and `show`, `--json` on every command; `ws claude fork --task <task> --subtask s<N>\|--lead` starts a fork on one ([Tasks](doc/claude-code.md#tasks)). |
 | `ws housekeeping [--check]` | Checks the layout (links, indexes, `COLCON_IGNORE`, `env.sh`, mdquill's lookup lines, posted PR drafts) and fixes only the mechanical problems; `--check` changes nothing. |
 | `ws ci [<job>...]` | The [checks](ci/README.md) of the workspace and of this package, in layers: this package's jobs, the instance's, the workspace's own (`--all`, `--list`, `--live`). |
 
@@ -306,7 +307,7 @@ holds is the instance's data too, one `[link "<name>"]` section each in `~/ws/.w
 ```
 
 `<ws path>` is the workspace's path below the instance (`mosa/mosa-ros2`), `<ws>` its name. The instance template has
-seven: `plans`, `issues`, `prs`, `scratchpads`, `experiments`, `metrics` and `ci`, the last beside the instance's
+eight: `plans`, `issues`, `prs`, `tasks`, `scratchpads`, `experiments`, `metrics` and `ci`, the last beside the instance's
 own jobs in `~/ws/ci/` (see [The layers](ci/README.md#the-layers)): its `keep = jobs triggers` names the
 instance's own entries there, and a workspace whose path would take one, or go below one, gets no link and is reported.
 `ws -C <instance> housekeeping` (and

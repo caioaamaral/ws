@@ -13,6 +13,7 @@ adds what is specific to it.
   - [Sessions running alongside](#sessions-running-alongside)
   - [Requests between sessions](#requests-between-sessions)
   - [The brief](#the-brief)
+  - [Tasks](#tasks)
 - [Daily workflow](#daily-workflow)
 - [The ws claude command](#the-ws-claude-command)
 - [Adding a package](#adding-a-package)
@@ -21,6 +22,7 @@ adds what is specific to it.
   - [The ws plugins](#the-ws-plugins)
   - [Hooks](#hooks)
 - [For tools: the JSON list, requests and handoffs](#for-tools-the-json-list-requests-and-handoffs)
+  - [Tasks as JSON](#tasks-as-json)
 - [Files](#files)
 
 ## The idea
@@ -267,6 +269,81 @@ checks it and prints version 2 also for a file of version 1, written by hand by 
   `side`. Set by tools: `answer` with `answered` (the time), then `delivered` once typed into the session.
 - **`read`:** set by `seen`, when the user read a brief that asks nothing; any write by the session clears it.
 
+### Tasks
+
+A **task** is one piece of work that needs several forks: one goal with acceptance criteria, split into
+**subtasks** that forks do, and an **inbox** where the user approves the work at four **gates** and nowhere else
+([ADR 0003](adr/0003-task-layer.md)). Subtasks can appear while the task runs: a fork that finds work outside its
+subtask proposes one, and the lead or the user decides. Forks without a task keep working as above.
+
+A task is the folder of the role `task` (`tasks/<package>/<name>/` by default), in the workspace that owns its main
+package; the instance links each workspace's `tasks/` like its `plans/`. It holds one file per item, each with one
+writer:
+
+| File | What it is | Written by |
+| --- | --- | --- |
+| `task.md` | the goal, the acceptance criteria (`a1`, `a2`...), the lead, the status and the four gates, in its front matter | the user: `ws task new`, `close`, an answer to a gate item, or the editor for its text |
+| `plan.md` | how the work is split, in what order | the lead |
+| `contracts/<name>.md` | an interface several subtasks share, frozen once G2 is approved | its drafter until G2, then the user |
+| `subtasks/s<N>.md` | a subtask: title, parent, fork, paths, status, why, who proposed it, the item that decides it; its "Handoff notes" section | the front matter: `ws task`; the notes: the owning fork |
+| `decisions/d<N>.md` | a reversible decision the lead took alone | `ws task decision add`, then the lead's text |
+| `inbox/i<N>.md` | an item waiting for the user | `ws task` only |
+| `reviews/r<N>.md` | a reviewer's report on an item | the reviewer |
+
+Numbers are taken by creating the file with `O_EXCL`, so two forks proposing at once get two files; every write of
+`ws task` is a temporary file renamed over the target, under the lock `.lock` of the task folder. The front matter
+holds lists and maps as one-line JSON, which `ws.lib.frontmatter` reads back.
+
+**The gates:** G0 spec (`task.md` before any fork works on it), G1 decomposition (`plan.md` and the subtasks it
+proposes), G2 contracts (`contracts/`, frozen once approved), G3 integration (the result against every criterion,
+with the reviewer's report). A gate is `pending` (no item), `open` (an item waits), `approved`, or `changes` (a new
+item, `--supersedes` the old one, reopens it). The task is `spec` until G0 is approved, `active` until G3 is, then
+`done`; `ws task close` sets `closed` for a task dropped before.
+
+**The answers:** approving a gate item approves the gate; approving G1 or a `subtask-proposal` makes the subtasks it
+refers to (for a G1 that names none, every proposed one) `active`, and answers the proposals they had; parking it
+parks them; approving a `decision-batch` with `--veto d<N>` marks those decisions `vetoed`. Each answer is also sent
+to the task's lead as a request ([Requests between sessions](#requests-between-sessions)): pushed by its ws inbox
+when it runs with one, else left for its next start, even while it runs without one (`ws claude request --queue`).
+Without a lead, the answer says so on stderr and still succeeds.
+
+| Command | What it does |
+| --- | --- |
+| `ws task new <name> --package <p> --goal "<line>" [--accept "<criterion>"]...` | Writes `task.md`, status `spec`, every gate `pending`. |
+| `ws task list [--all] [--json]` | The workspace's tasks (every workspace's with `--all`): status, gates, subtask counts, open items. |
+| `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state, decisions, the inbox, reviews. |
+| `ws task close <task> [--reason "<why>"]` | Status `closed`. |
+| `ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...]` | A subtask `proposed`, and the `subtask-proposal` item that decides it. Run by a fork of the task, the parent defaults to its own subtask, the paths to the parent's. |
+| `ws task subtask approve\|park <task> s<N> [--note "<n>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. |
+| `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
+| `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
+| `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal` or `decision-batch` (its decisions in `--refs`). |
+| `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first. |
+| `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]...` | Approves an item, once. |
+| `ws task inbox changes <task> i<N> --note "<n>"` | Asks for changes; a new item supersedes it. |
+| `ws task inbox park <task> i<N> [--note "<n>"]` | Sets it aside. |
+
+`<task>` is `<package>/<name>`, or `<name>` alone when it is unique in the workspace; `ws -C <workspace> task ...`
+reaches another one. Every command takes `--json`: a read prints the shapes of [Tasks as JSON](#tasks-as-json), a
+write the object it wrote. A refusal goes to stderr with exit 1; a wrong use exits 2.
+
+**A fork on a task:** `ws claude fork <entrypoint> <topic> --task <task> --subtask s<N>` starts a fork on an active
+subtask: its bounds are the subtask's paths (else the entrypoint's), what `--paths` adds, and its own subtask file;
+its goal defaults to the subtask's title; the subtask names it in `fork`. A subtask whose fork is still running and
+not done is refused, so the next fork takes over only once the first is done. `--lead` instead makes the fork the
+task's lead (`lead` in `task.md`, refused while another lead is not done), bounded by the entrypoint's bounds (or
+`--paths`) and the task folder. Either way the fork's `sessions.json` entry gets `task` and `subtask` (empty for the
+lead), `list --json` shows them, and Claude Code starts with `WS_TASK` and `WS_SUBTASK` set; from inside a session the
+handoff written for the fork carries `task`, `subtask` and `lead`, and its start command the options.
+
+**What a fork on a task gets:** at `SessionStart`, the peers hook writes `WS_TASK` and `WS_SUBTASK` into
+`$CLAUDE_ENV_FILE` for its shell commands, and adds `task.md`, its subtask file and the open items that concern it
+(its subtask in their `blocks` or `refs`, `all` in their `blocks`, or raised by it; the lead sees every open item)
+to its context, with how task work is asked and answered. Its peers list first every running fork of the same task,
+overlap or not, with its subtask's id, status and title, then the peers by overlap, those already listed left out.
+Its blocking questions go to the inbox: `ws claude brief ask` without `--side` is refused with the command to use,
+and a smaller question is the lead's. `claude-metrics` records `task` and `subtask` in every event of the session.
+
 ## Daily workflow
 
 ```sh
@@ -307,8 +384,8 @@ another. The `ws` plugin's hooks pass `-C "$CLAUDE_PROJECT_DIR"`.
 | `ws claude entrypoint add <package>` | Creates the package entrypoint (`workspace` creates the workspace entrypoint). `--session <id>` registers an existing session instead. |
 | `ws claude refresh [<entrypoint>...]` | Recreates the named entrypoints from the current files, in parallel, deletes their old sessions and clears their refresh requests. Without a name, lists the pending refresh requests. `--request "<why>" [<entrypoint>]` records one (default: the entrypoint of the fork it runs in); `--hook` is the `SessionStart` hook form. |
 | `ws claude entrypoint remove <name>` | Stops treating a session as an entrypoint (the session is kept). |
-| `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. `--prompt "<text>"` (`-` reads stdin) is the first message: its first line is the goal unless `--goal` or `--handoff` gives one, and with `--handoff` it follows the handoff line. Run from inside a session, it writes a handoff for the fork instead of starting Claude, and needs `--prompt` or `--handoff` to make it whole ([Requests between sessions](#requests-between-sessions)); `fork --handoff` marks such a handoff started; `--start` starts it anyway, `--print` prints the command and records nothing. Options `ws` does not know go to `claude`; a plain sentence after the topic is refused, with a hint to use `--prompt`. |
-| `ws claude request <session> "<text>"` | Leaves a request for a session, taken at its next start, or at once by a running session's inbox ([Requests between sessions](#requests-between-sessions)); `--now` asks for it to be resumed at once. `--list [--json]` shows the open requests; `--done <id>`, `--decline <id> [--reason <why>]` close one; `--take <id> [--by <who>]` marks a pending one taken, `--back <id> [--reason <why>]` puts a taken one back; `--hook` is the `SessionStart` hook form. |
+| `ws claude fork <entrypoint> <topic>` | Starts a fork in the workspace root named `<entrypoint>:<topic>` (an entrypoint given a tag with `entrypoint tag` uses `<tag>:<topic>`; a topic holding a colon is the whole name; `--name` names one session) and records where it came from, with its goal and bounds (`--goal`, `--paths`, `--handoff`: see [Sessions running alongside](#sessions-running-alongside)). The name is the terminal title, so VS Code's terminal list shows it (set `terminal.integrated.tabs.title` to `${sequence}`); Claude Code adds its ✳ mark. `--prompt "<text>"` (`-` reads stdin) is the first message: its first line is the goal unless `--goal` or `--handoff` gives one, and with `--handoff` it follows the handoff line. Run from inside a session, it writes a handoff for the fork instead of starting Claude, and needs `--prompt` or `--handoff` to make it whole ([Requests between sessions](#requests-between-sessions)); `fork --handoff` marks such a handoff started; `--start` starts it anyway, `--print` prints the command and records nothing. Options `ws` does not know go to `claude`; a plain sentence after the topic is refused, with a hint to use `--prompt`. `--task <task> --subtask s<N>` or `--task <task> --lead` starts it on a task ([Tasks](#tasks)). |
+| `ws claude request <session> "<text>"` | Leaves a request for a session, taken at its next start, or at once by a running session's inbox ([Requests between sessions](#requests-between-sessions)); `--now` asks for it to be resumed at once; a session running without the ws inbox is refused, unless `--queue` leaves the request for its next start. `--list [--json]` shows the open requests; `--done <id>`, `--decline <id> [--reason <why>]` close one; `--take <id> [--by <who>]` marks a pending one taken, `--back <id> [--reason <why>]` puts a taken one back; `--hook` is the `SessionStart` hook form. |
 | `ws claude handoff` | The handoffs asked for new sessions from inside a session ([Requests between sessions](#requests-between-sessions)): `--list [--json]` the open ones whose fork has not started, with their start command; `--take <handoff> [--by <who>]`, `--back <handoff> [--reason <why>]`, `--decline <handoff> [--reason <why>]`, by name or path. |
 | `ws claude resume <session>` | Resumes a session by name, id or id prefix. |
 | `ws claude context <session>` | What a session knows and where each piece comes from: instructions recorded in its transcript, what a new session would load now (CLAUDE.md chain, rules and their paths, the memory index), memory files read or written, files read and edited, context size. |
@@ -420,7 +497,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
+| `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
@@ -494,6 +571,7 @@ A session object:
 | `transcript` | false for a fork started but not yet past its first message (Claude Code writes the transcript then); when it is not running either, it was quit before one: never started, `rm` drops it |
 | `pending` | the number of requests still pending for it (matched by its name) |
 | `peers` | for a running session, the running sessions whose bounds overlap: `{"id", "name", "state", "workspace"}`, `workspace` null when it is the same; `[]` otherwise |
+| `task`, `subtask` | only for a fork started with `fork --task` ([Tasks](#tasks)): the task, `<package>/<name>`, and its subtask, `s<N>`, empty for the task's lead; absent for any other session |
 
 The state comes from the file Claude Code keeps for each running process, `~/.claude/sessions/<pid>.json` (its
 `status`, `waitingFor` and `statusUpdatedAt`). That file is not documented by Claude Code, so a release may change
@@ -542,6 +620,125 @@ add `name` (the file's stem), `path` and `command`, the exact line that starts t
 (`ws -C <workspace root> claude fork <entrypoint> <topic> --handoff <path> ... --start`; `--start` so the line starts
 Claude even in a terminal that belongs to a session).
 
+### Tasks as JSON
+
+What `ws task list|show --json` and `ws task inbox list --json` print; the WS Sessions Tasks view reads nothing else,
+and writes only through `ws task`. Every object carries `"version": 1` at its top; times are UTC, ISO 8601 with `Z`;
+paths are absolute.
+
+**A task, in a list:** `ws task list --json` prints `{"version": 1, "tasks": [<task>...]}`, the tasks with the most
+open items first, then by name:
+
+```json
+{
+  "id": "renderer/lidar-bridge",
+  "workspace": "robots-sim",
+  "workspace_root": "/home/me/ws/robots/robots-sim",
+  "package": "renderer",
+  "name": "lidar-bridge",
+  "path": "/home/me/ws/robots/robots-sim/tasks/renderer/lidar-bridge",
+  "goal": "Bring the lidar into the renderer with under 5 ms added latency.",
+  "lead": "robots-sim:lidar-lead",
+  "status": "active",
+  "gates": {
+    "G0": {"name": "spec", "status": "approved", "item": "i1", "at": "2026-12-07T10:00:00Z"},
+    "G1": {"name": "decomposition", "status": "approved", "item": "i4", "at": "2026-12-07T11:00:00Z"},
+    "G2": {"name": "contracts", "status": "open", "item": "i8", "at": null},
+    "G3": {"name": "integration", "status": "pending", "item": null, "at": null}
+  },
+  "next_gate": "G2",
+  "subtasks": {"proposed": 1, "active": 2, "done": 1, "parked": 0},
+  "inbox_open": 2,
+  "created": "2026-12-07T09:40:00Z"
+}
+```
+
+- `status`: `spec`, `active`, `done` or `closed` (then also `closed`, the time, and `reason`). A gate's `status`:
+  `pending`, `open`, `approved` or `changes`. `lead` is `null` until a fork is made the lead.
+- `next_gate`: the first gate not `approved`, or `null` once all are. With `--all`, `workspace` tells apart the
+  tasks of several workspaces.
+
+**A task, shown:** `ws task show <task> --json` prints `{"version": 1, "task": <task>, ...}`, the task as in the list
+plus `acceptance` and `body`:
+
+```json
+{
+  "version": 1,
+  "task": {"...": "as in the list", "acceptance": [{"id": "a1", "text": "The point cloud is drawn"}],
+           "body": "the text of task.md below its front matter"},
+  "plan": {"path": ".../plan.md", "exists": true},
+  "contracts": [{"name": "Points.idl", "path": ".../contracts/Points.idl.md", "frozen": false}],
+  "subtasks": [
+    {
+      "id": "s3", "title": "A point type", "parent": "s1",
+      "fork": null, "paths": ["src/driver/**"],
+      "status": "proposed", "why": "both sides share it",
+      "proposed_by": "robots-sim:driver", "item": "i7",
+      "created": "2026-12-07T16:51:00Z", "notes": "the Handoff notes section's text",
+      "path": ".../subtasks/s3.md",
+      "session": null
+    }
+  ],
+  "decisions": [
+    {"id": "d2", "title": "Draw at 60 Hz", "subtask": "s2", "status": "taken", "by": "robots-sim:lidar-lead",
+     "created": "2026-12-07T15:00:00Z", "text": "the decision's text", "path": ".../decisions/d2.md"}
+  ],
+  "inbox": ["<item>, every status, oldest first"],
+  "reviews": [
+    {"id": "r3", "item": "i7", "subtask": "s3", "range": "abc123..def456", "verdict": "pass",
+     "criteria": [{"id": "a1", "met": true}, {"id": "a2", "met": null}],
+     "findings": [{"severity": "medium", "file": "contracts/Points.idl.md", "issue": "...", "confirmed": true}],
+     "path": ".../reviews/r3.md"}
+  ]
+}
+```
+
+- A subtask's `session`: `null` when `fork` is empty, else `{"id", "state"}` from the workspace's registry and
+  running sessions, `state` one of `running` (busy), `idle` (idle or waiting for the user), `stopped`, `done`, or
+  `none` with `id` `null` when the fork named is not in the registry.
+- A decision's `status`: `taken` or `vetoed`. A review's `verdict`: `pass`, `changes` or `escalate`; a finding's
+  `severity`: `high`, `medium` or `low`; a criterion's `met`: `true`, `false`, or `null` when the review could not
+  tell. A review is the reviewer's file: `show` passes its front matter's `item`, `subtask`, `range`, `verdict`,
+  `criteria` and `findings` through.
+
+**An inbox item:**
+
+```json
+{
+  "id": "i7", "task": "renderer/lidar-bridge", "workspace": "robots-sim",
+  "type": "subtask-proposal", "gate": null,
+  "title": "A point type",
+  "from": "robots-sim:driver",
+  "blocks": ["s1"], "refs": ["s3"],
+  "evidence": ["reviews/r3.md"],
+  "status": "open", "note": "",
+  "created": "2026-12-07T16:51:00Z", "answered": null, "supersedes": null,
+  "body": "what the item asks",
+  "path": ".../inbox/i7.md",
+  "blocked_count": 1,
+  "review": {"id": "r3", "verdict": "pass", "findings": [], "criteria": []},
+  "diff": {"repo": "/home/me/ws/robots/robots-sim/src/driver", "range": "abc123..def456",
+           "files": [{"file": "driver/points.cpp", "added": 52, "removed": 6}]},
+  "vetoed": []
+}
+```
+
+- `type`: `gate`, `contract`, `subtask-proposal` or `decision-batch`; `gate` is `G0` to `G3` for a gate item. `from`
+  is the session that raised it, `null` for the user's own shell.
+- `blocked_count`: how many active or proposed subtasks it holds back; `all`, a gate in `blocks`, and a gate item
+  count every one.
+- `review`: the first review among `evidence`, or `null`. `diff`: from the item's `range` front matter field
+  (`<repo path>@<base>..<head>`, the path relative to the workspace or absolute, set with `inbox add --range`), by
+  `git diff --numstat`, or `null`. `vetoed`: the decisions a `decision-batch` approval vetoed.
+
+**The inbox:** `ws task inbox list --json` prints `{"version": 1, "items": [<item>...]}`, the open items of the
+workspace's tasks (every workspace's with `--all`), sorted gates first (G0 to G3), then by `blocked_count`, largest
+first, then oldest first.
+
+**Writes:** each prints one line and exits 0, or prints the reason on stderr and exits 1 (2 for a wrong use); with
+`--json` it prints the object it wrote, with `"version": 1` (a task, a subtask, a decision, an item). The window
+answers with `ws -C <workspace_root> task inbox approve|changes|park <task> <item> [--note "<n>"] [--veto d<N>]...`.
+
 ### Events for claude-metrics
 
 `ws claude` records what it does to sessions for the claude-metrics tool, which joins them to the transcripts: one
@@ -583,6 +780,7 @@ ws/                        # this package; ~/ws links bin, lib, scripts, templat
 
 <workspace>/
 ├── CLAUDE.md              # workspace instructions, loaded by every session
+├── tasks/<package>/<name>/ # a task: task.md, plan.md, contracts/, subtasks/, decisions/, inbox/, reviews/ (ws task)
 ├── .ws/                   # config (name, kind, group: ws config), manifest (packages/: ws manifest), agents/
 │                          # (requests/<session>/<id>.md, handoffs/, briefs/, written by `ws claude`)
 └── .claude/
