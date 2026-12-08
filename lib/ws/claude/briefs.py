@@ -207,6 +207,8 @@ def read_many(files: list[str]) -> str:
 def command(place: Place, registry: dict, args) -> str | None:
     """Runs a brief action but `read` (args from ws claude brief's parser); returns what it prints, if anything."""
     name, goal = session_of(place, registry, getattr(args, 'session', None))
+    if args.action == 'ask' and not args.side:
+        refuse_task_question(registry, name)
     path = path_of(place, name)
     with FileLock(path):
         brief = load(path, name)
@@ -267,6 +269,21 @@ def command(place: Place, registry: dict, args) -> str | None:
         if action == 'ask':
             return brief['questions'][-1]['id']
         return f'brief of {name}: {sum(not q.get("answered") for q in brief["questions"])} question(s) open'
+
+
+def refuse_task_question(registry: dict, name: str) -> None:
+    """A fork with a task asks its questions in the task's inbox, not its brief (ADR 0003, D5): refuses one that is
+    not `--side`, with the commands to use instead."""
+    fork = next((f for f in registry['forks'].values() if f.get('name') == name and f.get('task')), None)
+    if not fork:
+        return
+    task, subtask = fork['task'], fork.get('subtask') or ''
+    blocks = f' --blocks {subtask}' if subtask else ''
+    raise ClaudeError(
+        f'ws claude brief ask: {name} works on the task {task}, whose questions go to its inbox, not the brief. A '
+        f'question that blocks the task: ws task inbox add {task} --type <contract|decision-batch|gate> --title '
+        f'"<the question>"{blocks} --text "<what it asks>"; a smaller one is the lead\'s to answer (SendMessage to '
+        'the lead, ws task show ' + task + '); a question off the goal: ws claude brief ask --side "<text>".')
 
 
 def answer(path: Path, brief: dict, given_json: str) -> str:

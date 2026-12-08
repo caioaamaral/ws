@@ -90,3 +90,21 @@ def describe_session_start():
         assert not world.env_file.exists() or 'WS_TASK' not in world.env_file.read_text()
         assert [p['name'] for p in peers.describe(world.place, 'f-plain', registry.load(world.place.registry_file))[1]] \
             == ['rs:s2']
+
+
+def describe_brief_questions():
+    def _ask(world, session, *extra):
+        import types
+        from ws.claude import briefs
+        args = types.SimpleNamespace(action='ask', session=session, text='Which rate?', option=None, recommend=None,
+                                     link=None, side='--side' in extra)
+        return briefs.command(world.place, registry.load(world.place.registry_file), args)
+
+    def it_refuses_a_question_of_a_task_fork_with_the_command_to_use(world):
+        from ws.claude.place import ClaudeError
+        with pytest.raises(ClaudeError, match=r'ws task inbox add renderer/bridge .* --blocks s1'):
+            _ask(world, 'rs:s1')
+
+    def it_takes_a_side_question_and_any_from_a_fork_without_a_task(world):
+        assert _ask(world, 'rs:s1', '--side') == 'q1'
+        assert _ask(world, 'rs:plain') == 'q1'
