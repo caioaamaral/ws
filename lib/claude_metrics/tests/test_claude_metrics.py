@@ -335,6 +335,15 @@ class RecordTest(Fixture):
         folder = self.tmp / 'metrics' / 'raw' / source
         return [json.loads(line) for path in sorted(folder.glob('*.jsonl')) for line in path.read_text().splitlines()]
 
+    def test_hook_adds_the_task_of_a_session_started_on_one(self):
+        os.environ.pop('WS_TASK', None)
+        self.assertNotIn('task', record.reduce({'hook_event_name': 'Stop', 'session_id': 's'}))
+        got = record.reduce({'hook_event_name': 'Stop', 'session_id': 's'}, {'WS_TASK': 'renderer/bridge',
+                                                                            'WS_SUBTASK': 's2'})
+        self.assertEqual((got['task'], got['subtask']), ('renderer/bridge', 's2'))
+        lead = record.reduce({'hook_event_name': 'Stop', 'session_id': 's'}, {'WS_TASK': 'renderer/bridge'})
+        self.assertEqual(lead['subtask'], '')
+
     def test_hook_records_the_status_cache_when_it_changed(self):
         for path in (self.tmp / 'metrics' / 'raw' / 'statusline').iterdir():
             path.unlink()
