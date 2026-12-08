@@ -34,6 +34,11 @@
 	kind = pr
 	shape = file
 	track = false
+[role "task"]
+	path = tasks/<package>/<name>/
+	kind = task
+	shape = folder
+	track = false
 
 # The links the instance shows of its workspaces (ws housekeeping makes them, relative, where the target exists): at
 # is where a link goes here, to what it points at; each = workspace makes one per workspace, each = report one per
@@ -50,6 +55,10 @@
 [link "prs"]
 	at = prs/<ws path>
 	to = <ws path>/prs
+	each = workspace
+[link "tasks"]
+	at = tasks/<ws path>
+	to = <ws path>/tasks
 	each = workspace
 [link "scratchpads"]
 	at = scratchpads/<ws path>
