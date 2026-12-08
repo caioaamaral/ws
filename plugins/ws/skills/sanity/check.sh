@@ -105,7 +105,7 @@ if [[ ! -f $tooling_cw ]]; then
   problem tooling "$tooling_cw missing"
 else
   for w in "${workspaces[@]}"; do
-    [[ $(ws -C "$w" config workspace.kind) == tooling ]] && continue
+    [[ $(ws -C "$w" config workspace.kind) == @(tooling|instance) ]] && continue
     rel=$(realpath --relative-to="$WS_HOME" "$(ws -C "$w" config workspace.root)")
     grep -q "\"path\": \"$rel\"" "$tooling_cw" || problem tooling "${tooling_cw#"$HOME"/}: no folder for $w ($rel)"
     grep -q "\"$rel\": true" "$WS_HOME/.vscode/settings.json" 2>/dev/null ||
