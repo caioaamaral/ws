@@ -10,6 +10,6 @@ commands:
   ide <name>    open a workspace in VS Code
   help          this help
 
-in a workspace (ws activate <name>, or -C <name>): deactivate, claude, manifest, package, status, config, housekeeping, ci, ide
+in a workspace (ws activate <name>, or -C <name>): deactivate, claude, task, manifest, package, status, config, housekeeping, ci, ide
 
 Run 'ws <command> --help' for a command's options.

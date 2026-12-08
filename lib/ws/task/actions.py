@@ -1,0 +1,405 @@
+"""Every write of `ws task`: each runs under the task folder's lock, checks the files as they are then, and writes
+the files it changes whole. Each returns (the line to print, the object written, warnings for stderr).
+"""
+from __future__ import annotations
+
+import re
+
+from . import TaskError, store, views
+from .store import GATES, Task
+from ..claude.place import ClaudeError, Place
+from ..claude.text import now_iso
+
+SUBTASK_BODY = '## Handoff notes\n\n<!-- The owning fork\'s: what is done, what is left, where to look. -->\n'
+
+
+class Result:
+    def __init__(self, line: str, obj: dict, warnings: list[str] | None = None):
+        self.line, self.obj, self.warnings = line, obj, warnings or []
+
+
+def caller(place: Place) -> str | None:
+    """The name of the session running this command, or None for the user's own shell."""
+    from ..claude.registry import load
+    from ..claude.requests import caller as session_caller
+    found = session_caller(place, load(place.registry_file))
+    return (found or {}).get('name') or None
+
+
+def caller_fork(place: Place) -> dict:
+    """The registry entry of the session running this command, {} outside one."""
+    from ..claude.registry import load
+    session_id = place.env('CLAUDE_CODE_SESSION_ID')
+    return load(place.registry_file)['forks'].get(session_id or '', {}) if session_id else {}
+
+
+# ----- the task -------------------------------------------------------------------------------------------------------
+
+def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> Result:
+    store.check_name('the task name', name)
+    store.check_name('the package', package)
+    if not goal or not goal.strip() or '\n' in goal.strip():
+        raise TaskError('ws task new: --goal is one line')
+    folder = store.folder_of(place, package, name)
+    if (folder / 'task.md').exists():
+        raise TaskError(f'ws task new: the task {package}/{name} exists ({place.short(folder)})')
+    clash = [t.id for t in store.every(place) if t.name == name]
+    fields = {
+        'kind': 'task', 'name': name, 'package': package, 'goal': goal.strip(), 'lead': None, 'status': 'spec',
+        'acceptance': [{'id': f'a{n}', 'text': text.strip()} for n, text in enumerate(accept or [], 1)],
+        'gates': {gate: {'name': label, 'status': 'pending', 'item': None, 'at': None} for gate, label in GATES.items()},
+        'created': now_iso(),
+    }
+    body = (f'# {name}\n\n{goal.strip()}\n\n## Out of scope\n\n'
+            '<!-- What this task does not do: the user\'s, before G0. -->\n')
+    with store.locked(folder):
+        try:
+            with open(folder / 'task.md', 'x'):
+                pass
+        except FileExistsError:
+            raise TaskError(f'ws task new: the task {package}/{name} was made meanwhile')
+        store.write(folder / 'task.md', fields, body, store.TASK_FIELDS)
+    task = Task(place, package, name, folder)
+    warnings = [f'ws task new: {", ".join(clash)} has the same name: give {task.id} in full'] if clash else []
+    return Result(f'task {task.id}: {place.short(task.file)} (status spec; open G0 with: ws task inbox add {task.id} '
+                  '--type gate --gate G0 --title "<what to approve>")', views.task_object(task), warnings)
+
+
+def change_task(task: Task, change) -> dict:
+    """Under the task's lock: reads task.md, lets `change(fields)` edit it (an error text refuses), writes it back."""
+    with store.locked(task.folder):
+        fields, body = store.read(task.file)
+        error = change(fields)
+        if error:
+            raise TaskError(error)
+        store.write(task.file, fields, body, store.TASK_FIELDS)
+    return fields
+
+
+def close(task: Task, reason: str | None) -> Result:
+    def change(fields):
+        if fields.get('status') in ('done', 'closed'):
+            return f"ws task close: {task.id} is already {fields['status']}"
+        fields.update(status='closed', closed=now_iso())
+        if reason:
+            fields['reason'] = reason
+    change_task(task, change)
+    return Result(f'task {task.id}: closed', views.task_object(task))
+
+
+def set_lead(task: Task, name: str, is_done) -> None:
+    """Makes a session the task's lead, in task.md; refuses while another lead is set and not done
+    (`is_done(name)`)."""
+    def change(fields):
+        lead = fields.get('lead')
+        if lead and lead != name and not is_done(lead):
+            return (f'ws claude: {task.id} has the lead {lead}; end it first (ws claude scope --done, from it) or '
+                    'fork without --lead')
+        fields['lead'] = name
+    change_task(task, change)
+
+
+# ----- subtasks -------------------------------------------------------------------------------------------------------
+
+def subtask_fields(task: Task, sid: str) -> tuple[dict, str]:
+    if not re.fullmatch(r's\d+', sid or '') or not task.has(sid):
+        raise TaskError(f'ws task: {task.id} has no subtask {sid} (ws task show {task.id})')
+    return store.read(task.path(sid))
+
+
+def propose(task: Task, title: str, why: str, parent: str | None, paths: list[str] | None) -> Result:
+    """A new subtask, proposed, and the subtask-proposal item that decides it. The parent defaults to the subtask of
+    the fork that proposes it, when it works on this task."""
+    place = task.place
+    if not title.strip() or not why.strip():
+        raise TaskError('ws task subtask propose: --title and --why are one line each')
+    me, mine = caller(place), caller_fork(place)
+    if parent is None and mine.get('task') == task.id and mine.get('subtask'):
+        parent = mine['subtask']
+    with store.locked(task.folder):
+        if parent:
+            parent_fields = subtask_fields(task, parent)[0]
+            if paths is None:
+                paths = views.as_list(parent_fields.get('paths'))
+        sid, spath = store.new_file(task, 's')
+        iid, ipath = store.new_file(task, 'i')
+        now = now_iso()
+        fields = {'kind': 'subtask', 'id': sid, 'title': title.strip(), 'parent': parent or None, 'fork': None,
+                  'paths': list(paths or []), 'status': 'proposed', 'why': why.strip(), 'proposed_by': me,
+                  'item': iid, 'created': now}
+        store.write(spath, fields, f'# {sid}: {title.strip()}\n\n{SUBTASK_BODY}', store.SUBTASK_FIELDS)
+        item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': 'subtask-proposal', 'gate': None,
+                'title': title.strip(), 'from': me, 'blocks': [parent] if parent else [], 'refs': [sid],
+                'evidence': [], 'status': 'open', 'note': '', 'created': now, 'answered': None, 'supersedes': None}
+        where = ', '.join(paths or []) or "the entrypoint's bounds"
+        text = (f'A new subtask {sid}, "{title.strip()}"{f", under {parent}" if parent else ""}.\n\nWhy: {why.strip()}'
+                f'\n\nBounds: {where}.\n')
+        store.write(ipath, item, text, store.ITEM_FIELDS)
+    obj = views.subtask_object(task, sid, *store.read(spath), None)
+    return Result(f'subtask {sid} of {task.id}: proposed, decided by the inbox item {iid}', obj)
+
+
+def answer_subtask(task: Task, sid: str, verdict: str, note: str | None) -> Result:
+    """The lead's or the user's direct answer to a subtask: `approve` (proposed or parked to active) or `park`. An open
+    subtask-proposal item about it alone is answered with it."""
+    target = {'approve': 'active', 'park': 'parked'}[verdict]
+    allowed = {'approve': ('proposed', 'parked'), 'park': ('proposed', 'active')}[verdict]
+    me, now = caller(task.place), now_iso()
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') not in allowed:
+            raise TaskError(f"ws task subtask {verdict}: {sid} is {fields.get('status')}")
+        item_id = fields.get('item')
+        fields.update(status=target, answered=now, item=None)
+        if note:
+            fields['note'] = note
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+        if item_id and task.has(item_id):
+            item, text = store.read(task.path(item_id))
+            if item.get('status') == 'open' and item.get('type') == 'subtask-proposal' and views.as_list(
+                    item.get('refs')) == [sid]:
+                item.update(status='approved' if verdict == 'approve' else 'parked', answered=now,
+                            answered_by=me, note=note or f'answered directly (ws task subtask {verdict})')
+                store.write(task.path(item_id), item, text, store.ITEM_FIELDS)
+    obj = views.subtask_object(task, sid, *store.read(task.path(sid)), None)
+    return Result(f'subtask {sid} of {task.id}: {target}', obj)
+
+
+def subtask_done(task: Task, sid: str) -> Result:
+    """The owning fork, or the lead, marks its subtask done; a session that is neither is refused."""
+    place = task.place
+    me = caller(place)
+    lead = store.read(task.file)[0].get('lead')
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') != 'active':
+            raise TaskError(f"ws task subtask done: {sid} is {fields.get('status')}, not active")
+        if me and me not in (fields.get('fork'), lead):
+            raise TaskError(f"ws task subtask done: {sid} belongs to {fields.get('fork') or 'no fork'}; only its fork "
+                            'or the lead marks it done')
+        fields.update(status='done', done=now_iso())
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+    return Result(f'subtask {sid} of {task.id}: done', views.subtask_object(task, sid, fields, body, None))
+
+
+def set_fork(task: Task, sid: str, name: str, is_done) -> None:
+    """Records the fork that works on an active subtask; refuses while another fork has it and is not done."""
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') != 'active':
+            raise TaskError(f"ws claude: the subtask {sid} of {task.id} is {fields.get('status')}; a fork takes only an "
+                            f'active one (ws task subtask approve {task.id} {sid}, or its inbox item)')
+        if fields.get('fork') and fields['fork'] != name and not is_done(fields['fork']):
+            raise TaskError(f"ws claude: {fields['fork']} works on {sid}; end it first (ws claude scope --done, from "
+                            'it) before another fork takes it over')
+        fields['fork'] = name
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+
+
+# ----- decisions ------------------------------------------------------------------------------------------------------
+
+def add_decision(task: Task, title: str, subtask: str | None) -> Result:
+    if not title.strip():
+        raise TaskError('ws task decision add: --title is one line')
+    with store.locked(task.folder):
+        if subtask:
+            subtask_fields(task, subtask)
+        did, path = store.new_file(task, 'd')
+        fields = {'id': did, 'title': title.strip(), 'subtask': subtask or None, 'status': 'taken',
+                  'by': caller(task.place), 'created': now_iso()}
+        body = f'# {did}: {title.strip()}\n\n<!-- The decision and why: the lead\'s. -->\n'
+        store.write(path, fields, body, store.DECISION_FIELDS)
+    return Result(f'decision {did} of {task.id}: {place_rel(task, path)} (write the decision and why in it)',
+                  views.decision_object(task, did, fields, body))
+
+
+def place_rel(task: Task, path) -> str:
+    return task.place.short_rel(path)
+
+
+# ----- the inbox ------------------------------------------------------------------------------------------------------
+
+def check_ref(task: Task, ref: str, what: str) -> None:
+    if ref == 'all' or ref in GATES:
+        return
+    if re.fullmatch(r'[sd]\d+', ref):
+        if not task.has(ref):
+            raise TaskError(f'ws task inbox add: {what} {ref}: {task.id} has no {ref}')
+        return
+    contract = task.folder / 'contracts' / (ref if ref.endswith('.md') else f'{ref}.md')
+    if not contract.is_file() and not (task.folder / ref).is_file():
+        raise TaskError(f'ws task inbox add: {what} {ref} is not a subtask (s<N>), a decision (d<N>), a gate, `all` '
+                        'or a file of contracts/')
+
+
+def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[str], refs: list[str],
+             evidence: list[str], supersedes: str | None, text: str | None, diff_range: str | None) -> Result:
+    if kind not in store.ITEM_TYPES:
+        raise TaskError(f'ws task inbox add: --type is one of {", ".join(store.ITEM_TYPES)}')
+    if (kind == 'gate') != bool(gate):
+        raise TaskError('ws task inbox add: --gate G<N> goes with --type gate, and only with it')
+    if gate and gate not in GATES:
+        raise TaskError(f'ws task inbox add: --gate is one of {", ".join(GATES)}')
+    if not title.strip():
+        raise TaskError('ws task inbox add: --title is one line')
+    if kind == 'decision-batch' and (not refs or not all(re.fullmatch(r'd\d+', r) for r in refs)):
+        raise TaskError('ws task inbox add: a decision-batch lists its decisions in --refs (d<N>...)')
+    if diff_range and not re.fullmatch(r'.+@[^@\s]+\.\.[^@\s]+', diff_range):
+        raise TaskError('ws task inbox add: --range is <repo path>@<base>..<head>')
+    me = caller(task.place)
+    now = now_iso()
+    with store.locked(task.folder):
+        for ref in blocks:
+            check_ref(task, ref, '--blocks')
+        for ref in refs:
+            check_ref(task, ref, '--refs')
+        if supersedes:
+            if not re.fullmatch(r'i\d+', supersedes) or not task.has(supersedes):
+                raise TaskError(f'ws task inbox add: --supersedes {supersedes}: {task.id} has no such item')
+            old = store.read(task.path(supersedes))[0]
+            if old.get('status') != 'changes':
+                raise TaskError(f"ws task inbox add: {supersedes} is {old.get('status')}; only an item answered with "
+                                'changes is superseded')
+        fields, body = store.read(task.file)
+        gates = views.gates_of(fields)
+        if gate:
+            state = gates[gate]
+            if state['status'] == 'approved':
+                raise TaskError(f'ws task inbox add: {gate} is approved already')
+            if state['status'] == 'open' and state['item'] and state['item'] != supersedes:
+                raise TaskError(f"ws task inbox add: {gate} waits on {state['item']} already")
+        iid, path = store.new_file(task, 'i')
+        item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': kind, 'gate': gate, 'title': title.strip(),
+                'from': me, 'blocks': blocks, 'refs': refs, 'evidence': evidence, 'range': diff_range,
+                'status': 'open', 'note': '', 'created': now, 'answered': None, 'supersedes': supersedes}
+        if not diff_range:
+            item.pop('range')
+        store.write(path, item, (text or title).strip() + '\n', store.ITEM_FIELDS)
+        if gate:
+            gates[gate].update(status='open', item=iid, at=None)
+            fields['gates'] = gates
+            store.write(task.file, fields, body, store.TASK_FIELDS)
+        for ref in refs:
+            if re.fullmatch(r's\d+', ref):
+                sub, sub_body = store.read(task.path(ref))
+                if sub.get('status') == 'proposed':
+                    sub['item'] = iid
+                    store.write(task.path(ref), sub, sub_body, store.SUBTASK_FIELDS)
+    obj = views.item_object(task, iid, *store.read(path))
+    return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})', obj)
+
+
+def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[str]) -> Result:
+    """The user's answer to an inbox item: approve, changes or park. Approving a gate sets it approved (G0 makes the
+    task active, G3 done); approving a subtask-proposal or a G1 makes its proposed subtasks active, parking it parks
+    them; a veto marks a decision of the batch vetoed. Then the task's lead gets a request saying so."""
+    if not re.fullmatch(r'i\d+', iid or '') or not task.has(iid):
+        raise TaskError(f'ws task inbox {verdict}: {task.id} has no item {iid}')
+    if verdict == 'changes' and not (note or '').strip():
+        raise TaskError('ws task inbox changes: --note says what to change')
+    me, now = caller(task.place), now_iso()
+    state = {'approve': 'approved', 'changes': 'changes', 'park': 'parked'}[verdict]
+    with store.locked(task.folder):
+        item, text = store.read(task.path(iid))
+        if item.get('status') != 'open':
+            raise TaskError(f"ws task inbox {verdict}: {iid} is {item.get('status')}; an item is answered once")
+        refs = [str(r) for r in views.as_list(item.get('refs'))]
+        if vetoes:
+            if verdict != 'approve' or item.get('type') != 'decision-batch':
+                raise TaskError('ws task inbox: --veto goes with approving a decision-batch')
+            stray = [v for v in vetoes if v not in refs]
+            if stray:
+                raise TaskError(f'ws task inbox approve: {", ".join(stray)} not in the batch ({", ".join(refs)})')
+        fields, body = store.read(task.file)
+        gates = views.gates_of(fields)
+        gate = item.get('gate') if item.get('type') == 'gate' else None
+        changed_task = False
+        if gate in gates and gates[gate]['item'] == iid:
+            if verdict == 'approve':
+                gates[gate].update(status='approved', at=now)
+                if gate == 'G0' and fields.get('status') == 'spec':
+                    fields['status'] = 'active'
+                if gate == 'G3' and fields.get('status') in ('spec', 'active'):
+                    fields['status'] = 'done'
+            elif verdict == 'changes':
+                gates[gate].update(status='changes', at=now)
+            else:
+                gates[gate].update(status='pending', item=None, at=None)
+            fields['gates'] = gates
+            changed_task = True
+        # The subtasks the answer decides: those it refers to, and for G1 without any, every one still proposed.
+        deciding = [r for r in refs if re.fullmatch(r's\d+', r) and task.has(r)]
+        if gate == 'G1' and not deciding:
+            deciding = [i for i, f, _ in views.items(task, 's') if f.get('status') == 'proposed'
+                        and f.get('item') in (None, '', iid)]
+        moved = []
+        for sid in deciding:
+            sub, sub_body = store.read(task.path(sid))
+            if sub.get('status') != 'proposed' or verdict == 'changes':
+                continue
+            sub.update(status='active' if verdict == 'approve' else 'parked', item=None, answered=now)
+            store.write(task.path(sid), sub, sub_body, store.SUBTASK_FIELDS)
+            moved.append(sid)
+        settle(task, moved, 'approved' if verdict == 'approve' else 'parked', iid, me, now)
+        for did in vetoes:
+            decision, decision_body = store.read(task.path(did))
+            decision.update(status='vetoed', vetoed=now)
+            store.write(task.path(did), decision, decision_body, store.DECISION_FIELDS)
+        item.update(status=state, note=(note or '').strip(), answered=now, answered_by=me)
+        if vetoes:
+            item['vetoed'] = vetoes
+        store.write(task.path(iid), item, text, store.ITEM_FIELDS)
+        if changed_task:
+            store.write(task.file, fields, body, store.TASK_FIELDS)
+    line = f'item {iid} of {task.id}: {state}'
+    if moved:
+        line += f"; subtasks {', '.join(moved)} {'active' if verdict == 'approve' else 'parked'}"
+    if vetoes:
+        line += f"; vetoed {', '.join(vetoes)}"
+    if gate and changed_task:
+        line += f"; {gate} {gates[gate]['status']}"
+    obj = views.item_object(task, iid, *store.read(task.path(iid)))
+    told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved)
+    if told:
+        line += f'\n{told}'
+    return Result(line, obj, warnings)
+
+
+def settle(task: Task, moved: list[str], state: str, by: str, me: str | None, now: str) -> None:
+    """Answers the open subtask-proposal items left with nothing to decide: every subtask they refer to was just
+    decided by another item (`by`), as a G1 decides the proposals it gathers. Runs under the task's lock."""
+    if not moved:
+        return
+    for iid, item, text in views.items(task, 'i'):
+        refs = [str(r) for r in views.as_list(item.get('refs'))]
+        if (iid == by or item.get('status') != 'open' or item.get('type') != 'subtask-proposal' or not refs
+                or not set(refs) <= set(moved)):
+            continue
+        item.update(status=state, answered=now, answered_by=me, note=f'decided by {by}')
+        store.write(task.path(iid), item, text, store.ITEM_FIELDS)
+
+
+def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict, state: str, note: str | None,
+              vetoes: list[str], moved: list[str]) -> tuple[str | None, list[str]]:
+    """Sends the task's lead a request with the answer, through `ws claude request`: its ws inbox when it runs with
+    one, else a request file it takes at its next start. (what to print, warnings)."""
+    if not lead:
+        return None, [f'ws task: {task.id} has no lead, so no request was sent (fork one: ws claude fork <entrypoint> '
+                      f'<topic> --task {task.id} --lead)']
+    if lead == me:
+        return None, []
+    from ..claude import requests
+    kind = item.get('type') + (f" {item['gate']}" if item.get('gate') else '')
+    text = [f"Task {task.id}: {me or 'the user'} answered the inbox item {iid} ({kind}, \"{item.get('title')}\"): "
+            f'{state}.']
+    if note:
+        text.append(f'Note: {note.strip()}')
+    if moved:
+        text.append(f"Subtasks now {'active' if state == 'approved' else 'parked'}: {', '.join(moved)}.")
+    if vetoes:
+        text.append(f"Vetoed: {', '.join(vetoes)}.")
+    text.append(f'Read it with `ws -C {task.place.root} task show {task.id}`.')
+    try:
+        return requests.ask(task.place, lead, '\n'.join(text), False, queue=True), []
+    except ClaudeError as error:
+        return None, [f'ws task: the answer is recorded, but the lead {lead} got no request: {error}']

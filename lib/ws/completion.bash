@@ -16,7 +16,7 @@ _ws_root() {
 
 _ws_commands() {  # _ws_commands <in a workspace: 0|1>
   local command list=(ls activate exec workspace bootstrap document ide config help)
-  (($1)) && list+=(deactivate claude manifest package status housekeeping ci)
+  (($1)) && list+=(deactivate claude task manifest package status housekeeping ci)
   for command in "${list[@]}"; do
     [[ $command == help || -x $_WS_LIB/ws-$command || -f $_WS_LIB/commands/$command.py || -f $_WS_LIB/$command/cli.py ]] &&
       echo "$command"
@@ -173,6 +173,21 @@ _ws_complete() {
         --kind|--description|-d) COMPREPLY=() ;;
         *) [[ $current == -* ]] && COMPREPLY=($(compgen -W $'--kind\n--description\n--dry-run\n--help' -- "$current")) ;;
       esac
+      ;;
+    task)
+      ((inside)) || return
+      if ((position == 1)); then
+        COMPREPLY=($(compgen -W $'new\nlist\nshow\nclose\nsubtask\ndecision\ninbox\n--help' -- "$current"))
+      elif ((position == 2)); then
+        case $command in
+          subtask) COMPREPLY=($(compgen -W $'propose\napprove\npark\ndone' -- "$current")) ;;
+          decision) COMPREPLY=($(compgen -W 'add' -- "$current")) ;;
+          inbox) COMPREPLY=($(compgen -W $'add\nlist\napprove\nchanges\npark' -- "$current")) ;;
+          *) [[ $current == -* ]] && COMPREPLY=($(compgen -W $'--json\n--all\n--help' -- "$current")) ;;
+        esac
+      elif [[ $current == -* ]]; then
+        COMPREPLY=($(compgen -W $'--json\n--note\n--title\n--why\n--paths\n--parent\n--type\n--gate\n--blocks\n--refs\n--evidence\n--supersedes\n--veto\n--all' -- "$current"))
+      fi
       ;;
     claude)
       ((inside)) || return
