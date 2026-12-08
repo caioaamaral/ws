@@ -210,6 +210,17 @@ def diff_of(task: Task, text: str | None) -> dict | None:
     return {'repo': str(repo), 'range': commits, 'files': files}
 
 
+def comments_of(fields: dict) -> list[dict]:
+    """The review's comments an answer kept: each {file, line, side, text, from_ask}."""
+    out = []
+    for entry in as_list(fields.get('comments')):
+        if isinstance(entry, dict) and entry.get('file'):
+            out.append({'file': str(entry['file']), 'line': entry.get('line') if isinstance(entry.get('line'), int)
+                        else None, 'side': 'old' if entry.get('side') == 'old' else 'new',
+                        'text': str(entry.get('text') or ''), 'from_ask': entry.get('from_ask') or None})
+    return out
+
+
 def item_object(task: Task, item_id: str, fields: dict, body: str,
                 subtasks: list[tuple[str, dict, str]] | None = None) -> dict:
     subtasks = items(task, 's') if subtasks is None else subtasks
@@ -243,6 +254,7 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
         'review': review,
         'diff': diff_of(task, fields.get('range')),
         'vetoed': [str(v) for v in as_list(fields.get('vetoed'))],
+        'comments': comments_of(fields),
     }
 
 

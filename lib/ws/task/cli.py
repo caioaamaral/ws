@@ -119,19 +119,22 @@ def parser() -> argparse.ArgumentParser:
                   cmd_inbox_diff, read=True)
     sub.add_argument('task')
     sub.add_argument('item', metavar='i<N>')
-    sub = command(actions_in, 'approve', 'approve an item (and veto decisions of a batch)', cmd_inbox_answer)
-    sub.add_argument('task')
-    sub.add_argument('item', metavar='i<N>')
-    sub.add_argument('--note')
-    sub.add_argument('--veto', action='append', default=[], metavar='d<N>', help='a decision of the batch to veto')
-    sub = command(actions_in, 'changes', 'ask for changes (a new item supersedes this one)', cmd_inbox_answer)
-    sub.add_argument('task')
-    sub.add_argument('item', metavar='i<N>')
-    sub.add_argument('--note', required=True)
-    sub = command(actions_in, 'park', 'set an item aside', cmd_inbox_answer)
-    sub.add_argument('task')
-    sub.add_argument('item', metavar='i<N>')
-    sub.add_argument('--note')
+    for verb, help_text in (('approve', 'approve an item (and veto decisions of a batch)'),
+                            ('changes', 'ask for changes, with a note or comments (a new item supersedes this one)'),
+                            ('park', 'set an item aside')):
+        sub = command(actions_in, verb, help_text, cmd_inbox_answer)
+        sub.add_argument('task')
+        sub.add_argument('item', metavar='i<N>')
+        sub.add_argument('--note', help='the summary for the lead')
+        sub.add_argument('--comment', action='append', default=[], metavar='FILE[:[-]N]=TEXT',
+                         help="a review comment on a line of the item's diff: <file>:<n> a line of the new file, "
+                              '<file>:-<n> a removed line, <file> alone the whole file (repeat)')
+        sub.add_argument('--from-ask', action='append', default=[], metavar='N=a<N>',
+                         help='the comment n (counted from 1) was turned from that ask: the request quotes its '
+                              'question (repeat)')
+        if verb == 'approve':
+            sub.add_argument('--veto', action='append', default=[], metavar='d<N>',
+                             help='a decision of the batch to veto')
     return top
 
 
@@ -235,8 +238,11 @@ def cmd_inbox_diff(place: Place, args) -> int:
 
 
 def cmd_inbox_answer(place: Place, args) -> int:
+    if args.action == 'changes' and not (args.note or '').strip() and not args.comment:
+        warn('ws task inbox changes: --note or --comment says what to change')
+        return 2
     return written(args, actions.answer(store.find(place, args.task), args.item, args.action, args.note,
-                                        getattr(args, 'veto', [])))
+                                        getattr(args, 'veto', []), args.comment, args.from_ask))
 
 
 # ----- main -----------------------------------------------------------------------------------------------------------

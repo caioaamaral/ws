@@ -364,26 +364,87 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
     return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})', obj)
 
 
+COMMENT = re.compile(r'(?P<file>[^=]+?):(?P<line>-?\d+)=(?P<text>.*)\Z', re.S)
+
+
+def comment(text: str, verb: str) -> dict:
+    """`<file>:<n>=<text>` (a line of the new file), `<file>:-<n>=<text>` (a removed line, its number in the old
+    file) or `<file>=<text>` (the whole file) as {file, line, side, text, from_ask}."""
+    match = COMMENT.match(text or '')
+    if match:
+        name, number, said = match['file'], int(match['line']), match['text']
+    else:
+        name, _, said = (text or '').partition('=')
+        number = None
+    name, said = name.strip(), said.strip()
+    if not name or not said or '=' not in (text or '') or number == 0:
+        raise TaskError(f'ws task inbox {verb}: --comment {text!r} is <file>:<n>=<text>, <file>:-<n>=<text> for a '
+                        'removed line, or <file>=<text> for the whole file')
+    return {'file': name, 'line': abs(number) if number is not None else None,
+            'side': 'old' if number is not None and number < 0 else 'new', 'text': said, 'from_ask': None}
+
+
+def comment_ref(entry: dict) -> str:
+    """How a comment names its place: <file>:<n>, <file>:-<n>, or <file>."""
+    if entry.get('line') is None:
+        return str(entry.get('file'))
+    return f"{entry['file']}:{'-' if entry.get('side') == 'old' else ''}{entry['line']}"
+
+
+def comments_of(task: Task, iid: str, item: dict, given: list[str], from_asks: list[str], verb: str) -> list[dict]:
+    """The review's comments of an answer: each --comment, a file of the item's diff when it has a range git reads;
+    each --from-ask `<comment n>=a<N>` (n counted from 1) names an ask of this item the comment was turned from."""
+    found = [comment(text, verb) for text in given]
+    if found:
+        from . import diff
+        place = diff.parse_range(task, item.get('range'))
+        try:
+            files = diff.read(*place) if place else None
+        except TaskError:
+            files = None   # a diff git no longer reads: the comments stand as given
+        if files is not None:
+            names = {f['file'] for f in files} | {f['old_file'] for f in files if f['old_file']}
+            stray = sorted({c['file'] for c in found} - names)
+            if stray:
+                raise TaskError(f'ws task inbox {verb}: {", ".join(stray)} not in the diff of {iid} '
+                                f'(ws task inbox diff {task.id} {iid})')
+    for text in from_asks:
+        number, _, aid = (text or '').partition('=')
+        if not number.isdigit() or not re.fullmatch(r'a\d+', aid):
+            raise TaskError(f'ws task inbox {verb}: --from-ask {text!r} is <comment n>=a<N>, n counted from 1')
+        if not 1 <= int(number) <= len(found):
+            raise TaskError(f'ws task inbox {verb}: --from-ask {text}: there are {len(found)} --comment')
+        if not (task.asks_folder(iid) / f'{aid}.md').is_file():
+            raise TaskError(f'ws task inbox {verb}: --from-ask {text}: {iid} has no ask {aid}')
+        found[int(number) - 1]['from_ask'] = aid
+    return found
+
+
 def item_fields(task: Task, iid: str, verb: str) -> tuple[dict, str]:
     if not re.fullmatch(r'i\d+', iid or '') or not task.has(iid):
         raise TaskError(f'ws task inbox {verb}: {task.id} has no item {iid}')
     return store.read(task.path(iid))
 
 
-def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[str]) -> Result:
-    """The user's answer to an inbox item: approve, changes or park. Approving a gate sets it approved (G0 makes the
-    task active, G3 done); approving a subtask-proposal or a G1 makes its proposed subtasks active, parking it parks
-    them; a veto marks a decision of the batch vetoed. Then the task's lead gets a request saying so."""
+def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[str],
+           comments: list[str] | None = None, from_asks: list[str] | None = None) -> Result:
+    """The user's answer to an inbox item: approve, changes or park, with the review's comments on the lines of its
+    diff. Approving a gate sets it approved (G0 makes the task active, G3 done); approving a subtask-proposal or a G1
+    makes its proposed subtasks active, parking it parks them; a veto marks a decision of the batch vetoed. Then the
+    task's lead gets a request saying so, with the comments."""
     if not re.fullmatch(r'i\d+', iid or '') or not task.has(iid):
         raise TaskError(f'ws task inbox {verdict}: {task.id} has no item {iid}')
-    if verdict == 'changes' and not (note or '').strip():
-        raise TaskError('ws task inbox changes: --note says what to change')
+    if from_asks and not comments:
+        raise TaskError(f'ws task inbox {verdict}: --from-ask names a --comment')
+    if verdict == 'changes' and not (note or '').strip() and not comments:
+        raise TaskError('ws task inbox changes: --note or --comment says what to change')
     me, now = caller(task.place), now_iso()
     state = {'approve': 'approved', 'changes': 'changes', 'park': 'parked'}[verdict]
     with store.locked(task.folder):
         item, text = store.read(task.path(iid))
         if item.get('status') != 'open':
             raise TaskError(f"ws task inbox {verdict}: {iid} is {item.get('status')}; an item is answered once")
+        said = comments_of(task, iid, item, comments or [], from_asks or [], verdict)
         refs = [str(r) for r in views.as_list(item.get('refs'))]
         if vetoes:
             if verdict != 'approve' or item.get('type') != 'decision-batch':
@@ -429,6 +490,8 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
         item.update(status=state, note=(note or '').strip(), answered=now, answered_by=me)
         if vetoes:
             item['vetoed'] = vetoes
+        if said:
+            item['comments'] = said
         store.write(task.path(iid), item, text, store.ITEM_FIELDS)
         if changed_task:
             store.write(task.file, fields, body, store.TASK_FIELDS)
@@ -437,10 +500,12 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
         line += f"; subtasks {', '.join(moved)} {'active' if verdict == 'approve' else 'parked'}"
     if vetoes:
         line += f"; vetoed {', '.join(vetoes)}"
+    if said:
+        line += f"; {len(said)} comment{'s' if len(said) > 1 else ''}"
     if gate and changed_task:
         line += f"; {gate} {gates[gate]['status']}"
     obj = views.item_object(task, iid, *store.read(task.path(iid)))
-    told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved)
+    told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved, said)
     if told:
         line += f'\n{told}'
     return Result(line, obj, warnings)
@@ -460,10 +525,31 @@ def settle(task: Task, moved: list[str], state: str, by: str, me: str | None, no
         store.write(task.path(iid), item, text, store.ITEM_FIELDS)
 
 
+def asked(task: Task, iid: str, aid: str) -> str:
+    """The question of an ask, as a comment turned from it quotes it: never its answer."""
+    try:
+        return str(store.read(task.asks_folder(iid) / f'{aid}.md')[0].get('question') or '').strip()
+    except TaskError:
+        return ''
+
+
+def comment_lines(task: Task, iid: str, said: list[dict]) -> list[str]:
+    """The comments as the request lists them: `<file>:<n>: <text>`, one per line, a comment turned from an ask
+    quoting the ask's question (the user's own words), never its answer, which stays in asks/."""
+    lines = []
+    for entry in said:
+        line = f"{comment_ref(entry)}: {' '.join(str(entry['text']).split())}"
+        question = asked(task, iid, entry['from_ask']) if entry.get('from_ask') else ''
+        if question:
+            line += f' (the user asked: "{" ".join(question.split())}")'
+        lines.append(line)
+    return lines
+
+
 def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict, state: str, note: str | None,
-              vetoes: list[str], moved: list[str]) -> tuple[str | None, list[str]]:
-    """Sends the task's lead a request with the answer, through `ws claude request`: its ws inbox when it runs with
-    one, else a request file it takes at its next start. (what to print, warnings)."""
+              vetoes: list[str], moved: list[str], said: list[dict] | None = None) -> tuple[str | None, list[str]]:
+    """Sends the task's lead a request with the answer and the review's comments, through `ws claude request`: its
+    ws inbox when it runs with one, else a request file it takes at its next start. (what to print, warnings)."""
     if not lead:
         return None, [f'ws task: {task.id} has no lead, so no request was sent (fork one: ws claude fork <entrypoint> '
                       f'<topic> --task {task.id} --lead)']
@@ -479,6 +565,9 @@ def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict
         text.append(f"Subtasks now {'active' if state == 'approved' else 'parked'}: {', '.join(moved)}.")
     if vetoes:
         text.append(f"Vetoed: {', '.join(vetoes)}.")
+    if said:
+        text.append('Comments on the diff:')
+        text += comment_lines(task, iid, said)
     text.append(f'Read it with `ws -C {task.place.root} task show {task.id}`.')
     try:
         return requests.ask(task.place, lead, '\n'.join(text), False, queue=True), []
