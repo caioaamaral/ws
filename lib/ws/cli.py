@@ -22,7 +22,7 @@ from .workspace import NoWorkspace, Workspaces
 # ws.console (and logging, dataclasses) load only for a command written in Python: `ws ls` and the scripts do without.
 
 ANYWHERE = ['ls', 'activate', 'exec', 'workspace', 'bootstrap', 'document', 'ide', 'config', 'help']
-IN_WORKSPACE = ['deactivate', 'claude', 'manifest', 'package', 'status', 'config', 'housekeeping', 'ci', 'ide']
+IN_WORKSPACE = ['deactivate', 'claude', 'task', 'manifest', 'package', 'status', 'config', 'housekeeping', 'ci', 'ide']
 
 REMOVED = {
     'init': "removed: nothing goes in ~/.bashrc any more; 'ws bootstrap' installs ws and its completion",
@@ -84,7 +84,7 @@ def usage(context: Context) -> list[str]:
     lines += [f'usage: {PROG} [-C <workspace>] [-q|-v] <command> [args...]', '', 'commands:']
     lines += print_commands(context, 'ls', 'activate', 'exec', 'workspace', 'bootstrap')
     if resolved:
-        lines += print_commands(context, 'deactivate', 'claude', 'manifest', 'package', 'status', 'config',
+        lines += print_commands(context, 'deactivate', 'claude', 'task', 'manifest', 'package', 'status', 'config',
                                 'housekeeping', 'ci', 'ide', 'help')
     else:
         lines.append(f'  {"config":<13} --global: the settings of ws itself (~/.config/ws/config)')

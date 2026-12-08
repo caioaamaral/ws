@@ -13,6 +13,19 @@ Unreleased
 Added
 -----
 
+- ``ws task``: tasks above forks (ADR 0003). A task is a folder of the new role ``task``
+  (``tasks/<package>/<name>/``, linked by the instance's new ``[link "tasks"]``) with ``task.md`` (goal, acceptance
+  criteria, lead, status, the gates G0 to G3) and one file per subtask, decision, inbox item and review, written only
+  by ``ws task`` under the task folder's lock, numbers taken with ``O_EXCL``. Commands: ``new``, ``list``, ``show``,
+  ``close``, ``subtask propose|approve|park|done``, ``decision add``, ``inbox add|list|approve|changes|park``, each
+  with ``--json``; the shapes are in ``doc/claude-code.md``, "Tasks as JSON". Each answer to an inbox item is sent to
+  the task's lead as a request.
+- ``ws claude fork --task <task> --subtask s<N>|--lead``: a fork on a task, bounded by its subtask's paths, with
+  ``task`` and ``subtask`` in its ``sessions.json`` entry and ``list --json``, and ``WS_TASK``/``WS_SUBTASK`` in its
+  environment. Its start hook adds its task, subtask and open inbox items, and lists the task's running forks first
+  among its peers; ``ws claude brief ask`` without ``--side`` sends its blocking questions to the inbox instead;
+  ``claude-metrics`` records ``task`` and ``subtask`` in every event.
+- ``ws claude request --queue`` leaves a request for a session running without the ws inbox, for its next start.
 - ``ws config`` applies a key that changes something outside its file when it sets or unsets it, and prints what
   changed (``--no-apply`` writes the file alone): ``ws config --global metrics.telemetry false`` takes ``ws``'s
   OpenTelemetry variables out of ``~/.claude/settings.json`` and stops the receiver's user service, its data kept;

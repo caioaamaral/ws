@@ -13,6 +13,7 @@ COMMANDS = {
     'exec': ('ws.commands.exec', "run a command in a workspace's environment"),
     'ci': ('ws.commands.ci', 'run the checks of the workspace and of the ws package'),
     'claude': ('ws.claude.cli', "manage the workspace's Claude Code sessions (entrypoints, forks, context)"),
+    'task': ('ws.task.cli', 'tasks above forks: subtasks, decisions, and the inbox the user approves at gates'),
     'document': ('ws.commands.document', 'place a new document as its role says, or move one with every link to it '
                                          'rewritten'),
     'status': ('ws.commands.status', "what is not committed or not pushed in the workspace's repository; on the "

@@ -35,7 +35,9 @@ def output(event_name: str, text: str) -> str:
 def on_peers(place: Place, stdin: str) -> str | None:
     """Tells a session its name, bounds, goal and peers: all of it at SessionStart, with the brief's and fork's
     instructions; on a prompt only when its peers, their goals or their bounds changed, or while its own are not
-    declared. Also takes a /rename (names.sync) and gives the session's shell its name (names.export)."""
+    declared. Also takes a /rename (names.sync) and gives the session's shell its name (names.export). A fork with
+    a task also gets WS_TASK and WS_SUBTASK in its shell and, at SessionStart, its task, subtask and open inbox items
+    (ws.task.session)."""
     event = event_of(place, stdin)
     if not isinstance(event, dict):
         return None
@@ -45,6 +47,8 @@ def on_peers(place: Place, stdin: str) -> str | None:
         return None
     refused = names.sync(place, registry).get(session_id)
     names.export(place, session_id, registry)
+    from ..task import session as task_session
+    task_session.export(place, registry['forks'].get(session_id))
     # A refused /rename is said once, not on every prompt after it.
     state_dir = place.peers_state
     said_refused = state_dir / f'{session_id}.rename'
@@ -58,6 +62,9 @@ def on_peers(place: Place, stdin: str) -> str | None:
     text, found = peers.describe(place, session_id, registry)
     if name == 'SessionStart':
         text += '\n' + BRIEF_NOTICE + '\n' + FORK_NOTICE
+        on_task = task_session.start_context(place, session_id, registry)
+        if on_task:
+            text += '\n\n' + on_task
     # On each prompt, speak only when the set of peers, their goals or their bounds changed.
     fingerprint = json.dumps([[p['id'], p['goal'], p['paths']] for p in found])
     state = state_dir / session_id

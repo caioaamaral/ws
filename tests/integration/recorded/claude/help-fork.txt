@@ -1,7 +1,7 @@
 exit 0
 --- stdout
 usage: ws claude fork [-h] [--name NAME] [--goal GOAL] [--paths GLOB [GLOB ...]] [--handoff FILE]
-                      [--prompt TEXT] [--start] [--print]
+                      [--prompt TEXT] [--task TASK] [--subtask s<N>] [--lead] [--start] [--print]
                       entrypoint topic
 
 positional arguments:
@@ -25,6 +25,12 @@ options:
   --prompt TEXT         the first message ("-" reads it from stdin); its first line is the goal
                         unless --goal or --handoff gives one; with --handoff it follows the
                         handoff line
+  --task TASK           work on a task (ws task): <package>/<name>, or <name>; the fork gets
+                        WS_TASK and WS_SUBTASK, and its peers within the task first
+  --subtask s<N>        with --task: the active subtask it works on; the subtask's paths become
+                        its bounds, and the subtask names it in `fork`
+  --lead                with --task: make it the task's lead (task.md's `lead`), which gets the
+                        answers to the inbox as requests
   --start               start Claude even from inside a Claude Code session (there, fork writes a
                         handoff instead)
   --print               print the command that starts this fork; record nothing

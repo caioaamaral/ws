@@ -1,0 +1,226 @@
+"""`ws task`: the command line of ws.task, and the dispatch. Only this module prints: a read prints its text, or its
+JSON with --json; a write prints one line, or with --json the object it wrote; a refusal goes to stderr with exit 1, a
+wrong use exits 2.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import TaskError, actions, store, views
+from ..claude.place import ClaudeError, Place
+
+DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
+inbox where the user approves the work at four gates (G0 spec, G1 decomposition, G2 contracts, G3 integration).
+
+A task is the folder tasks/<package>/<name>/ (the role `task`) with task.md, subtasks/s<N>.md, decisions/d<N>.md,
+inbox/i<N>.md and reviews/r<N>.md; only ws task writes their front matter. <task> is <package>/<name>, or <name>
+alone when it is unique in the workspace; -C <workspace> reaches another one. A fork works on a subtask with
+`ws claude fork <entrypoint> <topic> --task <task> --subtask s<N>` (--lead for the task's lead).
+"""
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog='ws task', description=DESCRIPTION,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = top.add_subparsers(dest='command', metavar='<command>')
+
+    def command(parent, name, help_text, func, read=False):
+        sub = parent.add_parser(name, help=help_text)
+        sub.add_argument('--json', action='store_true',
+                         help='print JSON (doc/claude-code.md, "Tasks")' if read else 'print the object written as JSON')
+        sub.set_defaults(func=func)
+        return sub
+
+    sub = command(commands, 'new', 'write task.md of a new task, status spec', cmd_new)
+    sub.add_argument('name')
+    sub.add_argument('--package', required=True, help='the package it mostly changes, or the workspace')
+    sub.add_argument('--goal', required=True, help='one line')
+    sub.add_argument('--accept', action='append', metavar='CRITERION', help='an acceptance criterion (repeat)')
+
+    sub = command(commands, 'list', "the workspace's tasks", cmd_list, read=True)
+    sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
+
+    sub = command(commands, 'show', 'a task: task.md, plan, subtasks, decisions, inbox, reviews, forks', cmd_show,
+                  read=True)
+    sub.add_argument('task')
+
+    sub = command(commands, 'close', 'drop a task before G3: status closed', cmd_close)
+    sub.add_argument('task')
+    sub.add_argument('--reason', help='one line: why')
+
+    subtask = commands.add_parser('subtask', help='propose, approve, park or finish a subtask')
+    actions_sub = subtask.add_subparsers(dest='action', metavar='<action>', required=True)
+    sub = command(actions_sub, 'propose', 'a new subtask, proposed, with the inbox item that decides it', cmd_propose)
+    sub.add_argument('task')
+    sub.add_argument('--title', required=True)
+    sub.add_argument('--why', required=True, help='why it is needed, one line')
+    sub.add_argument('--parent', metavar='s<N>', help="the subtask it grew from (default: the proposing fork's)")
+    sub.add_argument('--paths', nargs='+', metavar='GLOB', help="its bounds, relative to the workspace (default: the "
+                     "parent's)")
+    for verb, help_text in (('approve', "the lead's or the user's direct approval: active"),
+                            ('park', 'set it aside: parked')):
+        sub = command(actions_sub, verb, help_text, cmd_answer_subtask)
+        sub.add_argument('task')
+        sub.add_argument('subtask', metavar='s<N>')
+        sub.add_argument('--note')
+    sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back',
+                  cmd_subtask_done)
+    sub.add_argument('task')
+    sub.add_argument('subtask', metavar='s<N>')
+
+    decision = commands.add_parser('decision', help="record a lead's reversible decision")
+    actions_dec = decision.add_subparsers(dest='action', metavar='<action>', required=True)
+    sub = command(actions_dec, 'add', 'write decisions/d<N>.md', cmd_decision)
+    sub.add_argument('task')
+    sub.add_argument('--title', required=True)
+    sub.add_argument('--subtask', metavar='s<N>')
+
+    inbox = commands.add_parser('inbox', help='the items waiting for the user')
+    actions_in = inbox.add_subparsers(dest='action', metavar='<action>', required=True)
+    sub = command(actions_in, 'add', 'open an item: a gate, a contract change, a proposal, a decision batch',
+                  cmd_inbox_add)
+    sub.add_argument('task')
+    sub.add_argument('--type', required=True, choices=store.ITEM_TYPES)
+    sub.add_argument('--title', required=True)
+    sub.add_argument('--gate', choices=list(store.GATES), help='with --type gate')
+    sub.add_argument('--blocks', nargs='+', default=[], metavar='ID', help='subtasks, gates or all')
+    sub.add_argument('--refs', nargs='+', default=[], metavar='ID', help='what it decides: subtasks, decisions, '
+                     'contracts')
+    sub.add_argument('--evidence', nargs='+', default=[], metavar='PATH',
+                     help='relative to the task folder or the workspace')
+    sub.add_argument('--supersedes', metavar='i<N>', help='the item answered with changes that this one replaces')
+    sub.add_argument('--text', help='what the item asks, a few lines ("-" reads stdin; default: the title)')
+    sub.add_argument('--range', metavar='REPO@BASE..HEAD', help='the diff it is about (repo relative to the workspace)')
+    sub = command(actions_in, 'list', 'the open items, gates first, then by what they block', cmd_inbox_list,
+                  read=True)
+    sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
+    sub = command(actions_in, 'approve', 'approve an item (and veto decisions of a batch)', cmd_inbox_answer)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>')
+    sub.add_argument('--note')
+    sub.add_argument('--veto', action='append', default=[], metavar='d<N>', help='a decision of the batch to veto')
+    sub = command(actions_in, 'changes', 'ask for changes (a new item supersedes this one)', cmd_inbox_answer)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>')
+    sub.add_argument('--note', required=True)
+    sub = command(actions_in, 'park', 'set an item aside', cmd_inbox_answer)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>')
+    sub.add_argument('--note')
+    return top
+
+
+# ----- the terminal ---------------------------------------------------------------------------------------------------
+
+def say(text: str) -> None:
+    print(text)
+
+
+def warn(text: str) -> None:
+    sys.stdout.flush()
+    print(text, file=sys.stderr)
+
+
+def dump(obj) -> str:
+    return json.dumps(obj, indent=2, ensure_ascii=False)
+
+
+def written(args, result: actions.Result) -> int:
+    for warning in result.warnings:
+        warn(warning)
+    say(dump({'version': views.VERSION, **result.obj}) if args.json else result.line)
+    return 0
+
+
+def places(place: Place, every: bool) -> list[Place]:
+    return [place.at(root) for root in place.workspaces()] if every else [place]
+
+
+# ----- the commands ---------------------------------------------------------------------------------------------------
+
+def cmd_new(place: Place, args) -> int:
+    return written(args, actions.new(place, args.name, args.package, args.goal, args.accept or []))
+
+
+def cmd_list(place: Place, args) -> int:
+    tasks = [t for p in places(place, args.all) for t in store.every(p)]
+    shown = views.listing(tasks)
+    if args.json:
+        say(dump(shown))
+    else:
+        say('\n'.join(views.task_line(t) for t in shown['tasks']) or 'no tasks; start one with: ws task new <name> '
+            '--package <p> --goal "<line>"')
+    return 0
+
+
+def cmd_show(place: Place, args) -> int:
+    shown = views.show(store.find(place, args.task))
+    say(dump(shown) if args.json else views.show_text(shown))
+    return 0
+
+
+def cmd_close(place: Place, args) -> int:
+    return written(args, actions.close(store.find(place, args.task), args.reason))
+
+
+def cmd_propose(place: Place, args) -> int:
+    return written(args, actions.propose(store.find(place, args.task), args.title, args.why, args.parent, args.paths))
+
+
+def cmd_answer_subtask(place: Place, args) -> int:
+    return written(args, actions.answer_subtask(store.find(place, args.task), args.subtask, args.action, args.note))
+
+
+def cmd_subtask_done(place: Place, args) -> int:
+    return written(args, actions.subtask_done(store.find(place, args.task), args.subtask))
+
+
+def cmd_decision(place: Place, args) -> int:
+    return written(args, actions.add_decision(store.find(place, args.task), args.title, args.subtask))
+
+
+def cmd_inbox_add(place: Place, args) -> int:
+    text = sys.stdin.read() if args.text == '-' else args.text
+    return written(args, actions.add_item(store.find(place, args.task), args.type, args.title, args.gate, args.blocks,
+                                          args.refs, args.evidence, args.supersedes, text, args.range))
+
+
+def cmd_inbox_list(place: Place, args) -> int:
+    found = views.open_items([t for p in places(place, args.all) for t in store.every(p)])
+    if args.json:
+        say(dump({'version': views.VERSION, 'items': found}))
+    else:
+        say('\n'.join(views.item_line(i) for i in found) or 'no open items')
+    return 0
+
+
+def cmd_inbox_answer(place: Place, args) -> int:
+    return written(args, actions.answer(store.find(place, args.task), args.item, args.action, args.note,
+                                        getattr(args, 'veto', [])))
+
+
+# ----- main -----------------------------------------------------------------------------------------------------------
+
+def main(context, argv: list[str]) -> int:
+    """`ws task <argv>`: the exit code; argparse's own exits (help, a wrong use: 2) included."""
+    place = Place.of(context)
+    anywhere = argv[:1] == ['list'] or argv[:2] == ['inbox', 'list']
+    if not place.found and argv and argv[0] not in ('-h', '--help') and not (anywhere and '--all' in argv):
+        print('ws task: no active workspace (ws activate <name>, or ws -C <name> task ...)', file=sys.stderr)
+        return 1
+    top = parser()
+    try:
+        args = top.parse_args(argv)
+    except SystemExit as stop:
+        return stop.code if isinstance(stop.code, int) else 1
+    if not args.command:
+        top.print_help()
+        return 0
+    try:
+        return args.func(place, args)
+    except (TaskError, ClaudeError) as error:
+        sys.stdout.flush()
+        print(error, file=sys.stderr)
+        return 1

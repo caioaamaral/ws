@@ -1,6 +1,7 @@
 """The registry of a workspace's sessions, <root>/.claude/sessions.json: `entrypoints` by name ({id, scope, created,
 tag, refresh_requests}) and `forks` by session id ({name, entrypoint, created, goal, paths, handoff, prompt, status,
-done}). Written in place, never by a rename, since its lock is taken on the file itself.
+done, task, subtask}: `task` and `subtask` only for a fork started with `fork --task`, `subtask` empty for the
+task's lead). Written in place, never by a rename, since its lock is taken on the file itself.
 """
 from __future__ import annotations
 

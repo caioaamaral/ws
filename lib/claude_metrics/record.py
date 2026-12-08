@@ -87,9 +87,15 @@ def copy_detached(transcript, metrics):
                                     str(transcript), str(metrics)], os.environ, file_actions=devnull, setsid=True)
 
 
-def reduce(data):
-    """The hook's record of an input: the kept fields as they are, every other one by its length."""
+def reduce(data, environ=None):
+    """The hook's record of an input: the kept fields as they are, every other one by its length. A session started
+    on a task (`ws claude fork --task`, which sets WS_TASK and WS_SUBTASK) adds `task` and `subtask` (empty for the
+    task's lead) to each of its events."""
+    environ = os.environ if environ is None else environ
     record = {'time': common.now(), 'event': data.get('hook_event_name'), 'session': data.get('session_id')}
+    if environ.get('WS_TASK'):
+        record['task'] = environ['WS_TASK']
+        record['subtask'] = environ.get('WS_SUBTASK') or ''
     for key, value in data.items():
         if key in ('hook_event_name', 'session_id'):
             continue
