@@ -3,6 +3,7 @@ the files it changes whole. Each returns (the line to print, the object written,
 """
 from __future__ import annotations
 
+import json
 import re
 
 from . import TaskError, store, views
@@ -107,9 +108,18 @@ def subtask_fields(task: Task, sid: str) -> tuple[dict, str]:
     return store.read(task.path(sid))
 
 
-def propose(task: Task, title: str, why: str, parent: str | None, paths: list[str] | None) -> Result:
+def check_test(test: str | None) -> str | None:
+    if test is not None and (not test.strip() or '\n' in test.strip()):
+        raise TaskError('ws task subtask: --test is one command line, run from the workspace root')
+    return test.strip() if test else None
+
+
+def propose(task: Task, title: str, why: str, parent: str | None, paths: list[str] | None,
+            test: str | None = None) -> Result:
     """A new subtask, proposed, and the subtask-proposal item that decides it. The parent defaults to the subtask of
-    the fork that proposes it, when it works on this task."""
+    the fork that proposes it, when it works on this task; its test command (run by the stop hook of its fork) to the
+    parent's."""
+    test = check_test(test)
     place = task.place
     if not title.strip() or not why.strip():
         raise TaskError('ws task subtask propose: --title and --why are one line each')
@@ -121,11 +131,13 @@ def propose(task: Task, title: str, why: str, parent: str | None, paths: list[st
             parent_fields = subtask_fields(task, parent)[0]
             if paths is None:
                 paths = views.as_list(parent_fields.get('paths'))
+            if test is None:
+                test = parent_fields.get('test') or None
         sid, spath = store.new_file(task, 's')
         iid, ipath = store.new_file(task, 'i')
         now = now_iso()
         fields = {'kind': 'subtask', 'id': sid, 'title': title.strip(), 'parent': parent or None, 'fork': None,
-                  'paths': list(paths or []), 'status': 'proposed', 'why': why.strip(), 'proposed_by': me,
+                  'paths': list(paths or []), 'test': test, 'status': 'proposed', 'why': why.strip(), 'proposed_by': me,
                   'item': iid, 'created': now}
         store.write(spath, fields, f'# {sid}: {title.strip()}\n\n{SUBTASK_BODY}', store.SUBTASK_FIELDS)
         item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': 'subtask-proposal', 'gate': None,
@@ -139,9 +151,10 @@ def propose(task: Task, title: str, why: str, parent: str | None, paths: list[st
     return Result(f'subtask {sid} of {task.id}: proposed, decided by the inbox item {iid}', obj)
 
 
-def answer_subtask(task: Task, sid: str, verdict: str, note: str | None) -> Result:
+def answer_subtask(task: Task, sid: str, verdict: str, note: str | None, test: str | None = None) -> Result:
     """The lead's or the user's direct answer to a subtask: `approve` (proposed or parked to active) or `park`. An open
-    subtask-proposal item about it alone is answered with it."""
+    subtask-proposal item about it alone is answered with it. `test` sets its test command."""
+    test = check_test(test)
     target = {'approve': 'active', 'park': 'parked'}[verdict]
     allowed = {'approve': ('proposed', 'parked'), 'park': ('proposed', 'active')}[verdict]
     me, now = caller(task.place), now_iso()
@@ -151,6 +164,8 @@ def answer_subtask(task: Task, sid: str, verdict: str, note: str | None) -> Resu
             raise TaskError(f"ws task subtask {verdict}: {sid} is {fields.get('status')}")
         item_id = fields.get('item')
         fields.update(status=target, answered=now, item=None)
+        if test:
+            fields['test'] = test
         if note:
             fields['note'] = note
         store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
@@ -215,6 +230,66 @@ def add_decision(task: Task, title: str, subtask: str | None) -> Result:
 
 def place_rel(task: Task, path) -> str:
     return task.place.short_rel(path)
+
+
+# ----- reviews --------------------------------------------------------------------------------------------------------
+
+def criterion(text: str, known: list[str]) -> dict:
+    """`a<N>=met|unmet|unknown` as {id, met}: met true, false or null."""
+    cid, _, state = text.partition('=')
+    values = {'met': True, 'unmet': False, 'unknown': None}
+    if cid not in known or state not in values:
+        raise TaskError(f'ws task review add: --criterion {text!r} is a<N>=met|unmet|unknown, a<N> one of '
+                        f'{", ".join(known) or "(task.md has no criteria)"}')
+    return {'id': cid, 'met': values[state]}
+
+
+def finding(text: str) -> dict:
+    """A JSON object {severity, file, issue, confirmed} as the review keeps it."""
+    try:
+        given = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise TaskError(f'ws task review add: --finding is a JSON object ({error})')
+    if (not isinstance(given, dict) or given.get('severity') not in store.SEVERITIES
+            or not str(given.get('issue') or '').strip() or not isinstance(given.get('confirmed'), bool)):
+        raise TaskError('ws task review add: --finding is {"severity": "high|medium|low", "file": "<path>", '
+                        '"issue": "<what is wrong>", "confirmed": true|false}')
+    return {'severity': given['severity'], 'file': str(given.get('file') or ''), 'issue': str(given['issue']).strip(),
+            'confirmed': given['confirmed']}
+
+
+def add_review(task: Task, subtask: str, diff_range: str, verdict: str, criteria: list[str], findings: list[str],
+               item: str | None, text: str | None) -> Result:
+    """The reviewer's report, reviews/r<N>.md: its front matter from the options (never written by hand), its text the
+    reviewer's. With --item, the review is also added to that item's evidence."""
+    if verdict not in store.VERDICTS:
+        raise TaskError(f'ws task review add: --verdict is one of {", ".join(store.VERDICTS)}')
+    if not re.fullmatch(r'(?:.+@)?[^@\s]+\.\.[^@\s]+', diff_range or ''):
+        raise TaskError('ws task review add: --range is <base>..<head> or <repo path>@<base>..<head>')
+    known = [a['id'] for a in views.acceptance_of(store.read(task.file)[0])]
+    met = [criterion(c, known) for c in criteria]
+    found = [finding(f) for f in findings]
+    if verdict == 'pass' and any(f['confirmed'] and f['severity'] == 'high' for f in found):
+        raise TaskError('ws task review add: a confirmed high finding cannot pass (--verdict changes or escalate)')
+    with store.locked(task.folder):
+        subtask_fields(task, subtask)
+        if item and (not re.fullmatch(r'i\d+', item) or not task.has(item)):
+            raise TaskError(f'ws task review add: --item {item}: {task.id} has no such item')
+        rid, path = store.new_file(task, 'r')
+        fields = {'kind': 'review', 'id': rid, 'item': item or None, 'subtask': subtask, 'range': diff_range,
+                  'verdict': verdict, 'criteria': met, 'findings': found, 'by': caller(task.place),
+                  'created': now_iso()}
+        body = f'# {rid}: review of {subtask} ({diff_range})\n\n{(text or "").strip() or verdict}\n'
+        store.write(path, fields, body, store.REVIEW_FIELDS)
+        if item:
+            entry, entry_text = store.read(task.path(item))
+            evidence = [str(e) for e in views.as_list(entry.get('evidence'))]
+            if f'reviews/{rid}.md' not in evidence:
+                entry['evidence'] = evidence + [f'reviews/{rid}.md']
+                store.write(task.path(item), entry, entry_text, store.ITEM_FIELDS)
+    obj = views.review_object(task, rid, fields)
+    where = f', evidence of {item}' if item else ''
+    return Result(f'review {rid} of {task.id}: {verdict} ({len(found)} findings{where})', obj)
 
 
 # ----- the inbox ------------------------------------------------------------------------------------------------------

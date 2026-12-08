@@ -153,6 +153,7 @@ def subtask_object(task: Task, item_id: str, fields: dict, body: str, known: Ses
         'parent': fields.get('parent') or None,
         'fork': fields.get('fork') or None,
         'paths': as_list(fields.get('paths')),
+        'test': fields.get('test') or None,
         'status': fields.get('status') or 'proposed',
         'why': fields.get('why') or '',
         'proposed_by': fields.get('proposed_by') or None,

@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit and Bash: who may write which file of a task (ADR 0003, D2).
+
+Acts only in a session on a task (`WS_TASK` set, as `ws claude fork --task` sets it); every other session passes. The
+role comes from `WS_SUBTASK`: a worker on that subtask, or the lead when it is empty. Refused, with what to run
+instead (exit 2, the reason on stderr):
+
+  - in the task folder, a worker writes only its own subtask file, the lead only plan.md, decisions/ and inbox/;
+    contracts/ only a worker whose bounds name them, until G2 is approved; nobody task.md or reviews/;
+  - nobody changes the front matter `ws task` writes (task.md, subtasks/, decisions/, inbox/, reviews/): the edit
+    is applied to the file as it is, and its front matter compared;
+  - outside the task folder, through Write, Edit and NotebookEdit, a file of the workspace outside the session's
+    bounds (its `paths` in .claude/sessions.json); files outside the workspace are not the guard's.
+
+Bash is checked for writes into the task folder only (redirections, tee, sed -i, cp, mv, rm, touch, truncate):
+outside it a command writes build trees, caches and logs the bounds do not name, and catching those by parsing the
+shell would refuse honest work while missing the rest. `ws task` itself is the writer of the front matter, so it
+passes.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+OWNED = ('task.md', 'subtasks/', 'decisions/', 'inbox/', 'reviews/')   # front matter written by ws task only
+SEPARATORS = {';', '&&', '||', '|', '&', '|&', '(', ')', ';;'}
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+WRITERS = {'tee', 'sed', 'perl', 'cp', 'mv', 'rm', 'touch', 'truncate', 'install', 'ln', 'dd'}
+
+
+class Refused(Exception):
+    pass
+
+
+# ----- the session and its task ---------------------------------------------------------------------------------------
+
+def git_config(path, key):
+    try:
+        done = subprocess.run(['git', 'config', '-f', str(path), key], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return done.stdout.strip() if done.returncode == 0 else ''
+
+
+def task_folder(root, task):
+    """The task's folder: the role `task` of the workspace's or the instance's .ws/config, else tasks/<p>/<n>/."""
+    package, _, name = task.rpartition('/')
+    home = Path(os.environ.get('WS_HOME') or Path.home() / 'ws')
+    pattern = git_config(root / '.ws' / 'config', 'role.task.path') or git_config(home / '.ws' / 'config',
+                                                                                  'role.task.path')
+    pattern = (pattern or 'tasks/<package>/<name>/').strip('/')
+    return root / pattern.replace('<package>', package).replace('<name>', name)
+
+
+def bounds(root, session_id):
+    """The session's paths from the workspace's registry, or None when it is not there (no bounds to check)."""
+    try:
+        forks = json.loads((root / '.claude' / 'sessions.json').read_text()).get('forks', {})
+    except (OSError, ValueError):
+        return None
+    paths = (forks.get(session_id) or {}).get('paths')
+    return [str(p) for p in paths] if paths else None
+
+
+def glob_regex(pattern):
+    """A bound as a regex: `**` any path, `*` and `?` within one part."""
+    out, i = '', 0
+    while i < len(pattern):
+        if pattern.startswith('**/', i):
+            out, i = out + '(?:.*/)?', i + 3
+        elif pattern.startswith('**', i):
+            out, i = out + '.*', i + 2
+        elif pattern[i] == '*':
+            out, i = out + '[^/]*', i + 1
+        elif pattern[i] == '?':
+            out, i = out + '[^/]', i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r'\Z')
+
+
+def in_bounds(rel, absolute, paths):
+    for bound in paths:
+        target = absolute if bound.startswith('/') else rel
+        if glob_regex(bound.rstrip('/')).match(target) or glob_regex(bound.rstrip('/') + '/**').match(target):
+            return True
+    return False
+
+
+def front_matter(text):
+    """The front matter block of a file's text, '' without one."""
+    match = re.match(r'---\n(.*?\n)?---(\n|\Z)', text or '', re.S)
+    return match.group(0) if match else ''
+
+
+def g2_approved(folder):
+    text = front_matter(read(folder / 'task.md'))
+    match = re.search(r'^gates:\s*(\{.*\})\s*$', text, re.M)
+    try:
+        return json.loads(match.group(1))['G2']['status'] == 'approved' if match else False
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
+def read(path):
+    try:
+        return Path(path).read_text()
+    except (OSError, UnicodeDecodeError):
+        return ''
+
+
+# ----- the rules ------------------------------------------------------------------------------------------------------
+
+class Guard:
+    def __init__(self, root, task, subtask, session_id):
+        self.root = Path(root)
+        self.task, self.subtask = task, subtask
+        self.folder = task_folder(self.root, task)
+        self.paths = bounds(self.root, session_id)
+        self.role = f'the worker of {subtask}' if subtask else 'the lead'
+
+    def place(self, path):
+        """(path relative to the workspace or None when outside it, path relative to the task folder or None)."""
+        path = Path(os.path.abspath(path))
+        for root, folder in ((self.root, self.folder), (self.root.resolve(), self.folder.resolve())):
+            for candidate in (path, path.resolve()):
+                try:
+                    rel = candidate.relative_to(root).as_posix()
+                except ValueError:
+                    continue
+                try:
+                    return rel, candidate.relative_to(folder).as_posix()
+                except ValueError:
+                    return rel, None
+        return None, None
+
+    def check(self, path, new_text=None, tool='Write'):
+        """Refuses (Refused) a write of `path`; `new_text` is the file's content after it, when known."""
+        rel, in_task = self.place(path)
+        if rel is None:
+            return
+        if in_task is None:
+            if self.paths is not None and tool != 'Bash' and not in_bounds(rel, os.path.abspath(path), self.paths):
+                raise Refused(f'{rel} is outside your bounds ({", ".join(self.paths)}). Widen them first if the task '
+                              'needs it (ws claude scope --paths <glob>), or, as a worker, propose a subtask for it: '
+                              f'ws task subtask propose {self.task} --title "<t>" --why "<w>" --paths <glob>')
+            return
+        self.check_task_file(in_task, rel)
+        if in_task.startswith(OWNED) and new_text is not None:
+            old = front_matter(read(path))
+            if front_matter(new_text) != old:
+                raise Refused(f"the front matter of {rel} is ws task's: change it with ws task ({self.how(in_task)}), "
+                              'and edit only the text below it')
+
+    def check_task_file(self, in_task, rel):
+        own = f'subtasks/{self.subtask}.md'
+        if in_task == 'task.md':
+            raise Refused(f"task.md is the user's: ws task new, ws task close and the answers to gate items write it "
+                          f'(ws task inbox approve {self.task} i<N>)')
+        if in_task.startswith('reviews/'):
+            raise Refused(f"{rel} is the reviewer's report: it is written by ws task review add {self.task} ...")
+        if in_task.startswith('contracts/'):
+            if self.subtask and self.paths is not None and in_bounds(rel, '', self.paths) \
+                    and not g2_approved(self.folder):
+                return
+            raise Refused(f'{rel} is a contract: only the subtask drafting it writes it, until G2 is approved; then '
+                          f'only the user. Ask for a change with: ws task inbox add {self.task} --type contract '
+                          '--title "<what changes>" --refs <contract>')
+        if self.subtask:
+            if in_task == own:
+                return
+            raise Refused(f'{self.role} writes only its own subtask file ({own}) in the task folder; '
+                          f'{rel} is not yours. Tell the lead (ws claude request <lead> "<what>") or propose a subtask '
+                          f'(ws task subtask propose {self.task} ...)')
+        if in_task == 'plan.md' or in_task.startswith(('decisions/', 'inbox/')):
+            return
+        raise Refused(f"the lead writes plan.md, decisions/ and inbox/ of the task folder; {rel} is not the lead's "
+                      f'({self.how(in_task)})')
+
+    def how(self, in_task):
+        if in_task.startswith('subtasks/'):
+            return f'ws task subtask propose|approve|park|done {self.task} ...'
+        if in_task.startswith('decisions/'):
+            return f'ws task decision add {self.task} ...'
+        if in_task.startswith('inbox/'):
+            return f'ws task inbox add|approve|changes|park {self.task} ...'
+        if in_task.startswith('reviews/'):
+            return f'ws task review add {self.task} ...'
+        return f'ws task ... {self.task}'
+
+
+# ----- the tools ------------------------------------------------------------------------------------------------------
+
+def edited(path, tool_input, multi=False):
+    """The file's text after an Edit or MultiEdit, None when the edit would not apply (Claude Code refuses it)."""
+    text = read(path)
+    edits = tool_input.get('edits') if multi else [tool_input]
+    for edit in edits or []:
+        old, new = edit.get('old_string') or '', edit.get('new_string') or ''
+        if not old:
+            text = new + text if not text else text
+            continue
+        if old not in text:
+            return None
+        text = text.replace(old, new) if edit.get('replace_all') else text.replace(old, new, 1)
+    return text
+
+
+def without_heredocs(command):
+    out, ends = [], []
+    for line in command.split('\n'):
+        if ends:
+            strip_tabs, word = ends[0]
+            if (line.lstrip('\t') if strip_tabs else line) == word:
+                ends.pop(0)
+            continue
+        out.append(line)
+        ends = [(dash == '-', word) for dash, _, word in HEREDOC.findall(line)]
+    return '\n'.join(out)
+
+
+def bash_targets(command, cwd):
+    """The files a command line writes through redirections, tee, sed -i, perl -i, cp, mv, rm, touch, truncate,
+    install, ln and dd; a command it cannot read gives none."""
+    try:
+        lexer = shlex.shlex(without_heredocs(command).replace('\n', ' ; '), posix=True,
+                            punctuation_chars=';&|()<>')
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    targets, words, segments = [], [], []
+    for n, token in enumerate(tokens):
+        if token in SEPARATORS:
+            segments.append(words)
+            words = []
+        elif token in ('>', '>>', '&>', '>|', '&>>') and n + 1 < len(tokens):
+            targets.append(tokens[n + 1])
+        elif n and tokens[n - 1] in ('>', '>>', '&>', '>|', '&>>'):
+            continue
+        else:
+            words.append(token)
+    segments.append(words)
+    for words in segments:
+        while words and '=' in words[0] and words[0].split('=', 1)[0].isidentifier():
+            words = words[1:]
+        if not words:
+            continue
+        name, rest = os.path.basename(words[0]), [w for w in words[1:] if w not in ('<', '<<')]
+        if name == 'ws' and 'task' in rest[:3]:
+            continue
+        args = [w for w in rest if not w.startswith('-')]
+        if name == 'tee' or name in ('rm', 'touch', 'truncate'):
+            targets += args
+        elif name in ('sed', 'perl') and any(w.startswith(('-i', '--in-place')) or w == '-pi' for w in rest):
+            targets += args[1:] if name == 'sed' else args
+        elif name in ('cp', 'mv', 'install', 'ln') and args:
+            targets.append(args[-1])
+        elif name == 'dd':
+            targets += [w[3:] for w in rest if w.startswith('of=')]
+    out = []
+    for target in targets:
+        if not target or target.startswith('&') or target == '/dev/null' or '$' in target:
+            continue
+        out.append(os.path.join(cwd, os.path.expanduser(target)))
+    return out
+
+
+def decide(event, environ):
+    """None when the call may go on, else the reason it is refused."""
+    task = environ.get('WS_TASK') or ''
+    root = environ.get('CLAUDE_PROJECT_DIR') or event.get('cwd') or ''
+    if not task or '/' not in task or not root or not (Path(root) / '.ws' / 'config').is_file():
+        return None
+    guard = Guard(root, task, environ.get('WS_SUBTASK') or '', event.get('session_id') or '')
+    tool, given = event.get('tool_name') or '', event.get('tool_input') or {}
+    try:
+        if tool == 'Write':
+            guard.check(given.get('file_path') or '', given.get('content') or '', 'Write')
+        elif tool in ('Edit', 'MultiEdit'):
+            path = given.get('file_path') or ''
+            guard.check(path, edited(path, given, tool == 'MultiEdit'), tool)
+        elif tool == 'NotebookEdit':
+            guard.check(given.get('notebook_path') or '', None, tool)
+        elif tool == 'Bash':
+            cwd = event.get('cwd') or root
+            for target in bash_targets(given.get('command') or '', cwd):
+                rel, in_task = guard.place(target)
+                if in_task is not None:
+                    guard.check(target, None, 'Bash')
+                    if in_task.startswith(OWNED):
+                        raise Refused(f"{rel} holds front matter ws task writes: edit its text with Edit, not the "
+                                      f'shell, and its front matter with ws task ({guard.how(in_task)})')
+    except Refused as refused:
+        return f'{refused} [task {task}, you are {guard.role}]'
+    return None
+
+
+def main():
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    try:
+        why = decide(event, os.environ)
+    except Exception:   # the guard never breaks a session over a case it did not foresee
+        return 0
+    if why:
+        print(f'ws task guard: {why}', file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

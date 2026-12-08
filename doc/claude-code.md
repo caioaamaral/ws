@@ -14,6 +14,7 @@ adds what is specific to it.
   - [Requests between sessions](#requests-between-sessions)
   - [The brief](#the-brief)
   - [Tasks](#tasks)
+    - [The lead, the reviewer and the hooks](#the-lead-the-reviewer-and-the-hooks)
 - [Daily workflow](#daily-workflow)
 - [The ws claude command](#the-ws-claude-command)
 - [Adding a package](#adding-a-package)
@@ -288,7 +289,7 @@ writer:
 | `subtasks/s<N>.md` | a subtask: title, parent, fork, paths, status, why, who proposed it, the item that decides it; its "Handoff notes" section | the front matter: `ws task`; the notes: the owning fork |
 | `decisions/d<N>.md` | a reversible decision the lead took alone | `ws task decision add`, then the lead's text |
 | `inbox/i<N>.md` | an item waiting for the user | `ws task` only |
-| `reviews/r<N>.md` | a reviewer's report on an item | the reviewer |
+| `reviews/r<N>.md` | a reviewer's report on a subtask's diff, evidence of an item | the reviewer: `ws task review add` |
 
 Numbers are taken by creating the file with `O_EXCL`, so two forks proposing at once get two files; every write of
 `ws task` is a temporary file renamed over the target, under the lock `.lock` of the task folder. The front matter
@@ -313,10 +314,11 @@ Without a lead, the answer says so on stderr and still succeeds.
 | `ws task list [--all] [--json]` | The workspace's tasks (every workspace's with `--all`): status, gates, subtask counts, open items. |
 | `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state, decisions, the inbox, reviews. |
 | `ws task close <task> [--reason "<why>"]` | Status `closed`. |
-| `ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...]` | A subtask `proposed`, and the `subtask-proposal` item that decides it. Run by a fork of the task, the parent defaults to its own subtask, the paths to the parent's. |
-| `ws task subtask approve\|park <task> s<N> [--note "<n>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. |
+| `ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...] [--test "<command>"]` | A subtask `proposed`, and the `subtask-proposal` item that decides it. Run by a fork of the task, the parent defaults to its own subtask, the paths and the test command to the parent's. `--test` is what its fork's stop hook runs from the workspace root ([the lead, the reviewer and the hooks](#the-lead-the-reviewer-and-the-hooks)). |
+| `ws task subtask approve\|park <task> s<N> [--note "<n>"] [--test "<command>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. `approve --test` sets its test command. |
 | `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
+| `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. |
 | `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal` or `decision-batch` (its decisions in `--refs`). |
 | `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first. |
 | `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]...` | Approves an item, once. |
@@ -343,6 +345,45 @@ to its context, with how task work is asked and answered. Its peers list first e
 overlap or not, with its subtask's id, status and title, then the peers by overlap, those already listed left out.
 Its blocking questions go to the inbox: `ws claude brief ask` without `--side` is refused with the command to use,
 and a smaller question is the lead's. `claude-metrics` records `task` and `subtask` in every event of the session.
+
+#### The lead, the reviewer and the hooks
+
+**The lead** is the skill `ws:lead <task>`, run in the fork started with `--lead`: a top-level session, because it
+forks the workers and a subagent cannot. On start it reads `task.md`, `plan.md`, `subtasks/` and `inbox/`. It alone
+writes `plan.md` and the text of `decisions/`, and never `task.md` or a contract. It proposes the subtasks and opens
+G1, forks a worker per active subtask (`ws claude fork ... --task <t> --subtask s<N>`), and triages what the forks
+propose: reversible and inside one package, approved with a decision (`ws task decision add`, then `ws task subtask
+approve`); touching a contract, a dependency or several packages, left in the inbox for the user; out of scope,
+parked. It re-plans when a subtask is done or a contract changes.
+
+**The reviewer** is the plugin's subagent `ws:reviewer` (`plugins/ws/agents/reviewer.md`: tools Read, Grep, Glob and
+Bash, model opus). The lead runs it before G2, G3 and any contract item, once per subtask, with two lines and nothing
+else: `subtask: s<N>` and `range: <repo>@<base>..<head>` (a third, `item: i<N>`, when the item is open already); the
+task is `$WS_TASK`. It never sees a worker's transcript or notes. It checks the diff against `task.md`'s acceptance
+criteria and the contracts, not against taste, reruns the tests on the checked-out head, and records its report with
+`ws task review add`: each criterion met, unmet or unknown, its findings, and a verdict, `pass`, `changes` or
+`escalate`. It never edits code: a hook (`reviewer-bash.py`) lets its shell run only builds and tests (amake,
+`autoproj build|test`, colcon, cmake, ctest, make, a compiler, pytest, `python -m pytest|unittest`, `ws ci`, a test
+program it built), read-only git and file reading, and `ws task show|review add`; redirections into files, command
+substitution and `sh -c` are refused. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
+plugin's agents ignore the `hooks` and `permissionMode` fields, so the restriction is a `PreToolUse` hook of the
+plugin that reads the `agent_type` of the event (`ws:reviewer`).
+
+**The guard** (`task-guard.py`) acts in sessions with `WS_TASK` only. A worker (`WS_SUBTASK` set) writes, in the task
+folder, only its own subtask file; the lead (`WS_SUBTASK` empty) only `plan.md`, `decisions/` and `inbox/`; a contract
+only the worker whose bounds name it, until G2 is approved; nobody `task.md` or `reviews/`. Nobody changes the front
+matter `ws task` writes: an Edit is applied to the file as it is and its front matter compared. Outside the task
+folder, Write, Edit and NotebookEdit stay inside the session's bounds (its `paths` in `sessions.json`); files outside
+the workspace are not its business. In Bash it checks only writes into the task folder (redirections, `tee`, `sed -i`,
+`cp`, `mv`, `rm`, `touch`), since commands write build trees and logs no bounds name.
+
+**The stop hook** (`task-stop.py`) acts in a fork on a subtask that is not parked. It blocks the stop while the
+subtask's "Handoff notes" are empty or the bounds' tests fail. The tests are the subtask's `test` command, run with
+bash from the workspace root; without one, `ws ci` with the jobs the workspace's own `ci/triggers` names for the
+subtask's paths; without either, the notes alone count. A passing run is kept against the git state (HEAD, status and
+diff) of the repositories the paths lie in, and not repeated while it holds. After three blocks in a row
+(`WS_TASK_STOP_BLOCKS`), the next stop goes through and the user is told what is missing; `WS_TASK_STOP=off` turns it
+off, `WS_TASK_TEST_TIMEOUT` (600 s) bounds a run.
 
 ## Daily workflow
 
@@ -448,7 +489,7 @@ files exist for the user in `~/.claude/` and then apply to every project.
 | Memory | `~/.claude/projects/<start folder>/memory/` (written by Claude) | `MEMORY.md` index at start, entries when relevant | How the user wants Claude to work |
 | Skills | `.claude/skills/<name>/SKILL.md` (one level, no subfolders) / `~/.claude/skills/<name>/` | The description at start; the body when the task matches or `/<name>` is typed | No loose skills: they are in the plugins below |
 | Plugins | A folder with `.claude-plugin/plugin.json` bundling skills, agents, hooks or MCP servers; a plugin in `~/.claude/skills/<plugin>/` loads by itself (`claude plugin init <name>`) | At start; its skills are named `<plugin>:<skill>` | `ws`, `linter` in `~/ws/.claude/plugins/`, listed by the `ws` marketplace (see [The ws plugins](#the-ws-plugins)); `~/.claude/skills/caioaamaral/`: `caioaamaral:commit` |
-| Subagents | `.claude/agents/<name>.md` / `~/.claude/agents/` | When Claude delegates to that agent type | Not yet |
+| Subagents | `.claude/agents/<name>.md` / `~/.claude/agents/`; a plugin's `agents/` | When Claude delegates to that agent type | The `ws` plugin's `ws:reviewer`, which a task's lead runs before a gate ([Tasks](#the-lead-the-reviewer-and-the-hooks)) |
 | Workflows | `.claude/workflows/*.js` | Run on request with the Workflow tool: a script that orchestrates several agents | Per workspace (for example `split-history-by-module.js`) |
 | Commands | `.claude/commands/<name>.md` | Typed as `/<name>`; skills replace them | No |
 | Settings and hooks | `.claude/settings.json` (shared), `.claude/settings.local.json` (personal) / `~/.claude/settings.json` | At start: permissions, environment, enabled plugins, hooks (commands run on events such as before a tool call) | Each workspace's `.claude/settings.json`: allow rules for read-only git and gh, the `ws` marketplace and the plugins it enables, the OpenTelemetry variables of [claude-metrics](claude-metrics.md); no hooks of its own (see [Hooks](#hooks)). The workspace holding this package also lets its sessions run the eval harness (`scripts/claude/eval/session-eval.py`, the `run.sh` of its experiments) and write `~/snapshot/ws/`, where the harness saves states |
@@ -462,7 +503,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; the subagent `ws:reviewer`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
@@ -497,8 +538,11 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
+| `PreToolUse` (Bash) | `ws/hooks/reviewer-bash.py` | In the subagent `ws:reviewer` only (the event's `agent_type`), refuses every command but builds, tests, reading and `ws task review add` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-reviewer-bash.sh` checks it. |
+| `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-guard.sh` checks it. |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
+| `Stop` | `ws/hooks/task-stop.py` | In a fork on a subtask, blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
 ## For tools: the JSON list, requests and handoffs
@@ -671,7 +715,7 @@ plus `acceptance` and `body`:
   "subtasks": [
     {
       "id": "s3", "title": "A point type", "parent": "s1",
-      "fork": null, "paths": ["src/driver/**"],
+      "fork": null, "paths": ["src/driver/**"], "test": "pytest src/driver",
       "status": "proposed", "why": "both sides share it",
       "proposed_by": "robots-sim:driver", "item": "i7",
       "created": "2026-12-07T16:51:00Z", "notes": "the Handoff notes section's text",
@@ -696,10 +740,11 @@ plus `acceptance` and `body`:
 - A subtask's `session`: `null` when `fork` is empty, else `{"id", "state"}` from the workspace's registry and
   running sessions, `state` one of `running` (busy), `idle` (idle or waiting for the user), `stopped`, `done`, or
   `none` with `id` `null` when the fork named is not in the registry.
+- A subtask's `test`: the command its fork's stop hook runs from the workspace root, or `null`.
 - A decision's `status`: `taken` or `vetoed`. A review's `verdict`: `pass`, `changes` or `escalate`; a finding's
   `severity`: `high`, `medium` or `low`; a criterion's `met`: `true`, `false`, or `null` when the review could not
-  tell. A review is the reviewer's file: `show` passes its front matter's `item`, `subtask`, `range`, `verdict`,
-  `criteria` and `findings` through.
+  tell. A review is the reviewer's file, written by `ws task review add`: `show` passes its front matter's `item`,
+  `subtask`, `range`, `verdict`, `criteria` and `findings` through.
 
 **An inbox item:**
 
