@@ -306,7 +306,7 @@ holds is the instance's data too, one `[link "<name>"]` section each in `~/ws/.w
     each = report           ; one per folder in the parent of to
 ```
 
-`<ws path>` is the workspace's path below the instance (`mosa/mosa-ros2`), `<ws>` its name. The instance template has
+`<ws path>` is the workspace's path below the instance (`robots/robots-sim`), `<ws>` its name. The instance template has
 eight: `plans`, `issues`, `prs`, `tasks`, `scratchpads`, `experiments`, `metrics` and `ci`, the last beside the instance's
 own jobs in `~/ws/ci/` (see [The layers](ci/README.md#the-layers)): its `keep = jobs triggers` names the
 instance's own entries there, and a workspace whose path would take one, or go below one, gets no link and is reported.
