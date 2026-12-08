@@ -364,6 +364,12 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
     return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})', obj)
 
 
+def item_fields(task: Task, iid: str, verb: str) -> tuple[dict, str]:
+    if not re.fullmatch(r'i\d+', iid or '') or not task.has(iid):
+        raise TaskError(f'ws task inbox {verb}: {task.id} has no item {iid}')
+    return store.read(task.path(iid))
+
+
 def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[str]) -> Result:
     """The user's answer to an inbox item: approve, changes or park. Approving a gate sets it approved (G0 makes the
     task active, G3 done); approving a subtask-proposal or a G1 makes its proposed subtasks active, parking it parks

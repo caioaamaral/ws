@@ -8,7 +8,7 @@ import argparse
 import json
 import sys
 
-from . import TaskError, actions, store, views
+from . import TaskError, actions, diff, store, views
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -115,6 +115,10 @@ def parser() -> argparse.ArgumentParser:
     sub = command(actions_in, 'list', 'the open items, gates first, then by what they block', cmd_inbox_list,
                   read=True)
     sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
+    sub = command(actions_in, 'diff', "an item's range as hunks, each line with its old and new numbers",
+                  cmd_inbox_diff, read=True)
+    sub.add_argument('task')
+    sub.add_argument('item', metavar='i<N>')
     sub = command(actions_in, 'approve', 'approve an item (and veto decisions of a batch)', cmd_inbox_answer)
     sub.add_argument('task')
     sub.add_argument('item', metavar='i<N>')
@@ -220,6 +224,13 @@ def cmd_inbox_list(place: Place, args) -> int:
         say(dump({'version': views.VERSION, 'items': found}))
     else:
         say('\n'.join(views.item_line(i) for i in found) or 'no open items')
+    return 0
+
+
+def cmd_inbox_diff(place: Place, args) -> int:
+    task = store.find(place, args.task)
+    shown = diff.of_item(task, args.item, actions.item_fields(task, args.item, 'diff')[0])
+    say(dump(shown) if args.json else diff.text(shown))
     return 0
 
 
