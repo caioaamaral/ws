@@ -22,7 +22,7 @@ GATES = {'G0': 'spec', 'G1': 'decomposition', 'G2': 'contracts', 'G3': 'integrat
 TASK_STATES = ('spec', 'active', 'done', 'closed')
 GATE_STATES = ('pending', 'open', 'approved', 'changes')
 SUBTASK_STATES = ('proposed', 'active', 'done', 'parked')
-ITEM_TYPES = ('gate', 'contract', 'subtask-proposal', 'decision-batch')
+ITEM_TYPES = ('gate', 'contract', 'subtask-proposal', 'decision-batch', 'criterion')
 ITEM_STATES = ('open', 'approved', 'changes', 'parked')
 DECISION_STATES = ('taken', 'vetoed')
 VERDICTS = ('pass', 'changes', 'escalate')
@@ -33,7 +33,7 @@ TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance'
 SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'test', 'status', 'why', 'proposed_by', 'item',
                   'created', 'answered', 'note', 'done')
 ITEM_FIELDS = ('kind', 'id', 'task', 'type', 'gate', 'title', 'from', 'blocks', 'refs', 'evidence', 'range', 'status',
-               'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes')
+               'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes', 'superseded_by')
 DECISION_FIELDS = ('id', 'title', 'subtask', 'status', 'by', 'created', 'vetoed')
 REVIEW_FIELDS = ('kind', 'id', 'item', 'subtask', 'range', 'verdict', 'criteria', 'findings', 'by', 'created')
 

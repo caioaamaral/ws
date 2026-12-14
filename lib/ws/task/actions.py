@@ -100,6 +100,81 @@ def set_lead(task: Task, name: str, is_done) -> None:
     change_task(task, change)
 
 
+# ----- acceptance criteria --------------------------------------------------------------------------------------------
+
+def one_line(text: str | None, what: str) -> str:
+    if not text or not text.strip() or '\n' in text.strip():
+        raise TaskError(f'{what} is one line')
+    return text.strip()
+
+
+def change_criteria(task: Task, verb: str, cid: str | None, text: str | None, item: str | None) -> Result:
+    """The user's change to task.md's acceptance criteria: `add` a new one (the next number, never one taken before),
+    `set` the text of one, `drop` one (kept in task.md as dropped, so its id is never given again). Refused to a fork on
+    the task, which proposes a change through the inbox (a `criterion` item). With `item`, that open criterion item is
+    approved with it; else the lead is told."""
+    from .asks import kept_out
+    command = f'ws task criterion {verb}'
+    why = kept_out(task)
+    if why:
+        raise TaskError(f"{command}: the acceptance criteria are the user's; {why} proposes a change through the inbox: "
+                        f'ws task inbox add {task.id} --type criterion --title "<what changes>" [--refs a<N>] '
+                        '--text "<the new text, and why>"')
+    if verb != 'drop':
+        text = one_line(text, f'{command}: the criterion')
+    if verb != 'add' and not re.fullmatch(r'a\d+', cid or ''):
+        raise TaskError(f'{command}: {cid!r} is not a criterion id (a<N>)')
+    if item:
+        found = item_fields(task, item, f'criterion {verb}')[0]
+        if found.get('type') != 'criterion' or found.get('status') != 'open':
+            raise TaskError(f"{command}: --item {item} is a {found.get('status')} {found.get('type')} item; it names an "
+                            'open criterion item')
+    now = now_iso()
+    changed = {}
+
+    def change(fields):
+        if fields.get('status') in ('done', 'closed'):
+            return f"{command}: {task.id} is {fields['status']}"
+        criteria = views.criteria_of(fields)
+        if verb == 'add':
+            taken = [store.number(c['id']) for c in criteria]
+            changed.update(id=f'a{max(taken, default=0) + 1}', text=text)
+            criteria.append(dict(changed))
+        else:
+            entry = next((c for c in criteria if c['id'] == cid and not c.get('dropped')), None)
+            if entry is None:
+                return f'{command}: {task.id} has no criterion {cid} (ws task show {task.id})'
+            if verb == 'set':
+                entry['text'] = text
+            else:
+                entry['dropped'] = now
+            changed.update(id=cid, text=entry['text'])
+        fields['acceptance'] = criteria
+    fields = change_task(task, change)
+    said = {'add': 'added', 'set': 'now says', 'drop': 'dropped'}[verb]
+    line = f"criterion {changed['id']} of {task.id}: {said}" + ('' if verb == 'drop' else f': {changed["text"]}')
+    obj = {'task': task.id, 'action': verb, 'criterion': changed, 'acceptance': views.acceptance_of(fields)}
+    if item:
+        answered = answer(task, item, 'approve', f"applied: {changed['id']} {said}", [])
+        return Result(f'{line}\n{answered.line}', obj, answered.warnings)
+    told, warnings = notify_lead(task, fields.get('lead'), [
+        f"Task {task.id}: {caller(task.place) or 'the user'} changed its acceptance criteria: {changed['id']} {said}"
+        + ('.' if verb == 'drop' else f': "{changed["text"]}".')])
+    return Result(line + (f'\n{told}' if told else ''), obj, warnings)
+
+
+def notify_lead(task: Task, lead: str | None, lines: list[str]) -> tuple[str | None, list[str]]:
+    """Leaves the task's lead a request with these lines (none without a lead, or when the lead runs the command)."""
+    if not lead or lead == caller(task.place):
+        return None, []
+    from ..claude import requests
+    lines = lines + [f'Read it with `ws -C {task.place.root} task show {task.id}`.']
+    try:
+        return requests.ask(task.place, lead, '\n'.join(lines), False, queue=True), []
+    except ClaudeError as error:
+        return None, [f'ws task: the change is recorded, but the lead {lead} got no request: {error}']
+
+
 # ----- subtasks -------------------------------------------------------------------------------------------------------
 
 def subtask_fields(task: Task, sid: str) -> tuple[dict, str]:
@@ -195,6 +270,59 @@ def subtask_done(task: Task, sid: str) -> Result:
         fields.update(status='done', done=now_iso())
         store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
     return Result(f'subtask {sid} of {task.id}: done', views.subtask_object(task, sid, fields, body, None))
+
+
+def fork_named(task: Task, key: str, registry: dict) -> str:
+    """The name of a fork of the registry given by its name, its session id or a prefix of it naming one fork."""
+    forks = registry['forks']
+    if any(f.get('name') == key for f in forks.values()):
+        return key
+    found = [i for i in forks if i == key] or [i for i in forks if key and i.startswith(key)]
+    if len(found) == 1 and forks[found[0]].get('name'):
+        return forks[found[0]]['name']
+    if len(found) > 1:
+        raise TaskError(f'ws task subtask assign: {key} names {len(found)} sessions; give more of its id, or its name')
+    raise TaskError(f'ws task subtask assign: no fork {key} in {task.place.short(task.place.registry_file)} '
+                    '(ws claude list)')
+
+
+def assign(task: Task, sid: str, key: str) -> Result:
+    """The lead's or the user's: makes a fork (name or session id) the owner of a subtask, its `fork`, so that it
+    writes the subtask's handoff notes and may mark it done; a fork may own several. Refused to a task's worker, and
+    while another fork holds the subtask and is not done. The fork is told by a request."""
+    from ..claude.registry import load
+    from .session import is_done
+    place = task.place
+    mine = caller_fork(place)
+    if place.env('WS_SUBTASK') or (mine.get('task') and mine.get('subtask')):
+        raise TaskError('ws task subtask assign: the lead or the user gives a subtask to a fork; a worker asks the lead '
+                        '(ws claude request <lead> "<what>")')
+    registry = load(place.registry_file)
+    name = fork_named(task, key, registry)
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') == 'parked':
+            raise TaskError(f'ws task subtask assign: {sid} is parked (ws task subtask approve {task.id} {sid} first)')
+        holder = fields.get('fork')
+        if holder == name:
+            raise TaskError(f"ws task subtask assign: {sid} is {name}'s already")
+        if holder and not is_done(registry)(holder):
+            raise TaskError(f'ws task subtask assign: {holder} works on {sid}; end it first (ws claude scope --done, '
+                            'from it) before it goes to another fork')
+        fields['fork'] = name
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+    line = f'subtask {sid} of {task.id}: assigned to {name}'
+    warnings = []
+    if name != caller(place):
+        from ..claude import requests
+        text = (f"Task {task.id}: the subtask {sid} (\"{fields.get('title')}\") is now yours: keep the \"Handoff notes\" "
+                f'of {place.short_rel(task.path(sid))} current, and mark it done when its work is merged or handed back '
+                f'(ws task subtask done {task.id} {sid}).')
+        try:
+            line += '\n' + requests.ask(place, name, text, False, queue=True)
+        except ClaudeError as error:
+            warnings.append(f'ws task subtask assign: {name} got no request: {error}')
+    return Result(line, views.subtask_object(task, sid, fields, body, None), warnings)
 
 
 def set_fork(task: Task, sid: str, name: str, is_done) -> None:
@@ -299,14 +427,18 @@ def add_review(task: Task, subtask: str, diff_range: str, verdict: str, criteria
 def check_ref(task: Task, ref: str, what: str) -> None:
     if ref == 'all' or ref in GATES:
         return
+    if re.fullmatch(r'a\d+', ref):
+        if ref not in [c['id'] for c in views.acceptance_of(store.read(task.file)[0])]:
+            raise TaskError(f'ws task inbox add: {what} {ref}: {task.id} has no criterion {ref}')
+        return
     if re.fullmatch(r'[sd]\d+', ref):
         if not task.has(ref):
             raise TaskError(f'ws task inbox add: {what} {ref}: {task.id} has no {ref}')
         return
     contract = task.folder / 'contracts' / (ref if ref.endswith('.md') else f'{ref}.md')
     if not contract.is_file() and not (task.folder / ref).is_file():
-        raise TaskError(f'ws task inbox add: {what} {ref} is not a subtask (s<N>), a decision (d<N>), a gate, `all` '
-                        'or a file of contracts/')
+        raise TaskError(f'ws task inbox add: {what} {ref} is not a subtask (s<N>), a decision (d<N>), a criterion '
+                        '(a<N>), a gate, `all` or a file of contracts/')
 
 
 def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[str], refs: list[str],
@@ -333,10 +465,16 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         if supersedes:
             if not re.fullmatch(r'i\d+', supersedes) or not task.has(supersedes):
                 raise TaskError(f'ws task inbox add: --supersedes {supersedes}: {task.id} has no such item')
-            old = store.read(task.path(supersedes))[0]
+            old, old_text = store.read(task.path(supersedes))
             if old.get('status') != 'changes':
                 raise TaskError(f"ws task inbox add: {supersedes} is {old.get('status')}; only an item answered with "
                                 'changes is superseded')
+            if old.get('superseded_by'):
+                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {old['superseded_by']} already")
+            if old.get('type') != kind or (old.get('gate') or None) != gate:
+                was = old.get('type') + (f" {old['gate']}" if old.get('gate') else '')
+                raise TaskError(f'ws task inbox add: {supersedes} is a {was} item; the item that supersedes it is one '
+                                'too')
         fields, body = store.read(task.file)
         gates = views.gates_of(fields)
         if gate:
@@ -345,6 +483,9 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
                 raise TaskError(f'ws task inbox add: {gate} is approved already')
             if state['status'] == 'open' and state['item'] and state['item'] != supersedes:
                 raise TaskError(f"ws task inbox add: {gate} waits on {state['item']} already")
+            if state['status'] == 'changes' and state['item'] and state['item'] != supersedes:
+                raise TaskError(f"ws task inbox add: {gate} was answered with changes on {state['item']}: the new item "
+                                f"supersedes it (--supersedes {state['item']})")
         iid, path = store.new_file(task, 'i')
         item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': kind, 'gate': gate, 'title': title.strip(),
                 'from': me, 'blocks': blocks, 'refs': refs, 'evidence': evidence, 'range': diff_range,
@@ -352,6 +493,9 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         if not diff_range:
             item.pop('range')
         store.write(path, item, (text or title).strip() + '\n', store.ITEM_FIELDS)
+        if supersedes:
+            old['superseded_by'] = iid
+            store.write(task.path(supersedes), old, old_text, store.ITEM_FIELDS)
         if gate:
             gates[gate].update(status='open', item=iid, at=None)
             fields['gates'] = gates
@@ -363,7 +507,8 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
                     sub['item'] = iid
                     store.write(task.path(ref), sub, sub_body, store.SUBTASK_FIELDS)
     obj = views.item_object(task, iid, *store.read(path))
-    return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})', obj)
+    return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})'
+                  + (f'; supersedes {supersedes}' if supersedes else ''), obj)
 
 
 COMMENT = re.compile(r'(?P<file>[^=]+?):(?P<line>-?\d+)=(?P<text>.*)\Z', re.S)

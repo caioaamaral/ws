@@ -87,6 +87,18 @@ call PASS none Write "$(write "$t/task.md" 'x')"
 call PASS none Bash "$(bash_ "echo x > $t/task.md")"
 call PASS worker2 Write "$(write "$w/src/b/x.py" 'x')"
 call BLOCK worker2 Write "$(write "$t/subtasks/s1.md" 'x')"
+# subtasks given to a fork with ws task subtask assign: their notes are its to write, their front matter still not
+printf -- '---\nkind: subtask\nid: s3\nfork: robots-sim:s1\nstatus: done\n---\n# s3\n\n## Handoff notes\n\n<!-- n -->\n' >"$t/subtasks/s3.md"
+printf -- '---\nkind: subtask\nid: s4\nfork: "robots-sim:lead"\nstatus: active\n---\n# s4\n\n## Handoff notes\n\n<!-- n -->\n' >"$t/subtasks/s4.md"
+printf -- '---\nkind: subtask\nid: s5\nfork: robots-sim:other\nstatus: active\n---\n# s5\n\n## Handoff notes\n\n<!-- n -->\n' >"$t/subtasks/s5.md"
+call PASS worker Edit "$(edit "$t/subtasks/s3.md" '<!-- n -->' 'Done by robots-sim:s1 along with s1.')"
+call BLOCK worker Edit "$(edit "$t/subtasks/s3.md" 'status: done' 'status: active')"
+call BLOCK worker Bash "$(bash_ "echo done >> $t/subtasks/s3.md")"
+call BLOCK worker Edit "$(edit "$t/subtasks/s5.md" '<!-- n -->' 'x')"
+call BLOCK worker Edit "$(edit "$t/subtasks/s4.md" '<!-- n -->' 'x')"
+call PASS lead Edit "$(edit "$t/subtasks/s4.md" '<!-- n -->' 'The lead did it.')"
+call BLOCK lead Edit "$(edit "$t/subtasks/s3.md" '<!-- n -->' 'x')"
+call BLOCK worker2 Edit "$(edit "$t/subtasks/s3.md" '<!-- n -->' 'x')"
 # G2 approved: the contract is frozen; a worker whose bounds name it could write it before
 python3 - "$w/.claude/sessions.json" <<'EOF'
 import json, sys

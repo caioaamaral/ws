@@ -207,6 +207,24 @@ the same way whoever makes it, and the window never writes a file. A subcommand 
 request --done`, keeps each write small enough to test alone. `inbox add`, `subtask done` and `decision add` were not
 in the request; without them a lead could open a gate or record a decision only by writing the file by hand.
 
+**Amendment (2026-12-14):** the first tasks run showed three writes missing from the list, each done by hand or not
+at all. They join it, with the same rules (one writer, `--json`):
+
+```text
+ws task criterion add <task> "<text>" [--item i<N>]          the user's: a new criterion, the next a<N>
+ws task criterion set <task> <a<N>> "<text>" [--item i<N>]   the user's: a criterion's new text
+ws task criterion drop <task> <a<N>> [--item i<N>]           the user's: kept in task.md as dropped, never reused
+ws task subtask assign <task> <s<N>> --fork <session>        the lead's or the user's: the fork owning the subtask
+ws task review prepare <task> <s<N>> --range <repo>@<base>..<head> | --clean   the reviewer's worktree at the head
+```
+
+The criteria stay the user's (D3): a fork on the task, the lead included, is refused and proposes a change with an
+inbox item of the new type `criterion`, which `--item` approves as the change is applied. `assign` lets a fork own
+several subtasks, so the subtask whose work another fork did has an owner to write its notes. An item answered
+`changes` keeps that status and gets `superseded_by` once a new item of the same type names it with `--supersedes`
+(D5); until then `ws task inbox list` lists it after the open items, `with_lead` in its JSON, and a gate answered
+`changes` takes its next item only that way.
+
 ### D7: Peers MUST be computed within the task first, then from overlapping bounds as today
 
 A session with a task lists, before its other peers, every running fork of the same task, overlap or not, with its

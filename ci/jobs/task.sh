@@ -5,7 +5,8 @@
 # WS_TASK and WS_SUBTASK, a review recorded and attached to a gate item, and a task fork's brief refusing a question
 # that is not --side; the review page: an item's diff as hunks, a question to the explainer (a stub claude), the asks
 # kept from the task's forks, and a review comment turned from an ask reaching the lead; the reviewer's worktree at a
-# range's head, its test command, removed once the review is recorded. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+# range's head, its test command, removed once the review is recorded; the criteria changed by the user and refused
+# to the lead, a subtask given to another fork, an item answered with changes listed with the lead until superseded. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -122,6 +123,23 @@ request=$(cat .ws/agents/requests/robots-sim--lead/*.md)
 grep -q 'points.py:2: Keep it lower. (the user asked: "Why upper case?")' <<<"$request" \
   && ! grep -q 'upper-cases' <<<"$request" || fail "the request quotes the question, never the answer"
 
+# --- the criteria, a subtask given to another fork, an item superseded
+[[ $(mt criterion add bridge 'points carry their time' --json | jq_ 'd["criterion"]["id"]') == a2 ]] || fail 'criterion add'
+mt criterion drop bridge a2 >/dev/null || fail 'criterion drop'
+[[ $(mt criterion add bridge 'one more' --json | jq_ 'd["criterion"]["id"]') == a3 ]] || fail 'an id is never given twice'
+CLAUDE_CODE_SESSION_ID=$lead mt criterion set bridge a1 x >/dev/null 2>&1 && fail 'the lead does not change a criterion'
+[[ $(mt show bridge --json | jq_ '[c["id"] for c in d["task"]["acceptance"]]') == "['a1', 'a3']" ]] || fail 'show: the criteria'
+CLAUDE_CODE_SESSION_ID=$driver mt subtask assign bridge s4 --fork robots-sim:view >/dev/null 2>&1 && fail 'a worker does not assign'
+CLAUDE_CODE_SESSION_ID=$lead mt subtask assign bridge s4 --fork robots-sim:view >/dev/null || fail 'subtask assign'
+[[ $(mt show bridge --json | jq_ '[s["fork"] for s in d["subtasks"] if s["id"] == "s4"]') == "['robots-sim:view']" ]] \
+  || fail 'assign sets the fork'
+ls .ws/agents/requests/robots-sim--view/*.md >/dev/null 2>&1 || fail 'the assigned fork is told'
+mt inbox list | grep -q '^renderer/bridge i8  changes .*(with the lead)$' || fail "inbox list: i8 with the lead ($(mt inbox list))"
+new=$(mt inbox add bridge --type contract --title 'the reader, lower' --blocks s1 --supersedes i8 --json | jq_ 'd["id"]')
+[[ $(mt inbox list --json | jq_ '[i["id"] for i in d["items"] if i["with_lead"]]') == '[]' ]] || fail 'superseded: not listed'
+[[ $(mt show bridge --json | jq_ '[i["superseded_by"] for i in d["inbox"] if i["id"] == "i8"]') == "['$new']" ]] \
+  || fail 'the old item names the new'
+
 # --- the reviewer's worktree at the head, whatever the checkout holds
 head=$(git -C "$repo" rev-parse HEAD)
 echo '{}' >"$repo/package.json" && g add package.json && g commit -qm node
@@ -140,5 +158,5 @@ mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict p
 mt review prepare bridge --clean | grep -q 'removed 1 review worktree' || fail 'review prepare --clean'
 [[ -z $(ls scratchpads/renderer) && $(git -C "$repo" worktree list | wc -l) == 1 ]] || fail 'every review worktree gone'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree'
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes'
 exit $status

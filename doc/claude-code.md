@@ -283,10 +283,10 @@ writer:
 
 | File | What it is | Written by |
 | --- | --- | --- |
-| `task.md` | the goal, the acceptance criteria (`a1`, `a2`...), the lead, the status and the four gates, in its front matter | the user: `ws task new`, `close`, an answer to a gate item, or the editor for its text |
+| `task.md` | the goal, the acceptance criteria (`a1`, `a2`...), the lead, the status and the four gates, in its front matter | the user: `ws task new`, `close`, `criterion`, an answer to a gate item, or the editor for its text |
 | `plan.md` | how the work is split, in what order | the lead |
 | `contracts/<name>.md` | an interface several subtasks share, frozen once G2 is approved | its drafter until G2, then the user |
-| `subtasks/s<N>.md` | a subtask: title, parent, fork, paths, status, why, who proposed it, the item that decides it; its "Handoff notes" section | the front matter: `ws task`; the notes: the owning fork |
+| `subtasks/s<N>.md` | a subtask: title, parent, fork, paths, status, why, who proposed it, the item that decides it; its "Handoff notes" section | the front matter: `ws task`; the notes: the owning fork, the one its `fork` names |
 | `decisions/d<N>.md` | a reversible decision the lead took alone | `ws task decision add`, then the lead's text |
 | `inbox/i<N>.md` | an item waiting for the user | `ws task` only |
 | `reviews/r<N>.md` | a reviewer's report on a subtask's diff, evidence of an item | the reviewer: `ws task review add` |
@@ -298,7 +298,7 @@ holds lists and maps as one-line JSON, which `ws.lib.frontmatter` reads back.
 **The gates:** G0 spec (`task.md` before any fork works on it), G1 decomposition (`plan.md` and the subtasks it
 proposes), G2 contracts (`contracts/`, frozen once approved), G3 integration (the result against every criterion,
 with the reviewer's report). A gate is `pending` (no item), `open` (an item waits), `approved`, or `changes` (a new
-item, `--supersedes` the old one, reopens it). The task is `spec` until G0 is approved, `active` until G3 is, then
+item, `--supersedes` the old one, reopens it; a new item for that gate without `--supersedes` is refused). The task is `spec` until G0 is approved, `active` until G3 is, then
 `done`; `ws task close` sets `closed` for a task dropped before.
 
 **The answers:** approving a gate item approves the gate; approving G1 or a `subtask-proposal` makes the subtasks it
@@ -308,24 +308,47 @@ to the task's lead as a request ([Requests between sessions](#requests-between-s
 when it runs with one, else left for its next start, even while it runs without one (`ws claude request --queue`).
 Without a lead, the answer says so on stderr and still succeeds.
 
+**Changes, and what follows them:** an item answered `changes` stays `changes`: it is the user's answer, kept. It
+waits with the lead until a new item of the same type (and gate) names it with `--supersedes i<N>`, which writes
+`superseded_by` into the old item and, for a gate, points the gate at the new item, `open` again. Until then `inbox
+list` shows it after the open items, marked "(with the lead)", its JSON `status` `changes` and `with_lead` true; the
+lead's start context lists it. An item is superseded once.
+
+**The criteria** are the user's: `ws task criterion add|set|drop` change `task.md`'s `acceptance`, refused to a fork
+on the task (`WS_TASK` set, or a task in its registry entry), the lead included, as the asks are. A new criterion
+takes the next number; a dropped one stays in `task.md` with `dropped` (its time), out of `show`, `review add` and
+every view, so an id is never given twice. A lead proposes a change with an item of type `criterion` (`--refs a<N>`
+for the criteria it changes, the new text in `--text`); the user applies it with `ws task criterion ... --item i<N>`,
+which approves that item, or answers it like any other. Each change is sent to the lead as a request.
+
+**A subtask's owner** is its `fork`: set by `ws claude fork --task --subtask`, or by `ws task subtask assign <task>
+s<N> --fork <session>` (the lead's or the user's, refused to a worker) when another fork did the subtask's work, for
+example along with its own. A fork may own several subtasks: it writes the handoff notes of each (the guard lets it)
+and marks each done. Assigning is refused while another fork holds the subtask and is not done, and for a parked one;
+the fork assigned gets a request saying so.
+
 | Command | What it does |
 | --- | --- |
 | `ws task new <name> --package <p> --goal "<line>" [--accept "<criterion>"]...` | Writes `task.md`, status `spec`, every gate `pending`. |
 | `ws task list [--all] [--json]` | The workspace's tasks (every workspace's with `--all`): status, gates, subtask counts, open items. |
 | `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state, decisions, the inbox, reviews. |
 | `ws task close <task> [--reason "<why>"]` | Status `closed`. |
+| `ws task criterion add <task> "<text>" [--item i<N>]` | The user's: a new acceptance criterion, the next `a<N>`. With `--item`, approves that open `criterion` item. |
+| `ws task criterion set <task> a<N> "<text>" [--item i<N>]` | The user's: the criterion's new text. |
+| `ws task criterion drop <task> a<N> [--item i<N>]` | The user's: drops the criterion; its id is never given again. |
 | `ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...] [--test "<command>"]` | A subtask `proposed`, and the `subtask-proposal` item that decides it. Run by a fork of the task, the parent defaults to its own subtask, the paths and the test command to the parent's. `--test` is what its fork's stop hook runs from the workspace root ([the lead, the reviewer and the hooks](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task subtask approve\|park <task> s<N> [--note "<n>"] [--test "<command>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. `approve --test` sets its test command. |
+| `ws task subtask assign <task> s<N> --fork <session name\|id>` | The lead's or the user's: that fork owns the subtask (its `fork`), writes its handoff notes and marks it done; it is told by a request. |
 | `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
 | `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. It removes the review worktree of that subtask at the range's head. |
 | `ws task review prepare <task> s<N> --range <repo>@<base>..<head> [--json]` | The reviewer's worktree: a detached git worktree at `<head>`, `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` (reused while it is at that head), and the test command to run there. Prints the path, then `run: cd <cwd> && <test>`; `--json` prints `{task, subtask, path, repo, base, head, reused, test, cwd, source, run}` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task review prepare <task> [s<N>] --clean` | Removes the task's review worktrees (of one subtask with `s<N>`). |
-| `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal` or `decision-batch` (its decisions in `--refs`). |
-| `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first. |
+| `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal`, `decision-batch` (its decisions in `--refs`) or `criterion` (the criteria it changes in `--refs`). `--supersedes` names an item of the same type answered `changes`. |
+| `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first; then, marked "(with the lead)", the items answered `changes` that nothing supersedes yet. |
 | `ws task inbox diff <task> i<N> [--json]` | The item's `range` as hunks, each line with its numbers in the old and the new file ([the review page](#the-review-page)); exit 1 "no diff" without a range. |
 | `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]... [--comment "<file>:<n>=<text>"]... [--from-ask <n>=a<N>]...` | Approves an item, once, with the review's comments. |
-| `ws task inbox changes <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Asks for changes, with a note, comments or both; a new item supersedes it. |
+| `ws task inbox changes <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Asks for changes, with a note, comments or both; the item waits with the lead until a new one supersedes it. |
 | `ws task inbox park <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Sets it aside. |
 | `ws task ask <task> i<N> [--line <file>:<n> \| --file <file>] "<question>" [--json]` | A read-only question on the item's diff, answered by the explainer; kept in `inbox/i<N>/asks/a<N>.md`, sent to no session. |
 | `ws task asks <task> [i<N>] [--json]` | The asks of the task, or of one item, oldest first. |
@@ -345,7 +368,8 @@ handoff written for the fork carries `task`, `subtask` and `lead`, and its start
 
 **What a fork on a task gets:** at `SessionStart`, the peers hook writes `WS_TASK` and `WS_SUBTASK` into
 `$CLAUDE_ENV_FILE` for its shell commands, and adds `task.md`, its subtask file and the open items that concern it
-(its subtask in their `blocks` or `refs`, `all` in their `blocks`, or raised by it; the lead sees every open item)
+(its subtask in their `blocks` or `refs`, `all` in their `blocks`, or raised by it; the lead sees every open item,
+and the items answered `changes` that wait for it to supersede them)
 to its context, with how task work is asked and answered. Its peers list first every running fork of the same task,
 overlap or not, with its subtask's id, status and title, then the peers by overlap, those already listed left out.
 Its blocking questions go to the inbox: `ws claude brief ask` without `--side` is refused with the command to use,
@@ -388,7 +412,8 @@ plugin's agents ignore the `hooks` and `permissionMode` fields, so the restricti
 plugin that reads the `agent_type` of the event (`ws:reviewer`).
 
 **The guard** (`task-guard.py`) acts in sessions with `WS_TASK` only. A worker (`WS_SUBTASK` set) writes, in the task
-folder, only its own subtask file; the lead (`WS_SUBTASK` empty) only `plan.md`, `decisions/` and `inbox/`; a contract
+folder, only its own subtask file; the lead (`WS_SUBTASK` empty) only `plan.md`, `decisions/` and `inbox/`; either
+also the subtask files whose `fork` names it (its name in `sessions.json`, `ws task subtask assign`); a contract
 only the worker whose bounds name it, until G2 is approved; nobody `task.md` or `reviews/`. Nobody changes the front
 matter `ws task` writes: an Edit is applied to the file as it is and its front matter compared. Outside the task
 folder, Write, Edit and NotebookEdit stay inside the session's bounds (its `paths` in `sessions.json`); files outside
@@ -743,6 +768,7 @@ open items first, then by name:
   "next_gate": "G2",
   "subtasks": {"proposed": 1, "active": 2, "done": 1, "parked": 0},
   "inbox_open": 2,
+  "inbox_with_lead": 0,
   "created": "2026-12-07T09:40:00Z"
 }
 ```
@@ -750,10 +776,10 @@ open items first, then by name:
 - `status`: `spec`, `active`, `done` or `closed` (then also `closed`, the time, and `reason`). A gate's `status`:
   `pending`, `open`, `approved` or `changes`. `lead` is `null` until a fork is made the lead.
 - `next_gate`: the first gate not `approved`, or `null` once all are. With `--all`, `workspace` tells apart the
-  tasks of several workspaces.
+  tasks of several workspaces. `inbox_with_lead`: its items answered `changes` that nothing supersedes yet.
 
 **A task, shown:** `ws task show <task> --json` prints `{"version": 1, "task": <task>, ...}`, the task as in the list
-plus `acceptance` and `body`:
+plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
 
 ```json
 {
@@ -808,6 +834,7 @@ plus `acceptance` and `body`:
   "evidence": ["reviews/r3.md"],
   "status": "open", "note": "",
   "created": "2026-12-07T16:51:00Z", "answered": null, "supersedes": null,
+  "superseded_by": null, "with_lead": false,
   "body": "what the item asks",
   "path": ".../inbox/i7.md",
   "blocked_count": 1,
@@ -821,8 +848,10 @@ plus `acceptance` and `body`:
 }
 ```
 
-- `type`: `gate`, `contract`, `subtask-proposal` or `decision-batch`; `gate` is `G0` to `G3` for a gate item. `from`
-  is the session that raised it, `null` for the user's own shell.
+- `type`: `gate`, `contract`, `subtask-proposal`, `decision-batch` or `criterion`; `gate` is `G0` to `G3` for a gate
+  item. `from` is the session that raised it, `null` for the user's own shell.
+- `status`: `open`, `approved`, `changes` or `parked`. `supersedes`: the item this one replaces; `superseded_by`: the
+  item that replaced this one. `with_lead`: `true` for an item answered `changes` that nothing supersedes yet.
 - `blocked_count`: how many active or proposed subtasks it holds back; `all`, a gate in `blocks`, and a gate item
   count every one.
 - `review`: the first review among `evidence`, or `null`. `diff`: from the item's `range` front matter field
@@ -879,7 +908,7 @@ printed by `ws task ask --json` with `"version": 1`:
 
 **The inbox:** `ws task inbox list --json` prints `{"version": 1, "items": [<item>...]}`, the open items of the
 workspace's tasks (every workspace's with `--all`), sorted gates first (G0 to G3), then by `blocked_count`, largest
-first, then oldest first.
+first, then oldest first; after them, sorted the same way, the items with `with_lead` true (`status` `changes`).
 
 **Writes:** each prints one line and exits 0, or prints the reason on stderr and exits 1 (2 for a wrong use); with
 `--json` it prints the object it wrote, with `"version": 1` (a task, a subtask, a decision, an item). The window

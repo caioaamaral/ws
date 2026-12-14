@@ -50,7 +50,20 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('--reason', help='one line: why')
 
-    subtask = commands.add_parser('subtask', help='propose, approve, park or finish a subtask')
+    criterion = commands.add_parser('criterion', help="change task.md's acceptance criteria (the user's)")
+    actions_crit = criterion.add_subparsers(dest='action', metavar='<action>', required=True)
+    for verb, help_text in (('add', 'a new criterion, the next a<N> (an id is never given twice)'),
+                            ('set', 'the new text of a criterion'),
+                            ('drop', 'drop a criterion: kept in task.md as dropped, out of every view')):
+        sub = command(actions_crit, verb, help_text, cmd_criterion)
+        sub.add_argument('task')
+        if verb != 'add':
+            sub.add_argument('criterion', metavar='a<N>')
+        if verb != 'drop':
+            sub.add_argument('text', help='one line')
+        sub.add_argument('--item', metavar='i<N>', help='the open criterion item that proposed it: approved with it')
+
+    subtask = commands.add_parser('subtask', help='propose, approve, park, assign or finish a subtask')
     actions_sub = subtask.add_subparsers(dest='action', metavar='<action>', required=True)
     sub = command(actions_sub, 'propose', 'a new subtask, proposed, with the inbox item that decides it', cmd_propose)
     sub.add_argument('task')
@@ -69,6 +82,11 @@ def parser() -> argparse.ArgumentParser:
         sub.add_argument('--note')
         if verb == 'approve':
             sub.add_argument('--test', metavar='COMMAND', help='set the command that tests its bounds')
+    sub = command(actions_sub, 'assign', "the lead's or the user's: a fork owns the subtask (its `fork`), writes its "
+                  'handoff notes and marks it done', cmd_assign)
+    sub.add_argument('task')
+    sub.add_argument('subtask', metavar='s<N>')
+    sub.add_argument('--fork', required=True, metavar='SESSION', help="the fork's name or session id")
     sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back',
                   cmd_subtask_done)
     sub.add_argument('task')
@@ -129,11 +147,12 @@ def parser() -> argparse.ArgumentParser:
                      'contracts')
     sub.add_argument('--evidence', nargs='+', default=[], metavar='PATH',
                      help='relative to the task folder or the workspace')
-    sub.add_argument('--supersedes', metavar='i<N>', help='the item answered with changes that this one replaces')
+    sub.add_argument('--supersedes', metavar='i<N>', help='the item answered with changes that this one replaces (of '
+                     'the same type and gate; a gate answered with changes takes its next item only so)')
     sub.add_argument('--text', help='what the item asks, a few lines ("-" reads stdin; default: the title)')
     sub.add_argument('--range', metavar='REPO@BASE..HEAD', help='the diff it is about (repo relative to the workspace)')
-    sub = command(actions_in, 'list', 'the open items, gates first, then by what they block', cmd_inbox_list,
-                  read=True)
+    sub = command(actions_in, 'list', 'the open items, gates first, then by what they block; then the items answered '
+                  'with changes that no item supersedes yet (with the lead)', cmd_inbox_list, read=True)
     sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
     sub = command(actions_in, 'diff', "an item's range as hunks, each line with its old and new numbers",
                   cmd_inbox_diff, read=True)
@@ -219,6 +238,16 @@ def cmd_propose(place: Place, args) -> int:
 def cmd_answer_subtask(place: Place, args) -> int:
     return written(args, actions.answer_subtask(store.find(place, args.task), args.subtask, args.action, args.note,
                                                  getattr(args, 'test', None)))
+
+
+def cmd_criterion(place: Place, args) -> int:
+    return written(args, actions.change_criteria(store.find(place, args.task), args.action,
+                                                 getattr(args, 'criterion', None), getattr(args, 'text', None),
+                                                 args.item))
+
+
+def cmd_assign(place: Place, args) -> int:
+    return written(args, actions.assign(store.find(place, args.task), args.subtask, args.fork))
 
 
 def cmd_subtask_done(place: Place, args) -> int:
