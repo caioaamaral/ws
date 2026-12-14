@@ -48,15 +48,31 @@ change, the tests it touches). Check that the diff stays inside the subtask's `p
 
 ## 3. Rerun the tests
 
-First check what is checked out: `git -C <repo> rev-parse HEAD` must be `<head>` (or `git -C <repo> diff --stat
-<head>` empty); you cannot check out another commit. Then run the subtask's `test` command from the workspace root,
-else the package's own tests (its README, `pytest`, `python -m unittest`, `colcon test`, a CMake test target, `ws ci`
-on its jobs). A C++ test that needs only the compiler can be built into `/tmp` (`g++ ... -o /tmp/test_x`) and run
-from there. Builds in a `repports/` or `scratchpads/` folder run under `capsule`. Run each command alone, without
-redirections into files.
+Never test the package's own checkout: it sits wherever its fork left it, seldom at `<head>`. Prepare a worktree at
+`<head>` instead, and run the tests there:
 
-When the tests cannot run (HEAD is not `<head>`, a tool is missing, the build needs what you cannot run), say so in
-the report and mark the criteria that depend on them `unknown`, never `met`.
+```sh
+ws task review prepare "$WS_TASK" s<N> --range <repo path>@<base>..<head> --json
+```
+
+It makes (or reuses) a detached worktree, `scratchpads/<package>/wt-review-<task>-s<N>-<short head>`, and prints its
+`path`, `head`, and the test command to run there: `test`, from the folder `cwd`, as one line in `run`. The command
+is the subtask's `test` (pointed at the worktree), else `npm ci --ignore-scripts && npm test` for a Node package,
+else `ws ci` on the jobs the workspace's triggers name (`source` `ci-triggers`: that one tests the workspace's
+checkout, not the worktree, so say so in the report). Run it as `run` gives it, `cd <cwd> && <test>`. Inside the
+worktree you may also run `npm ci --ignore-scripts`, `npm test`, `npm run test*`, `node`, `npx tsc`, and these
+through the package's `test/vscode/xvfb.sh` (a private X display, for tests that open a window). When `test` is
+null, run the package's own tests in the worktree (its README, `pytest`, `python -m unittest`, `colcon test`, a CMake
+test target). A C++ test that needs only the compiler can be built into `/tmp` (`g++ ... -o /tmp/test_x`) and run
+from there.
+
+A long run (a whole build, a test suite that opens windows) goes through `capsule` (`capsule [--mem 8G] <command>`,
+the machine's memory cap), one command at a time: `cd <path> && capsule --mem 8G npm ci --ignore-scripts`, then
+`cd <path> && capsule --mem 8G test/vscode/xvfb.sh npm run test:vscode`. Run each command alone, without
+redirections into files. Recording the review removes the worktree; you need not clean it.
+
+When the tests cannot run (`ws task review prepare` refused, a tool is missing, the build needs what you cannot
+run), say so in the report and mark the criteria that depend on them `unknown`, never `met`.
 
 ## 4. Judge against the criteria and the contracts
 

@@ -289,7 +289,9 @@ def add_review(task: Task, subtask: str, diff_range: str, verdict: str, criteria
                 store.write(task.path(item), entry, entry_text, store.ITEM_FIELDS)
     obj = views.review_object(task, rid, fields)
     where = f', evidence of {item}' if item else ''
-    return Result(f'review {rid} of {task.id}: {verdict} ({len(found)} findings{where})', obj)
+    from . import worktrees
+    return Result(f'review {rid} of {task.id}: {verdict} ({len(found)} findings{where})', obj,
+                  worktrees.after_review(task, subtask, diff_range))
 
 
 # ----- the inbox ------------------------------------------------------------------------------------------------------

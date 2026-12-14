@@ -75,6 +75,13 @@ Added
   workspace's and the instance's ``.ws/config``). A document that is a link to nothing is a problem, and so is a link
   to a missing file or anchor; in ``whiteboards/`` (``[lint "links"] symlinks-only``) only the links that lead nowhere
   are.
+- ``ws task review prepare <task> s<N> --range <repo>@<base>..<head>``: the reviewer's worktree, a detached git
+  worktree at the head in ``scratchpads/<package>/wt-review-<name>-s<N>-<short head>``, and the command that tests it
+  (the subtask's ``test`` pointed at it, else ``npm ci --ignore-scripts && npm test`` for a Node package, else the stop
+  hook's ``ws ci`` jobs). ``ws task review add`` removes it; ``--clean`` removes a task's. The reviewer's hook lets it
+  run Node's tests (``npm ci --ignore-scripts``, ``npm test``, ``npm run test*``, ``node``, ``npx tsc``, through
+  ``test/vscode/xvfb.sh`` or ``capsule`` too) and the recorded command inside such a worktree only, and the reviewer
+  tests there instead of the package's checkout.
 
 Changed
 -------

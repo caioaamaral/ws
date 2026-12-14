@@ -9,15 +9,22 @@ passes untouched. The list:
 
   - builds and tests: amake, autoproj build|test, colcon build|test|test-result, cmake, ctest, make, ninja, g++,
     gcc, c++, cc, clang++, clang, pytest, python[3] -m pytest|unittest, uv run ... (one of these), ws ci;
-  - the task: ws task show|list, ws task inbox list, ws task review add;
+  - the task: ws task show|list, ws task inbox list, ws task review add|prepare;
   - git, read-only: diff, log, show, status, rev-parse, rev-list, merge-base, ls-files, ls-tree, blame, grep,
     cat-file, describe, name-rev, diff-tree, shortlog;
   - a test program it built: a path under a build/ folder or /tmp, or named test*;
   - reading: cat, head, tail, wc, grep, rg, ls, find (without -exec, -delete, -fprint), sort, uniq, cut, tr, diff,
     echo, printf, true, test, pwd, which, file, stat, nl, sed without -i, jq, cd;
-  - wrapped in VAR=value, env, timeout, nice, time, or capsule [options].
+  - wrapped in VAR=value, env, timeout, nice, time, or capsule [options];
+  - inside a review worktree that `ws task review prepare` made (scratchpads/<package>/wt-review-*, known by the
+    marker ws-review.json in its git folder), where the command runs (the session's folder, or a `cd` before it):
+    npm ci --ignore-scripts, npm test, npm run test*, node, npx tsc, each also through the package's
+    test/vscode/xvfb.sh; and the test command the marker records, as a whole (`cd <its folder> && <it>` too).
 
-Refused whatever the command: output redirections other than to /dev/null or another descriptor, command and
+A command's folder starts at the event's cwd and follows each `cd` of the command line, so `cd <worktree> && npm test`
+runs npm there and `npm test` alone, outside a review worktree, is refused.
+
+Refused whatever the command, but the test command a marker records: output redirections other than to /dev/null or another descriptor, command and
 process substitution, and `bash -c`/`sh -c`, which could hide anything.
 """
 import json
@@ -35,6 +42,31 @@ BUILDERS = {'amake', 'cmake', 'ctest', 'make', 'ninja', 'g++', 'gcc', 'c++', 'cc
 GIT_READ = {'diff', 'log', 'show', 'status', 'rev-parse', 'rev-list', 'merge-base', 'ls-files', 'ls-tree', 'blame',
             'grep', 'cat-file', 'describe', 'name-rev', 'diff-tree', 'shortlog'}
 CAPSULE_VALUE = {'--mem', '--swap', '--nice', '--fence', '--display', '--log', '--show'}
+MARKER = 'ws-review.json'
+XVFB = os.path.join('test', 'vscode', 'xvfb.sh')
+
+
+def review_worktree(path):
+    """(worktree root, its marker) when a folder lies in a review worktree `ws task review prepare` made: a folder
+    scratchpads/<package>/wt-review-* whose .git file leads to a git folder holding the marker; else None."""
+    parts = os.path.normpath(path).split(os.sep)
+    for n in range(2, len(parts)):
+        if parts[n].startswith('wt-review-') and parts[n - 2] == 'scratchpads':
+            top = os.sep.join(parts[:n + 1]) or os.sep
+            try:
+                with open(os.path.join(top, '.git')) as f:
+                    text = f.read()
+            except OSError:
+                return None
+            if not text.startswith('gitdir:'):
+                return None
+            admin = os.path.join(top, text[len('gitdir:'):].strip())
+            try:
+                with open(os.path.join(admin, MARKER)) as f:
+                    return top, json.load(f)
+            except (OSError, ValueError):
+                return None
+    return None
 
 
 def without_heredocs(command):
@@ -120,14 +152,39 @@ def python_tests(words):
     return len(words) > 2 and words[1] == '-m' and words[2] in ('pytest', 'unittest')
 
 
-def allowed(words):
-    """None when one simple command is on the list, else why not."""
+def node_tests(words, cwd, top):
+    """None when a command is one of the Node test commands a review worktree allows, else why not."""
+    words = unwrap(words)
+    if not words:
+        return None
+    name, rest = os.path.basename(words[0]), words[1:]
+    if os.path.normpath(os.path.join(cwd, words[0])) == os.path.join(top, XVFB):
+        return node_tests(rest, cwd, top) if rest else 'xvfb.sh without a command'
+    if name == 'npm':
+        if rest == ['ci', '--ignore-scripts'] or rest[:1] in (['test'], ['t']) or (
+                rest[:1] == ['run'] and len(rest) > 1 and rest[1].startswith('test')):
+            return None
+        return 'npm other than ci --ignore-scripts, test, run test*'
+    if name == 'node':
+        return None
+    if name == 'npx':
+        inner = [w for w in rest if w not in ('--no-install', '--no')]
+        return None if inner[:1] == ['tsc'] else 'npx other than tsc'
+    return allowed(words)
+
+
+def allowed(words, cwd=None):
+    """None when one simple command is on the list, else why not; `cwd` its folder, for a review worktree's
+    commands."""
     words = [w for w in words if w not in ('<', '<<', '<<-')]
     words = unwrap(words)
     if not words:
         return None
     name = os.path.basename(words[0])
     rest = words[1:]
+    found = review_worktree(cwd) if cwd else None
+    if found and name in ('npm', 'node', 'npx') or found and os.path.basename(words[0]) == 'xvfb.sh':
+        return node_tests(words, cwd, found[0])
     if name in READERS:
         return None
     if name == 'find':
@@ -165,16 +222,48 @@ def allowed(words):
             rest = rest[2:]
         if rest[:1] == ['ci']:
             return None
-        if rest[:1] == ['task'] and (rest[1:2] in (['show'], ['list']) or rest[1:3] in (['inbox', 'list'],
-                                                                                         ['review', 'add'])):
+        if rest[:1] == ['task'] and (rest[1:2] in (['show'], ['list']) or rest[1:3] in (
+                ['inbox', 'list'], ['review', 'add'], ['review', 'prepare'])):
             return None
-        return 'ws other than ci, task show|list, task inbox list, task review add'
+        return 'ws other than ci, task show|list, task inbox list, task review add|prepare'
     return name
 
 
-def refusal(command):
-    """None when the reviewer may run the command, else the reason."""
+def same(a, b):
+    return ' '.join(a.split()) == ' '.join(b.split())
+
+
+def recorded(command, cwd):
+    """True when the command is the test command a review worktree's marker records, as a whole: alone from its
+    folder, after `cd <its folder> &&`, or through capsule [options] when it is one simple command."""
+    text = ' '.join(command.split())
+    places = {cwd}
+    try:
+        places.update(os.path.join(cwd, w) for w in shlex.split(text) if 'wt-review-' in w)
+    except ValueError:
+        return False
+    for place in places:
+        found = review_worktree(place)
+        test = (found[1].get('test') or {}) if found else {}
+        wanted, folder = test.get('command'), test.get('cwd')
+        if not wanted or not folder:
+            continue
+        here = os.path.normpath(cwd) == os.path.normpath(folder)
+        if same(text, f'cd {folder} && {wanted}') or (here and same(text, wanted)):
+            return True
+        words = shlex.split(text)
+        if here and words and os.path.basename(words[0]) == 'capsule' and not re.search(r'&&|\|\||;|\|', wanted):
+            if same(shlex.join(unwrap(words)), shlex.join(shlex.split(wanted))):
+                return True
+    return False
+
+
+def refusal(command, cwd=None):
+    """None when the reviewer may run the command (from the folder `cwd`), else the reason."""
     text = without_heredocs(command).replace('\\\n', ' ')  # a line continued by a backslash is one line
+    cwd = cwd or os.getcwd()
+    if recorded(text, cwd):
+        return None
     plain = unquoted(text)
     if '`' in plain or '$(' in plain or '<(' in plain or '>(' in plain:
         return 'command or process substitution'
@@ -190,9 +279,11 @@ def refusal(command):
         words = [w for w in words if not re.fullmatch(r'\d?>>?|&>|\d?>&\d?|/dev/null|&\d', w)]
         if words and os.path.basename(words[0]) in ('bash', 'sh', 'zsh', 'eval', 'exec', 'source', '.', 'xargs'):
             return f'{os.path.basename(words[0])} can run any command'
-        why = allowed(words)
+        why = allowed(words, cwd)
         if why:
             return why
+        if words and words[0] == 'cd':
+            cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]) if len(words) > 1 else '~'))
     return None
 
 
@@ -204,10 +295,11 @@ def main():
     if event.get('agent_type') != AGENT:
         return 0
     command = (event.get('tool_input') or {}).get('command') or ''
-    why = refusal(command)
+    why = refusal(command, event.get('cwd') or os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd())
     if why:
         print(f'ws reviewer: refused ({why}). The reviewer runs builds and tests (amake, autoproj build|test, colcon, '
-              'cmake, ctest, make, a compiler, pytest, python -m pytest|unittest, ws ci), reads (git diff|log|show, '
+              'cmake, ctest, make, a compiler, pytest, python -m pytest|unittest, ws ci; npm and node only in the '
+              'worktree of ws task review prepare, as `cd <worktree> && <command>`), reads (git diff|log|show, '
               'cat, grep, find...) and writes only its report, with ws task review add; it never edits code. Run '
               'each command alone, without redirections.', file=sys.stderr)
         return 2

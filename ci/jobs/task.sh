@@ -4,7 +4,8 @@
 # user's answer reaching the lead as a request, the JSON of `show`, `list` and `inbox list`, the start hook writing
 # WS_TASK and WS_SUBTASK, a review recorded and attached to a gate item, and a task fork's brief refusing a question
 # that is not --side; the review page: an item's diff as hunks, a question to the explainer (a stub claude), the asks
-# kept from the task's forks, and a review comment turned from an ask reaching the lead. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+# kept from the task's forks, and a review comment turned from an ask reaching the lead; the reviewer's worktree at a
+# range's head, its test command, removed once the review is recorded. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -121,5 +122,23 @@ request=$(cat .ws/agents/requests/robots-sim--lead/*.md)
 grep -q 'points.py:2: Keep it lower. (the user asked: "Why upper case?")' <<<"$request" \
   && ! grep -q 'upper-cases' <<<"$request" || fail "the request quotes the question, never the answer"
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page'
+# --- the reviewer's worktree at the head, whatever the checkout holds
+head=$(git -C "$repo" rev-parse HEAD)
+echo '{}' >"$repo/package.json" && g add package.json && g commit -qm node
+node_head=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q HEAD~2
+made=$(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json) || fail "review prepare ($made)"
+wt=$(jq_ 'd["path"]' <<<"$made")
+[[ $wt == "$sandbox/w/scratchpads/renderer/wt-review-bridge-s1-${node_head:0:8}" && -f $wt/package.json ]] \
+  || fail "review prepare: a worktree at the head ($made)"
+[[ $(jq_ '(d["test"], d["cwd"] == d["path"], d["source"])' <<<"$made") == \
+   "('npm ci --ignore-scripts && npm test', True, 'package.json')" ]] || fail "review prepare: npm for a package.json ($made)"
+[[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" | head -1) == "$wt" ]] || fail 'review prepare: reused'
+mt review prepare bridge s2 --range "$repo@HEAD..$head" >/dev/null || fail 'review prepare s2'
+mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict pass >/dev/null || fail 'review add s1'
+[[ ! -e $wt ]] || fail 'review add removes the reviewed worktree'
+mt review prepare bridge --clean | grep -q 'removed 1 review worktree' || fail 'review prepare --clean'
+[[ -z $(ls scratchpads/renderer) && $(git -C "$repo" worktree list | wc -l) == 1 ]] || fail 'every review worktree gone'
+
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree'
 exit $status

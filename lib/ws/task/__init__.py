@@ -8,8 +8,8 @@ task folder (`.lock`), and new numbers are taken by creating the file with O_EXC
 
 Modules: `store` (where tasks are, the lock, the files and their numbers), `views` (the JSON objects of
 doc/claude-code.md, "Tasks"), `actions` (every write), `cli` (the command line), `session` (what the hooks and
-`ws claude` need: a fork's task, its start context), `diff` (an item's range as hunks, for the review page) and
-`asks` (the review page's questions to the explainer).
+`ws claude` need: a fork's task, its start context), `diff` (an item's range as hunks, for the review page),
+`asks` (the review page's questions to the explainer) and `worktrees` (the reviewer's worktrees at a range's head).
 """
 
 
