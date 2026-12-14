@@ -8,7 +8,7 @@ import argparse
 import json
 import sys
 
-from . import TaskError, actions, asks, diff, store, views
+from . import TaskError, actions, asks, diff, store, views, worktrees
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -95,6 +95,14 @@ def parser() -> argparse.ArgumentParser:
                           'true|false} (repeat)')
     sub.add_argument('--item', metavar='i<N>', help="the inbox item it is evidence for: added to the item's evidence")
     sub.add_argument('--text', help='the report\'s text ("-" reads stdin)')
+    sub = command(actions_rev, 'prepare', "a detached worktree at the head of a subtask's range, in "
+                  'scratchpads/<package>/, where the reviewer reruns the tests; prints its path and the test command',
+                  cmd_review_prepare)
+    sub.add_argument('task')
+    sub.add_argument('subtask', metavar='s<N>', nargs='?')
+    sub.add_argument('--range', metavar='REPO@BASE..HEAD', help='the diff reviewed (repo relative to the workspace)')
+    sub.add_argument('--clean', action='store_true', help="remove the task's review worktrees (of one subtask, with "
+                     's<N>) instead')
 
     sub = command(commands, 'ask', "a read-only question on an item's diff, answered by the explainer subagent; "
                   'it stays in inbox/<item>/asks/ and reaches no session', cmd_ask)
@@ -225,6 +233,19 @@ def cmd_review(place: Place, args) -> int:
     text = sys.stdin.read() if args.text == '-' else args.text
     return written(args, actions.add_review(store.find(place, args.task), args.subtask, args.range, args.verdict,
                                             args.criterion, args.finding, args.item, text))
+
+
+def cmd_review_prepare(place: Place, args) -> int:
+    task = store.find(place, args.task)
+    if args.clean:
+        if args.range:
+            warn('ws task review prepare: --clean takes no --range')
+            return 2
+        return written(args, worktrees.clean(task, args.subtask))
+    if not args.subtask or not args.range:
+        warn('ws task review prepare: give s<N> and --range <repo path>@<base>..<head> (or --clean)')
+        return 2
+    return written(args, worktrees.prepare(task, args.subtask, args.range))
 
 
 def cmd_inbox_add(place: Place, args) -> int:
