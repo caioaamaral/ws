@@ -33,7 +33,7 @@ TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance'
 SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'test', 'status', 'why', 'proposed_by', 'item',
                   'created', 'answered', 'note', 'done')
 ITEM_FIELDS = ('kind', 'id', 'task', 'type', 'gate', 'title', 'from', 'blocks', 'refs', 'evidence', 'range', 'status',
-               'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes')
+               'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes', 'superseded_by')
 DECISION_FIELDS = ('id', 'title', 'subtask', 'status', 'by', 'created', 'vetoed')
 REVIEW_FIELDS = ('kind', 'id', 'item', 'subtask', 'range', 'verdict', 'criteria', 'findings', 'by', 'created')
 

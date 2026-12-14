@@ -333,10 +333,16 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         if supersedes:
             if not re.fullmatch(r'i\d+', supersedes) or not task.has(supersedes):
                 raise TaskError(f'ws task inbox add: --supersedes {supersedes}: {task.id} has no such item')
-            old = store.read(task.path(supersedes))[0]
+            old, old_text = store.read(task.path(supersedes))
             if old.get('status') != 'changes':
                 raise TaskError(f"ws task inbox add: {supersedes} is {old.get('status')}; only an item answered with "
                                 'changes is superseded')
+            if old.get('superseded_by'):
+                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {old['superseded_by']} already")
+            if old.get('type') != kind or (old.get('gate') or None) != gate:
+                was = old.get('type') + (f" {old['gate']}" if old.get('gate') else '')
+                raise TaskError(f'ws task inbox add: {supersedes} is a {was} item; the item that supersedes it is one '
+                                'too')
         fields, body = store.read(task.file)
         gates = views.gates_of(fields)
         if gate:
@@ -345,6 +351,9 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
                 raise TaskError(f'ws task inbox add: {gate} is approved already')
             if state['status'] == 'open' and state['item'] and state['item'] != supersedes:
                 raise TaskError(f"ws task inbox add: {gate} waits on {state['item']} already")
+            if state['status'] == 'changes' and state['item'] and state['item'] != supersedes:
+                raise TaskError(f"ws task inbox add: {gate} was answered with changes on {state['item']}: the new item "
+                                f"supersedes it (--supersedes {state['item']})")
         iid, path = store.new_file(task, 'i')
         item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': kind, 'gate': gate, 'title': title.strip(),
                 'from': me, 'blocks': blocks, 'refs': refs, 'evidence': evidence, 'range': diff_range,
@@ -352,6 +361,9 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         if not diff_range:
             item.pop('range')
         store.write(path, item, (text or title).strip() + '\n', store.ITEM_FIELDS)
+        if supersedes:
+            old['superseded_by'] = iid
+            store.write(task.path(supersedes), old, old_text, store.ITEM_FIELDS)
         if gate:
             gates[gate].update(status='open', item=iid, at=None)
             fields['gates'] = gates
@@ -363,7 +375,8 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
                     sub['item'] = iid
                     store.write(task.path(ref), sub, sub_body, store.SUBTASK_FIELDS)
     obj = views.item_object(task, iid, *store.read(path))
-    return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})', obj)
+    return Result(f'item {iid} of {task.id}: open ({kind}{" " + gate if gate else ""})'
+                  + (f'; supersedes {supersedes}' if supersedes else ''), obj)
 
 
 COMMENT = re.compile(r'(?P<file>[^=]+?):(?P<line>-?\d+)=(?P<text>.*)\Z', re.S)

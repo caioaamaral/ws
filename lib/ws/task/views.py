@@ -119,7 +119,8 @@ def task_object(task: Task, full: bool = False) -> dict:
     fields, body = store.read(task.file)
     gates = gates_of(fields)
     subtasks = items(task, 's')
-    open_items = sum(1 for _, f, _ in items(task, 'i') if f.get('status') == 'open')
+    every_item = items(task, 'i')
+    open_items = sum(1 for _, f, _ in every_item if f.get('status') == 'open')
     place = task.place
     out = {
         'id': task.id,
@@ -135,6 +136,7 @@ def task_object(task: Task, full: bool = False) -> dict:
         'next_gate': next((g for g, v in gates.items() if v['status'] != 'approved'), None),
         'subtasks': counts(subtasks),
         'inbox_open': open_items,
+        'inbox_with_lead': sum(1 for _, f, _ in every_item if with_lead(f)),
         'created': fields.get('created'),
     }
     if fields.get('closed'):
@@ -221,6 +223,11 @@ def comments_of(fields: dict) -> list[dict]:
     return out
 
 
+def with_lead(fields: dict) -> bool:
+    """An item answered `changes` that no new item supersedes yet: the lead owes the user its next version."""
+    return fields.get('status') == 'changes' and not fields.get('superseded_by')
+
+
 def item_object(task: Task, item_id: str, fields: dict, body: str,
                 subtasks: list[tuple[str, dict, str]] | None = None, asked: dict | None = None) -> dict:
     """An inbox item; `asked` is asks.by_item() of its task, read once for a list of items."""
@@ -251,6 +258,8 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
         'created': fields.get('created'),
         'answered': fields.get('answered') or None,
         'supersedes': fields.get('supersedes') or None,
+        'superseded_by': fields.get('superseded_by') or None,
+        'with_lead': with_lead(fields),
         'body': body.strip(),
         'path': str(task.path(item_id)),
         'blocked_count': blocked_count(fields, subtasks),
@@ -301,14 +310,14 @@ def inbox_key(item: dict):
 
 def open_items(tasks: list[Task]) -> list[dict]:
     """The open items of the tasks, sorted gates first (G0 to G3), then by blocked_count, largest first, then oldest
-    first."""
+    first; after them, in the same order, the items answered `changes` that no item supersedes yet (`with_lead`)."""
     from . import asks
     found = []
     for task in tasks:
         subtasks, asked = items(task, 's'), asks.visible(task)
         found += [item_object(task, i, f, b, subtasks, asked) for i, f, b in items(task, 'i')
-                  if f.get('status') == 'open']
-    return sorted(found, key=inbox_key)
+                  if f.get('status') == 'open' or with_lead(f)]
+    return sorted(found, key=lambda item: (item['with_lead'], *inbox_key(item)))
 
 
 # ----- the text forms -------------------------------------------------------------------------------------------------
@@ -328,7 +337,9 @@ def item_line(item: dict, with_task: bool = True) -> str:
     kind = item['type'] + (f" {item['gate']}" if item['gate'] else '')
     where = f"{item['task']} " if with_task else ''
     return (f"{where}{item['id']}  {item['status']}  {kind}  blocks {item['blocked_count']}: {item['title']}"
-            + (f"  (from {item['from']})" if item['from'] else ''))
+            + (f"  (from {item['from']})" if item['from'] else '')
+            + ('  (with the lead)' if item.get('with_lead') else '')
+            + (f"  (superseded by {item['superseded_by']})" if item.get('superseded_by') else ''))
 
 
 def show_text(shown: dict) -> str:

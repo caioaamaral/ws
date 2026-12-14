@@ -129,11 +129,12 @@ def parser() -> argparse.ArgumentParser:
                      'contracts')
     sub.add_argument('--evidence', nargs='+', default=[], metavar='PATH',
                      help='relative to the task folder or the workspace')
-    sub.add_argument('--supersedes', metavar='i<N>', help='the item answered with changes that this one replaces')
+    sub.add_argument('--supersedes', metavar='i<N>', help='the item answered with changes that this one replaces (of '
+                     'the same type and gate; a gate answered with changes takes its next item only so)')
     sub.add_argument('--text', help='what the item asks, a few lines ("-" reads stdin; default: the title)')
     sub.add_argument('--range', metavar='REPO@BASE..HEAD', help='the diff it is about (repo relative to the workspace)')
-    sub = command(actions_in, 'list', 'the open items, gates first, then by what they block', cmd_inbox_list,
-                  read=True)
+    sub = command(actions_in, 'list', 'the open items, gates first, then by what they block; then the items answered '
+                  'with changes that no item supersedes yet (with the lead)', cmd_inbox_list, read=True)
     sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
     sub = command(actions_in, 'diff', "an item's range as hunks, each line with its old and new numbers",
                   cmd_inbox_diff, read=True)

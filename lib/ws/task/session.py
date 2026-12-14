@@ -201,4 +201,10 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
     if mine:
         lines += ['', 'Open inbox items that concern you:' if sid else 'Open inbox items of the task:']
         lines += [f'- {views.item_line(item, with_task=False)}' for item in mine]
+    owed = [] if sid else [views.item_object(task, i, f, b, subtasks, asked={}) for i, f, b in views.items(task, 'i')
+                           if views.with_lead(f)]
+    if owed:
+        lines += ['', 'Items the user answered with changes, waiting for the item that supersedes each '
+                  f'(ws task inbox add {task.id} ... --supersedes i<N>):']
+        lines += [f'- {views.item_line(item, with_task=False)}' for item in owed]
     return '\n'.join(lines)
