@@ -77,11 +77,14 @@ Added
   are.
 - ``ws task review prepare <task> s<N> --range <repo>@<base>..<head>``: the reviewer's worktree, a detached git
   worktree at the head in ``scratchpads/<package>/wt-review-<name>-s<N>-<short head>``, and the command that tests it
-  (the subtask's ``test`` pointed at it, else ``npm ci --ignore-scripts && npm test`` for a Node package, else the stop
-  hook's ``ws ci`` jobs). ``ws task review add`` removes it; ``--clean`` removes a task's. The reviewer's hook lets it
-  run Node's tests (``npm ci --ignore-scripts``, ``npm test``, ``npm run test*``, ``node``, ``npx tsc``, through
-  ``test/vscode/xvfb.sh`` or ``capsule`` too) and the recorded command inside such a worktree only, and the reviewer
-  tests there instead of the package's checkout.
+  (the subtask's ``test`` pointed at it, else the package's ``test`` in the workspace's manifest,
+  ``[package "<name>"] test = <command>``, run in the worktree, else the stop hook's ``ws ci`` jobs), chosen again
+  each time the worktree is reused. ``ws task review add`` removes it; ``--clean`` removes a task's. The reviewer's
+  hook lets it run that command, whole or a step at a time, wrapped or not (``capsule``, ``env``), from its folder
+  only, also reached through a symbolic link, and knows no package kind; the reviewer tests there instead of the
+  package's checkout.
+- ``ws task subtask test <task> s<N> "<command>"``: the lead or the user sets a subtask's test command whatever its
+  status (``""`` removes it).
 - ``ws task criterion add|set|drop``: the user changes a task's acceptance criteria (a dropped one is kept in
   ``task.md``, so an id is never given twice); refused to a fork on the task, which proposes a change with an inbox
   item of the new type ``criterion``, approved by ``--item`` as the change is applied. The lead is told.

@@ -149,8 +149,17 @@ made=$(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json) ||
 wt=$(jq_ 'd["path"]' <<<"$made")
 [[ $wt == "$sandbox/w/scratchpads/renderer/wt-review-bridge-s1-${node_head:0:8}" && -f $wt/package.json ]] \
   || fail "review prepare: a worktree at the head ($made)"
+[[ $(jq_ '(d["test"], d["source"])' <<<"$made") == "(None, 'none')" ]] \
+  || fail "review prepare: no test of its own kind for a package.json ($made)"
+git config -f .ws/manifest "package.$(basename "$repo").path" "$(realpath --relative-to=. "$repo")"
+git config -f .ws/manifest "package.$(basename "$repo").test" 'npm ci --ignore-scripts && npm run build && npm test'
+made=$(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json) || fail "review prepare ($made)"
 [[ $(jq_ '(d["test"], d["cwd"] == d["path"], d["source"])' <<<"$made") == \
-   "('npm ci --ignore-scripts && npm test', True, 'package.json')" ]] || fail "review prepare: npm for a package.json ($made)"
+   "('npm ci --ignore-scripts && npm run build && npm test', True, 'manifest')" ]] \
+  || fail "review prepare: the manifest's test ($made)"
+mt subtask test bridge s1 'make check' >/dev/null || fail 'subtask test'
+[[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json | jq_ 'd["test"]') == 'make check' ]] \
+  || fail "review prepare: the subtask's test first"
 [[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" | head -1) == "$wt" ]] || fail 'review prepare: reused'
 mt review prepare bridge s2 --range "$repo@HEAD..$head" >/dev/null || fail 'review prepare s2'
 mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict pass >/dev/null || fail 'review add s1'
@@ -158,5 +167,5 @@ mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict p
 mt review prepare bridge --clean | grep -q 'removed 1 review worktree' || fail 'review prepare --clean'
 [[ -z $(ls scratchpads/renderer) && $(git -C "$repo" worktree list | wc -l) == 1 ]] || fail 'every review worktree gone'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes'
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes, subtask test'
 exit $status

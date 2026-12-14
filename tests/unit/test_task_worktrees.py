@@ -83,7 +83,25 @@ def describe_review_prepare():
                              / 'ws-review.json').read_text())
         assert marker['test']['declared'] == 'make check' and marker['subtask'] == 's2'
 
-    def it_runs_npm_for_a_node_package(ws, root, repo):
+    def it_runs_the_test_the_manifest_gives_the_package_in_the_worktree(ws, root, repo):
+        started(ws)
+        _, base, head = repo
+        (root / '.ws' / 'manifest').write_text('[package "driver"]\n\tpath = src/driver\n'
+                                              '\ttest = make && XVFB_ENV=/opt/x/env.sh test/run.sh\n'
+                                              '[package "other"]\n\tpath = src/other\n\ttest = make other\n')
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
+        assert (made['test'], made['source']) == ('make && XVFB_ENV=/opt/x/env.sh test/run.sh', 'manifest')
+        assert made['cwd'] == made['path']
+
+    def it_prefers_the_subtasks_test_to_the_manifests(ws, root, repo):
+        started(ws)
+        _, base, head = repo
+        (root / '.ws' / 'manifest').write_text('[package "driver"]\n\tpath = src/driver\n\ttest = make\n')
+        set_test(root, 's1', 'make check')
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
+        assert (made['test'], made['source']) == ('make check', 'subtask')
+
+    def it_leaves_a_node_package_without_a_declared_test_with_none(ws, root, repo):
         started(ws)
         path, base, _ = repo
         (path / 'package.json').write_text('{}\n')
@@ -91,8 +109,7 @@ def describe_review_prepare():
         git(path, 'commit', '-qm', 'node')
         head = git(path, 'rev-parse', 'HEAD')
         made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
-        assert (made['test'], made['source']) == ('npm ci --ignore-scripts && npm test', 'package.json')
-        assert made['cwd'] == made['path']
+        assert (made['test'], made['source']) == (None, 'none')
 
     def it_runs_the_ci_jobs_the_triggers_name(ws, root, repo):
         started(ws)

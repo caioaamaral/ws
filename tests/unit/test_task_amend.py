@@ -130,6 +130,23 @@ def describe_subtask_assign():
         assert ws('subtask', 'assign', 'bridge', 's1')[0] == 2
 
 
+def describe_subtask_test():
+    def it_sets_and_removes_the_test_of_an_active_subtask(ws, root):
+        started(ws)
+        set_ = data(ws, 'subtask', 'test', 'bridge', 's2', 'npm run build && npm test')
+        assert set_['test'] == 'npm run build && npm test'
+        assert fields_of(task_dir(root) / 'subtasks' / 's2.md')['test'] == 'npm run build && npm test'
+        assert ws('subtask', 'test', 'bridge', 's2', '')[0] == 0
+        assert fields_of(task_dir(root) / 'subtasks' / 's2.md').get('test') is None
+
+    def it_refuses_a_worker_and_an_unknown_subtask(ws, root):
+        started(ws)
+        code, _, err = ws('subtask', 'test', 'bridge', 's2', 'make', session='f-1')
+        assert code == 1 and 'a worker asks the lead' in err
+        assert ws('subtask', 'test', 'bridge', 's9', 'make')[0] == 1
+        assert ws('subtask', 'test', 'bridge', 's2', 'a\nb')[0] == 1
+
+
 def describe_supersedes():
     def it_reopens_a_gate_and_marks_the_old_item(ws, root):
         ws('new', 'bridge', '--package', 'renderer', '--goal', 'g')

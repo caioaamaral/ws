@@ -87,6 +87,11 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('subtask', metavar='s<N>')
     sub.add_argument('--fork', required=True, metavar='SESSION', help="the fork's name or session id")
+    sub = command(actions_sub, 'test', "the lead's or the user's: set the command that tests its bounds, run from the "
+                  "workspace root by its fork's stop hook and in the review worktree by the reviewer", cmd_set_test)
+    sub.add_argument('task')
+    sub.add_argument('subtask', metavar='s<N>')
+    sub.add_argument('test', metavar='COMMAND', help='one command line; "" removes it')
     sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back',
                   cmd_subtask_done)
     sub.add_argument('task')
@@ -248,6 +253,10 @@ def cmd_criterion(place: Place, args) -> int:
 
 def cmd_assign(place: Place, args) -> int:
     return written(args, actions.assign(store.find(place, args.task), args.subtask, args.fork))
+
+
+def cmd_set_test(place: Place, args) -> int:
+    return written(args, actions.set_test(store.find(place, args.task), args.subtask, args.test))
 
 
 def cmd_subtask_done(place: Place, args) -> int:

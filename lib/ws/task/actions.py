@@ -286,6 +286,26 @@ def fork_named(task: Task, key: str, registry: dict) -> str:
                     '(ws claude list)')
 
 
+def set_test(task: Task, sid: str, test: str | None) -> Result:
+    """The lead's or the user's: a subtask's test command, whatever its status (`approve --test` sets it only with the
+    approval); an empty one removes it. Its fork's stop hook runs it from the workspace root, and `ws task review
+    prepare` points it at the review worktree. Refused to a task's worker."""
+    place = task.place
+    mine = caller_fork(place)
+    if place.env('WS_SUBTASK') or (mine.get('task') and mine.get('subtask')):
+        raise TaskError('ws task subtask test: the lead or the user sets a test command; a worker asks the lead '
+                        '(ws claude request <lead> "<what>")')
+    test = check_test(test) if test and test.strip() else None
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') == 'done':
+            raise TaskError(f'ws task subtask test: {sid} is done')
+        fields['test'] = test
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+    obj = views.subtask_object(task, sid, *store.read(task.path(sid)), None)
+    return Result(f"subtask {sid} of {task.id}: test {test or 'removed'}", obj)
+
+
 def assign(task: Task, sid: str, key: str) -> Result:
     """The lead's or the user's: makes a fork (name or session id) the owner of a subtask, its `fork`, so that it
     writes the subtask's handoff notes and may mark it done; a fork may own several. Refused to a task's worker, and
