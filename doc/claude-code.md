@@ -318,7 +318,9 @@ Without a lead, the answer says so on stderr and still succeeds.
 | `ws task subtask approve\|park <task> s<N> [--note "<n>"] [--test "<command>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. `approve --test` sets its test command. |
 | `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
-| `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. |
+| `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. It removes the review worktree of that subtask at the range's head. |
+| `ws task review prepare <task> s<N> --range <repo>@<base>..<head> [--json]` | The reviewer's worktree: a detached git worktree at `<head>`, `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` (reused while it is at that head), and the test command to run there. Prints the path, then `run: cd <cwd> && <test>`; `--json` prints `{task, subtask, path, repo, base, head, reused, test, cwd, source, run}` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). |
+| `ws task review prepare <task> [s<N>] --clean` | Removes the task's review worktrees (of one subtask with `s<N>`). |
 | `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal` or `decision-batch` (its decisions in `--refs`). |
 | `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first. |
 | `ws task inbox diff <task> i<N> [--json]` | The item's `range` as hunks, each line with its numbers in the old and the new file ([the review page](#the-review-page)); exit 1 "no diff" without a range. |
@@ -363,12 +365,25 @@ parked. It re-plans when a subtask is done or a contract changes.
 Bash, model opus). The lead runs it before G2, G3 and any contract item, once per subtask, with two lines and nothing
 else: `subtask: s<N>` and `range: <repo>@<base>..<head>` (a third, `item: i<N>`, when the item is open already); the
 task is `$WS_TASK`. It never sees a worker's transcript or notes. It checks the diff against `task.md`'s acceptance
-criteria and the contracts, not against taste, reruns the tests on the checked-out head, and records its report with
+criteria and the contracts, not against taste, reruns the tests on the head, and records its report with
 `ws task review add`: each criterion met, unmet or unknown, its findings, and a verdict, `pass`, `changes` or
 `escalate`. It never edits code: a hook (`reviewer-bash.py`) lets its shell run only builds and tests (amake,
 `autoproj build|test`, colcon, cmake, ctest, make, a compiler, pytest, `python -m pytest|unittest`, `ws ci`, a test
-program it built), read-only git and file reading, and `ws task show|review add`; redirections into files, command
-substitution and `sh -c` are refused. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
+program it built), read-only git and file reading, and `ws task show|review add|review prepare`; redirections into
+files, command substitution and `sh -c` are refused.
+
+**The reviewer's worktree:** a package's checkout is seldom at the head under review (a fork commits on its branch and
+puts the checkout back), and the reviewer cannot check out a commit, so it never tests the checkout. `ws task review
+prepare <task> s<N> --range <repo>@<base>..<head>` makes a detached worktree at `<head>` in
+`scratchpads/<package>/wt-review-<name>-s<N>-<short head>` and prints the command that tests it. That command is the
+subtask's `test` with the repository's path replaced by the worktree's (run from the workspace root; a command that
+names no repository runs in the worktree); else, with a `package.json`, `npm ci --ignore-scripts && npm test` in the
+worktree; else what the stop hook would run, `ws ci` on the jobs of the workspace's triggers, which tests the
+workspace's checkout (`source` `ci-triggers`). Its marker, `ws-review.json` in the worktree's git folder, records
+what it was made for; with it the hook also lets the reviewer run, inside that worktree only (the event's folder, or
+a `cd` before the command), `npm ci --ignore-scripts`, `npm test`, `npm run test*`, `node`, `npx tsc`, these through
+the package's `test/vscode/xvfb.sh`, any of them through `capsule`, and the recorded command as a whole. `ws task
+review add` removes the worktree of the subtask and head it records; `--clean` removes the rest. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
 plugin's agents ignore the `hooks` and `permissionMode` fields, so the restriction is a `PreToolUse` hook of the
 plugin that reads the `agent_type` of the event (`ws:reviewer`).
 
@@ -572,7 +587,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | Event | Command | Does |
 | --- | --- | --- |
 | `PreToolUse` (Bash) | `ws/hooks/git-gh.py` | Approves read-only `git -C <dir> <subcommand>` commands (an allow rule `git -C * ...` would also approve `git -C x -c <config> ...`, which can run any command, and Claude Code warns about it at every start); refuses a command combining `cd` and `git` (asking for `git -C`) and `gh -R <repo> <command>` (asking for `gh <command> -R <repo>`). `ws/hooks/test-git-gh.sh` checks its decisions. Why: [ADR-0001](adr/0001-git-permissions-hook.md). |
-| `PreToolUse` (Bash) | `ws/hooks/reviewer-bash.py` | In the subagent `ws:reviewer` only (the event's `agent_type`), refuses every command but builds, tests, reading and `ws task review add` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-reviewer-bash.sh` checks it. |
+| `PreToolUse` (Bash) | `ws/hooks/reviewer-bash.py` | In the subagent `ws:reviewer` only (the event's `agent_type`), refuses every command but builds, tests, reading, `ws task review add\|prepare`, and Node's tests and the recorded test command inside a worktree `ws task review prepare` made ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-reviewer-bash.sh` checks it. |
 | `PreToolUse` (every tool) | `ws/hooks/explainer-guard.py` | For the explainer only (`agent_type` `ws:explainer`, or `WS_EXPLAINER` set), refuses every tool but Read, Grep and Glob, and those on other asks, `.ws/agents/` and transcripts ([the review page](#the-review-page)). `ws/hooks/test-explainer-guard.sh` checks it. |
 | `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep, Glob) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)), and any reading of the asks ([the review page](#the-review-page)). `ws/hooks/test-task-guard.sh` checks it. |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
