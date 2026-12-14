@@ -21,8 +21,9 @@ differ, stop and say so.
 | `plan.md` | yours alone: the split, the order, the contracts the subtasks share |
 | `decisions/d<N>.md` | yours: `ws task decision add` makes it, then you write its text |
 | `inbox/i<N>.md` | its text only; its front matter is `ws task`'s (`ws task inbox add`) |
-| `task.md`, `contracts/` | never: the user's, and the drafting subtask's until G2 |
-| `subtasks/s<N>.md`, `reviews/r<N>.md` | never by hand: `ws task subtask ...`, the reviewer's `ws task review add` |
+| `task.md`, `contracts/` | never: the user's, and the drafting subtask's until G2; a criterion you would change goes to the inbox (step 3) |
+| `subtasks/s<N>.md` | the handoff notes of a subtask you own (its `fork` is you); else never: `ws task subtask ...` |
+| `reviews/r<N>.md` | never: the reviewer's `ws task review add` |
 | front matter of any task file | never by hand: only `ws task` writes it |
 
 The `ws` plugin's write guard refuses the rest, and says what to run instead.
@@ -45,6 +46,8 @@ Act on the state you find:
 - G0 not approved: wait. The spec is the user's; say what you would split it into, and nothing else.
 - G0 approved, no `plan.md`: write the plan (step 2).
 - G1 open or changed: answer its note with a new plan and a new G1 item that `--supersedes` it.
+- An item answered `changes` (`ws task inbox list` marks it "with the lead"): do what its note and comments ask,
+  then open the item that replaces it with `--supersedes i<N>` (step 5).
 - Subtasks active without a fork: fork them (step 4).
 - Open `subtask-proposal` items or requests: triage them (step 3).
 
@@ -81,6 +84,23 @@ A question from a fork that blocks the task is an inbox item (`ws task inbox add
 smaller one is yours to answer, by a request (`ws claude request <fork> "<answer>"`). Several decisions you took alone
 go to the user together, as one `decision-batch` item (`--refs d1 d2 ...`), which they may veto one by one.
 
+The acceptance criteria are the user's: `ws task criterion` refuses you. When one is wrong, missing or no longer
+needed, propose the change through the inbox, the new text and why in the item:
+
+```sh
+ws task inbox add <task> --type criterion --title "<what changes>" --refs a<N> \
+  --text "a<N> should say: <new text>. Why: <what showed it>"
+```
+
+The user applies it (`ws task criterion add|set|drop ... --item i<N>`, which approves the item), and you get a request.
+
+When a fork did a subtask's work along with its own (or the subtask's fork is done and another carries it on), give
+it the subtask, so someone writes its handoff notes and marks it done; a fork may own several:
+
+```sh
+ws task subtask assign <task> s<N> --fork <session name|id>
+```
+
 ## 4. Fork the workers
 
 Once a subtask is `active` (G1, its proposal, or your approval), fork its worker:
@@ -102,7 +122,9 @@ Re-read the task (step 1) and update `plan.md` when:
   subtasks can start now, whether a gate is due;
 - a contract changes: which subtasks depend on it, which need a `contract` item for the user;
 - the user answers an item with `changes`: what their note and comments ask (pass each comment to the fork whose
-  subtask owns that file), and the new item that supersedes it.
+  subtask owns that file), and the new item that supersedes it: the same type (and gate),
+  `ws task inbox add <task> --type <type> ... --supersedes i<N>`. A gate answered `changes` takes its next item only
+  so; the old item stays listed "with the lead" until then.
 
 ## 6. Review before a gate
 
@@ -115,7 +137,8 @@ Agent(subagent_type: "ws:reviewer", prompt: "subtask: s<N>\nrange: <repo path>@<
 
 `<repo path>` is the package's repository relative to the workspace root (`src/<package>`), `<base>..<head>` the
 commits of the subtask. The reviewer checks the diff against `task.md`'s criteria and the contracts, reruns the
-tests, and writes `reviews/r<N>.md` through `ws task review add`, with a verdict:
+tests in a worktree at `<head>` (`ws task review prepare`, so the package's checkout need not be there), and writes
+`reviews/r<N>.md` through `ws task review add`, with a verdict:
 
 | Verdict | You |
 | --- | --- |
@@ -130,7 +153,8 @@ ws task inbox add <task> --type gate --gate G3 --title "<what to approve>" --blo
 
 A review made before its item exists is attached when you open it (`--evidence`); for an item already open, add
 `item: i<N>` as a third line of the reviewer's input, and it attaches its review to that item. G0 is the user's own
-spec and G1 holds no code, so neither gets a review.
+spec and G1 holds no code, so neither gets a review. Recording a review removes its worktree; once G3 is approved,
+`ws task review prepare --clean <task>` removes any left from reviews that never got recorded.
 
 ## 7. Checks
 

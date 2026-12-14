@@ -82,6 +82,15 @@ Added
   run Node's tests (``npm ci --ignore-scripts``, ``npm test``, ``npm run test*``, ``node``, ``npx tsc``, through
   ``test/vscode/xvfb.sh`` or ``capsule`` too) and the recorded command inside such a worktree only, and the reviewer
   tests there instead of the package's checkout.
+- ``ws task criterion add|set|drop``: the user changes a task's acceptance criteria (a dropped one is kept in
+  ``task.md``, so an id is never given twice); refused to a fork on the task, which proposes a change with an inbox
+  item of the new type ``criterion``, approved by ``--item`` as the change is applied. The lead is told.
+- ``ws task subtask assign <task> s<N> --fork <session>``: the lead or the user gives a subtask to a fork, which may
+  own several; the guard lets it write the handoff notes of each.
+- ``ws task inbox add --supersedes`` marks the old item ``superseded_by`` and, for a gate, points the gate at the new
+  item; a gate answered ``changes`` takes its next item only so. ``ws task inbox list`` lists the items answered
+  ``changes`` that nothing supersedes yet after the open ones, "(with the lead)", with ``with_lead`` in their JSON
+  and ``inbox_with_lead`` in a task's.
 
 Changed
 -------
