@@ -13,7 +13,9 @@ The test command, as the reviewer runs it (`cd <cwd> && <command>`):
   - the subtask's `test`, which its fork's stop hook runs from the workspace root: with the repository's path in it
     (relative to the workspace, or absolute) replaced by the worktree's, run from the workspace root; a command that
     does not name the repository runs in the worktree;
-  - else, for a repository with a package.json, `npm ci --ignore-scripts && npm test` in the worktree;
+  - else the package's `test` in the workspace's manifest (`.ws/manifest`, `[package "<name>"] test = <command>`,
+    the package the one whose `path` is the repository), run in the worktree: the workspace says how its packages are
+    built and tested, whatever their kind (an extension's build before its window tests, a private display);
   - else what the stop hook runs: `ws ci` with the jobs the workspace's own ci/triggers names for the subtask's paths,
     from the workspace root (it tests the workspace's checkout, not the worktree: `source` says `ci-triggers`);
   - else none.
@@ -32,7 +34,6 @@ from .store import Task
 
 PREFIX = 'wt-review-'
 MARKER = 'ws-review.json'
-NPM = 'npm ci --ignore-scripts && npm test'
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
@@ -93,6 +94,24 @@ def rewrite(command: str, repo_texts: list[str], path: Path) -> str:
     return command
 
 
+def manifest_test(root: Path, repo: Path) -> str | None:
+    """The `test` of the manifest's package whose `path` is the repository, else None."""
+    manifest = root / '.ws' / 'manifest'
+    if not manifest.is_file():
+        return None
+    found = subprocess.run(['git', 'config', '-f', str(manifest), '--get-regexp', r'^package\..*\.(path|test)$'],
+                           capture_output=True, text=True).stdout
+    paths, tests = {}, {}
+    for line in found.splitlines():
+        key, _, value = line.partition(' ')
+        name, field = key[len('package.'):].rsplit('.', 1)
+        (paths if field == 'path' else tests)[name] = value.strip()
+    for name, rel in paths.items():
+        if tests.get(name) and (root / rel).resolve() == repo.resolve():
+            return tests[name]
+    return None
+
+
 def test_of(task: Task, fields: dict, repo: Path, path: Path) -> dict:
     """{command, cwd, source, declared} of a review worktree (the module's doc says how it is chosen)."""
     root = task.place.root
@@ -108,8 +127,9 @@ def test_of(task: Task, fields: dict, repo: Path, path: Path) -> dict:
         if rewritten != declared:
             return {'command': rewritten, 'cwd': str(root), 'source': 'subtask', 'declared': declared}
         return {'command': declared, 'cwd': str(path), 'source': 'subtask', 'declared': declared}
-    if (path / 'package.json').is_file():
-        return {'command': NPM, 'cwd': str(path), 'source': 'package.json', 'declared': None}
+    manifest = manifest_test(root, repo)
+    if manifest:
+        return {'command': manifest, 'cwd': str(path), 'source': 'manifest', 'declared': manifest}
     hook = stop_hook()
     jobs = hook.trigger_jobs(root, views.as_list(fields.get('paths'))) if hook else []
     if jobs:
@@ -161,12 +181,15 @@ def prepare(task: Task, sid: str, diff_range: str):
         git(repo, 'worktree', 'add', '--detach', str(path), sha)
         marker = {'task': task.id, 'subtask': sid, 'repo': str(repo), 'base': base, 'head': sha,
                   'range': diff_range}
-        marker['test'] = test_of(task, fields, repo, path)
-        admin = Path(git(path, 'rev-parse', '--absolute-git-dir'))
-        (admin / MARKER).write_text(json.dumps(marker, indent=2) + '\n')
+    # the test command again on reuse: the subtask's or the manifest's may have been set since
+    marker['test'] = test_of(task, fields, repo, path)
+    admin = Path(git(path, 'rev-parse', '--absolute-git-dir'))
+    (admin / MARKER).write_text(json.dumps(marker, indent=2) + '\n')
     obj = obj_of(task, sid, path, marker, reused)
-    line = str(path) + (f"\nrun: {obj['run']}" if obj['run'] else '\nno test command: the subtask has no test, and the '
-                        "repository no package.json nor ci/triggers jobs; run the package's own tests")
+    line = str(path) + (f"\nrun: {obj['run']}" if obj['run'] else '\nno test command: the subtask has no test, the '
+                        "manifest none for this repository and ci/triggers no jobs; run the package's tests the "
+                        "hook allows, or say in the review that none ran (ws task subtask test, or the manifest's "
+                        '`test`, gives it one)')
     return Result(line, obj)
 
 
