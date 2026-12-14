@@ -16,13 +16,14 @@ passes untouched. The list:
   - reading: cat, head, tail, wc, grep, rg, ls, find (without -exec, -delete, -fprint), sort, uniq, cut, tr, diff,
     echo, printf, true, test, pwd, which, file, stat, nl, sed without -i, jq, cd;
   - wrapped in VAR=value, env, timeout, nice, time, or capsule [options];
-  - inside a review worktree that `ws task review prepare` made (scratchpads/<package>/wt-review-*, known by the
-    marker ws-review.json in its git folder), where the command runs (the session's folder, or a `cd` before it):
-    npm ci --ignore-scripts, npm test, npm run test*, node, npx tsc, each also through the package's
-    test/vscode/xvfb.sh; and the test command the marker records, as a whole (`cd <its folder> && <it>` too).
+  - the test command of a review worktree that `ws task review prepare` made (scratchpads/<package>/wt-review-*,
+    known by the marker ws-review.json in its git folder, also when reached through a symbolic link): as a whole
+    (`cd <its folder> && <it>` too), or each of its steps alone, run from the folder the marker records, wrapped or
+    not (capsule, env...). The command comes from the subtask's `test` or the workspace manifest's, so a package of
+    any kind is built and tested as declared, with no list of its tools here.
 
 A command's folder starts at the event's cwd and follows each `cd` of the command line, so `cd <worktree> && npm test`
-runs npm there and `npm test` alone, outside a review worktree, is refused.
+runs npm there when the marker records `npm test` there, and `npm test` from elsewhere is refused.
 
 Refused whatever the command, but the test command a marker records: output redirections other than to /dev/null or another descriptor, command and
 process substitution, and `bash -c`/`sh -c`, which could hide anything.
@@ -43,13 +44,13 @@ GIT_READ = {'diff', 'log', 'show', 'status', 'rev-parse', 'rev-list', 'merge-bas
             'grep', 'cat-file', 'describe', 'name-rev', 'diff-tree', 'shortlog'}
 CAPSULE_VALUE = {'--mem', '--swap', '--nice', '--fence', '--display', '--log', '--show'}
 MARKER = 'ws-review.json'
-XVFB = os.path.join('test', 'vscode', 'xvfb.sh')
 
 
 def review_worktree(path):
     """(worktree root, its marker) when a folder lies in a review worktree `ws task review prepare` made: a folder
-    scratchpads/<package>/wt-review-* whose .git file leads to a git folder holding the marker; else None."""
-    parts = os.path.normpath(path).split(os.sep)
+    scratchpads/<package>/wt-review-* whose .git file leads to a git folder holding the marker; else None. The path
+    is resolved first, so a worktree reached through a link (~/ws/scratchpads/<workspace>/...) is found."""
+    parts = os.path.realpath(path).split(os.sep)
     for n in range(2, len(parts)):
         if parts[n].startswith('wt-review-') and parts[n - 2] == 'scratchpads':
             top = os.sep.join(parts[:n + 1]) or os.sep
@@ -152,39 +153,14 @@ def python_tests(words):
     return len(words) > 2 and words[1] == '-m' and words[2] in ('pytest', 'unittest')
 
 
-def node_tests(words, cwd, top):
-    """None when a command is one of the Node test commands a review worktree allows, else why not."""
-    words = unwrap(words)
-    if not words:
-        return None
-    name, rest = os.path.basename(words[0]), words[1:]
-    if os.path.normpath(os.path.join(cwd, words[0])) == os.path.join(top, XVFB):
-        return node_tests(rest, cwd, top) if rest else 'xvfb.sh without a command'
-    if name == 'npm':
-        if rest == ['ci', '--ignore-scripts'] or rest[:1] in (['test'], ['t']) or (
-                rest[:1] == ['run'] and len(rest) > 1 and rest[1].startswith('test')):
-            return None
-        return 'npm other than ci --ignore-scripts, test, run test*'
-    if name == 'node':
-        return None
-    if name == 'npx':
-        inner = [w for w in rest if w not in ('--no-install', '--no')]
-        return None if inner[:1] == ['tsc'] else 'npx other than tsc'
-    return allowed(words)
-
-
-def allowed(words, cwd=None):
-    """None when one simple command is on the list, else why not; `cwd` its folder, for a review worktree's
-    commands."""
+def allowed(words):
+    """None when one simple command is on the list, else why not."""
     words = [w for w in words if w not in ('<', '<<', '<<-')]
     words = unwrap(words)
     if not words:
         return None
     name = os.path.basename(words[0])
     rest = words[1:]
-    found = review_worktree(cwd) if cwd else None
-    if found and name in ('npm', 'node', 'npx') or found and os.path.basename(words[0]) == 'xvfb.sh':
-        return node_tests(words, cwd, found[0])
     if name in READERS:
         return None
     if name == 'find':
@@ -233,6 +209,51 @@ def same(a, b):
     return ' '.join(a.split()) == ' '.join(b.split())
 
 
+def markers(text, cwd):
+    """The markers of the review worktrees a command line may act in: the one of its folder, and of every word that
+    names a wt-review-* folder."""
+    places = {cwd}
+    try:
+        places.update(os.path.join(cwd, os.path.expanduser(w)) for w in shlex.split(text) if 'wt-review-' in w)
+    except ValueError:
+        pass
+    found = (review_worktree(place) for place in places)
+    return [marker for marker in (f[1] for f in found if f) if isinstance(marker, dict)]
+
+
+def bare(words):
+    """The words without their redirections (`2>&1`, `> /dev/null`): the line's redirections are checked apart."""
+    out, skip = [], False
+    for word in words:
+        if skip:
+            skip = False
+        elif word in ('>', '>>', '>&', '&>', '<', '<<'):
+            if out and re.fullmatch(r'\d', out[-1]):
+                out.pop()
+            skip = True
+        else:
+            out.append(word)
+    return out
+
+
+def step(words, cwd, found):
+    """True when one simple command, unwrapped, is a step of a marker's test command (its simple commands, unwrapped),
+    run from the folder the marker records: a marker the command line names, or the one of the folder it runs in."""
+    inner = unwrap(bare(words))
+    here = review_worktree(cwd)
+    for marker in found + ([here[1]] if here and isinstance(here[1], dict) else []):
+        test = marker.get('test') or {}
+        command, folder = test.get('command'), test.get('cwd')
+        if not inner or not command or not folder or os.path.realpath(cwd) != os.path.realpath(folder):
+            continue
+        try:
+            if inner in [unwrap(bare(w)) for w in segments(command)]:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def recorded(command, cwd):
     """True when the command is the test command a review worktree's marker records, as a whole: alone from its
     folder, after `cd <its folder> &&`, or through capsule [options] when it is one simple command."""
@@ -248,8 +269,12 @@ def recorded(command, cwd):
         wanted, folder = test.get('command'), test.get('cwd')
         if not wanted or not folder:
             continue
-        here = os.path.normpath(cwd) == os.path.normpath(folder)
+        here = os.path.realpath(cwd) == os.path.realpath(folder)
         if same(text, f'cd {folder} && {wanted}') or (here and same(text, wanted)):
+            return True
+        lead = re.match(r'cd\s+(\S+)\s+&&\s+', text)
+        if lead and same(text[lead.end():], wanted) and os.path.realpath(
+                os.path.join(cwd, os.path.expanduser(lead.group(1)))) == os.path.realpath(folder):
             return True
         words = shlex.split(text)
         if here and words and os.path.basename(words[0]) == 'capsule' and not re.search(r'&&|\|\||;|\|', wanted):
@@ -275,11 +300,12 @@ def refusal(command, cwd=None):
         parts = segments(text)
     except ValueError:
         return 'a command this hook cannot read'
-    for words in parts:
-        words = [w for w in words if not re.fullmatch(r'\d?>>?|&>|\d?>&\d?|/dev/null|&\d', w)]
+    found = markers(text, cwd)
+    for raw in parts:
+        words = [w for w in raw if not re.fullmatch(r'\d?>>?|&>|\d?>&\d?|/dev/null|&\d', w)]
         if words and os.path.basename(words[0]) in ('bash', 'sh', 'zsh', 'eval', 'exec', 'source', '.', 'xargs'):
             return f'{os.path.basename(words[0])} can run any command'
-        why = allowed(words, cwd)
+        why = None if step(raw, cwd, found) else allowed(words)
         if why:
             return why
         if words and words[0] == 'cd':
@@ -298,8 +324,8 @@ def main():
     why = refusal(command, event.get('cwd') or os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd())
     if why:
         print(f'ws reviewer: refused ({why}). The reviewer runs builds and tests (amake, autoproj build|test, colcon, '
-              'cmake, ctest, make, a compiler, pytest, python -m pytest|unittest, ws ci; npm and node only in the '
-              'worktree of ws task review prepare, as `cd <worktree> && <command>`), reads (git diff|log|show, '
+              'cmake, ctest, make, a compiler, pytest, python -m pytest|unittest, ws ci; in the worktree of ws task '
+              'review prepare, the test command it printed, whole or a step at a time, as `cd <cwd> && <step>`), reads (git diff|log|show, '
               'cat, grep, find...) and writes only its report, with ws task review add; it never edits code. Run '
               'each command alone, without redirections.', file=sys.stderr)
         return 2

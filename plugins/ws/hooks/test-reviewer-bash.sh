@@ -23,7 +23,7 @@ review() {  # review <name> <test command> <cwd>: a prepared review worktree
   jq -n --arg c "$2" --arg d "$3" '{task: "renderer/bridge", test: {command: $c, cwd: $d}}' >"$admin/ws-review.json"
 }
 node=$w/scratchpads/renderer/wt-review-bridge-s1-aaaa1111
-review wt-review-bridge-s1-aaaa1111 'npm ci --ignore-scripts && npm test' "$node"
+review wt-review-bridge-s1-aaaa1111 'npm ci --ignore-scripts && node esbuild.mjs && npm test && XVFB_ENV=/opt/x/env.sh test/vscode/xvfb.sh npm run test:vscode' "$node"
 own=$w/scratchpads/renderer/wt-review-bridge-s2-bbbb2222
 review wt-review-bridge-s2-bbbb2222 './scripts/check.sh --all' "$own"
 rooted=$w/scratchpads/renderer/wt-review-bridge-s3-cccc3333
@@ -73,36 +73,45 @@ check BLOCK 'ws task inbox approve t i1'
 check BLOCK 'ws claude fork robots-sim x'
 check BLOCK 'cp a b'
 check BLOCK 'npm test'
-# in a review worktree: Node's tests, and the test command its marker records
+# in a review worktree: the test command its marker records, whole or a step at a time, from its folder
 check PASS "ws task review prepare \"\$WS_TASK\" s1 --range src/renderer@a..b --json"
 check PASS 'ws task review prepare renderer/bridge --clean'
-check PASS "cd $node && npm ci --ignore-scripts && npm test"
+check PASS "cd $node && npm ci --ignore-scripts && node esbuild.mjs && npm test && XVFB_ENV=/opt/x/env.sh test/vscode/xvfb.sh npm run test:vscode"
+check PASS "cd $node && npm ci --ignore-scripts && node esbuild.mjs"
 check PASS 'npm ci --ignore-scripts' ws:reviewer "$node"
+check PASS 'node esbuild.mjs' ws:reviewer "$node"
 check PASS 'npm test 2>&1 | tail -20' ws:reviewer "$node"
-check PASS 'npm run test:vscode' ws:reviewer "$node"
-check PASS 'capsule --mem 8G --display none npm run test:vscode' ws:reviewer "$node"
-check PASS 'capsule --mem 8G test/vscode/xvfb.sh npm run test:vscode' ws:reviewer "$node"
-check PASS "test/vscode/xvfb.sh node out-vscode/test/vscode/run.js" ws:reviewer "$node"
-check PASS 'npx tsc -p tsconfig.test.json' ws:reviewer "$node"
-check PASS 'node --test out/test/a.test.js' ws:reviewer "$node/out"
+check PASS 'capsule --mem 8G node esbuild.mjs' ws:reviewer "$node"
+check PASS 'XVFB_ENV=/opt/x/env.sh capsule --mem 8G --display none test/vscode/xvfb.sh npm run test:vscode' ws:reviewer "$node"
 check PASS "cd $w/scratchpads/renderer && cd wt-review-bridge-s1-aaaa1111 && npm test"
 check PASS "cd $own && ./scripts/check.sh --all"
 check PASS './scripts/check.sh --all' ws:reviewer "$own"
 check PASS "cd $w && tools/lint $rooted/src"
+check PASS "tools/lint $rooted/src" ws:reviewer "$w"
 check BLOCK "cd $own && ./scripts/check.sh --fix"
 check BLOCK './scripts/check.sh --all' ws:reviewer "$node"
 check BLOCK "tools/lint $rooted/src; rm -rf $w"
+check BLOCK "tools/lint $rooted/src" ws:reviewer "$rooted"
 check BLOCK 'npm install left-pad' ws:reviewer "$node"
 check BLOCK 'npm ci' ws:reviewer "$node"
 check BLOCK 'npm run build' ws:reviewer "$node"
+check BLOCK 'npm run test:vscode' ws:reviewer "$node"
+check BLOCK 'node -e 1' ws:reviewer "$node"
 check BLOCK 'npx eslint --fix .' ws:reviewer "$node"
 check BLOCK 'test/vscode/xvfb.sh rm -rf out' ws:reviewer "$node"
 check BLOCK 'npm test > log' ws:reviewer "$node"
 check BLOCK "cd $node && cd .. && npm test"
 check BLOCK 'npm test' ws:reviewer "$fake"
+check BLOCK 'node esbuild.mjs' ws:reviewer "$fake"
 check BLOCK 'capsule npm test' ws:reviewer "$w"
 check BLOCK 'node -e 1' ws:reviewer "$w/src/renderer"
 check BLOCK "npm --prefix $node test"
+# the same worktrees reached through a link to the workspace's scratchpads, as ~/ws/scratchpads/<workspace>/ is
+ln -s "$w/scratchpads" "$w/linked"
+check PASS "cd $w/linked/renderer/wt-review-bridge-s1-aaaa1111 && node esbuild.mjs"
+check PASS 'npm test' ws:reviewer "$w/linked/renderer/wt-review-bridge-s1-aaaa1111"
+check PASS "cd $w/linked/renderer/wt-review-bridge-s2-bbbb2222 && ./scripts/check.sh --all"
+check BLOCK "cd $w/linked/renderer/wt-review-bridge-s4-dddd4444 && node esbuild.mjs"
 check PASS './build/test_points --gtest_brief=1'
 check BLOCK './fix-it'
 check BLOCK 'scripts/apply.sh'
