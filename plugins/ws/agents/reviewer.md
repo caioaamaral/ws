@@ -57,18 +57,17 @@ ws task review prepare "$WS_TASK" s<N> --range <repo path>@<base>..<head> --json
 
 It makes (or reuses) a detached worktree, `scratchpads/<package>/wt-review-<task>-s<N>-<short head>`, and prints its
 `path`, `head`, and the test command to run there: `test`, from the folder `cwd`, as one line in `run`. The command
-is the subtask's `test` (pointed at the worktree), else `npm ci --ignore-scripts && npm test` for a Node package,
-else `ws ci` on the jobs the workspace's triggers name (`source` `ci-triggers`: that one tests the workspace's
-checkout, not the worktree, so say so in the report). Run it as `run` gives it, `cd <cwd> && <test>`. Inside the
-worktree you may also run `npm ci --ignore-scripts`, `npm test`, `npm run test*`, `node`, `npx tsc`, and these
-through the package's `test/vscode/xvfb.sh` (a private X display, for tests that open a window). When `test` is
-null, run the package's own tests in the worktree (its README, `pytest`, `python -m unittest`, `colcon test`, a CMake
-test target). A C++ test that needs only the compiler can be built into `/tmp` (`g++ ... -o /tmp/test_x`) and run
-from there.
+is the subtask's `test` (pointed at the worktree), else the `test` the workspace's manifest gives the package (run in
+the worktree), else `ws ci` on the jobs the workspace's triggers name (`source` `ci-triggers`: that one tests the
+workspace's checkout, not the worktree, so say so in the report). Run it as `run` gives it, `cd <cwd> && <test>`, or
+one step at a time (its commands between `&&`, each as `cd <cwd> && <step>`): only those steps run in the worktree,
+whatever the package's kind. When `test` is null, run the package's tests the hook allows anyway (`pytest`,
+`python -m unittest`, `colcon test`, `ctest`, `make`), or say in the report that none ran and that the lead can give
+the subtask one (`ws task subtask test`). A C++ test that needs only the compiler can be built into `/tmp`
+(`g++ ... -o /tmp/test_x`) and run from there.
 
 A long run (a whole build, a test suite that opens windows) goes through `capsule` (`capsule [--mem 8G] <command>`,
-the machine's memory cap), one command at a time: `cd <path> && capsule --mem 8G npm ci --ignore-scripts`, then
-`cd <path> && capsule --mem 8G test/vscode/xvfb.sh npm run test:vscode`. Run each command alone, without
+the machine's memory cap), a step at a time: `cd <cwd> && capsule --mem 8G <step>`. Run each command alone, without
 redirections into files. Recording the review removes the worktree; you need not clean it.
 
 When the tests cannot run (`ws task review prepare` refused, a tool is missing, the build needs what you cannot

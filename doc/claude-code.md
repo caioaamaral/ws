@@ -338,6 +338,7 @@ the fork assigned gets a request saying so.
 | `ws task criterion drop <task> a<N> [--item i<N>]` | The user's: drops the criterion; its id is never given again. |
 | `ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...] [--test "<command>"]` | A subtask `proposed`, and the `subtask-proposal` item that decides it. Run by a fork of the task, the parent defaults to its own subtask, the paths and the test command to the parent's. `--test` is what its fork's stop hook runs from the workspace root ([the lead, the reviewer and the hooks](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task subtask approve\|park <task> s<N> [--note "<n>"] [--test "<command>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. `approve --test` sets its test command. |
+| `ws task subtask test <task> s<N> "<command>"` | The lead's or the user's: the subtask's test command, whatever its status; `""` removes it. Its fork's stop hook runs it from the workspace root, and the reviewer in its worktree. |
 | `ws task subtask assign <task> s<N> --fork <session name\|id>` | The lead's or the user's: that fork owns the subtask (its `fork`), writes its handoff notes and marks it done; it is told by a request. |
 | `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
@@ -401,13 +402,16 @@ puts the checkout back), and the reviewer cannot check out a commit, so it never
 prepare <task> s<N> --range <repo>@<base>..<head>` makes a detached worktree at `<head>` in
 `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` and prints the command that tests it. That command is the
 subtask's `test` with the repository's path replaced by the worktree's (run from the workspace root; a command that
-names no repository runs in the worktree); else, with a `package.json`, `npm ci --ignore-scripts && npm test` in the
-worktree; else what the stop hook would run, `ws ci` on the jobs of the workspace's triggers, which tests the
-workspace's checkout (`source` `ci-triggers`). Its marker, `ws-review.json` in the worktree's git folder, records
-what it was made for; with it the hook also lets the reviewer run, inside that worktree only (the event's folder, or
-a `cd` before the command), `npm ci --ignore-scripts`, `npm test`, `npm run test*`, `node`, `npx tsc`, these through
-the package's `test/vscode/xvfb.sh`, any of them through `capsule`, and the recorded command as a whole. `ws task
-review add` removes the worktree of the subtask and head it records; `--clean` removes the rest. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
+names no repository runs in the worktree); else the package's `test` in the workspace's manifest (`.ws/manifest`,
+`[package "<name>"] test = <command>`, the package whose `path` is the repository), run in the worktree; else what
+the stop hook would run, `ws ci` on the jobs of the workspace's triggers, which tests the workspace's checkout
+(`source` `ci-triggers`). The workspace thus says how each package is built and tested (an extension's build before
+its window tests, a private display), and the hook knows no package kind. Its marker, `ws-review.json` in the
+worktree's git folder, records what it was made for and the command, chosen again each time the worktree is reused;
+with it the hook lets the reviewer run that command as a whole, or each of its steps alone (its simple commands),
+from the folder the marker records (the event's folder, or a `cd` before the command, also through a symbolic link to
+it), wrapped or not (`capsule`, `env`, `VAR=value`). `ws task review add` removes the worktree of the subtask and head
+it records; `--clean` removes the rest. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
 plugin's agents ignore the `hooks` and `permissionMode` fields, so the restriction is a `PreToolUse` hook of the
 plugin that reads the `agent_type` of the event (`ws:reviewer`).
 
