@@ -1,5 +1,8 @@
-"""ws.task's amendments on a made-up workspace: the acceptance criteria changed by the user (`ws task criterion`)
-and an item answered with changes superseded by a new one (`ws task inbox add --supersedes`)."""
+"""ws.task's amendments on a made-up workspace: the acceptance criteria changed by the user (`ws task criterion`), a
+subtask given to a fork (`ws task subtask assign`), and an item answered with changes superseded by a new one
+(`ws task inbox add --supersedes`)."""
+import pytest
+
 from ws.claude import registry
 from ws.lib import frontmatter
 from ws.task import store
@@ -16,6 +19,16 @@ def with_lead(root):
 def requests_of(root, name):
     folder = root / '.ws' / 'agents' / 'requests' / name.replace(':', '--')
     return [p.read_text() for p in sorted(folder.glob('*.md'))]
+
+
+@pytest.fixture
+def helper(root):
+    """A third fork, robots-sim:helper (session f-2), with no task."""
+    path = root / '.claude' / 'sessions.json'
+    found = registry.load(path)
+    found['forks']['f-2abc'] = {'name': 'robots-sim:helper', 'entrypoint': 'robots-sim'}
+    registry.save(found, path)
+    return 'robots-sim:helper'
 
 
 def describe_criterion():
@@ -79,6 +92,42 @@ def describe_criterion():
         assert 'applied: a2 now says' in text
         assert ws('criterion', 'add', 'bridge', 'x', '--item', item['id'])[0] == 1     # answered already
         assert ws('criterion', 'add', 'bridge', 'x', '--item', 'i1')[0] == 1           # a gate, not a criterion item
+
+
+def describe_subtask_assign():
+    def it_gives_a_subtask_to_a_fork_by_name_or_id_and_tells_it(ws, root, helper):
+        started(ws)
+        given = data(ws, 'subtask', 'assign', 'bridge', 's2', '--fork', helper)
+        assert given['fork'] == helper
+        assert fields_of(task_dir(root) / 'subtasks' / 's2.md')['fork'] == helper
+        [text] = requests_of(root, helper)
+        assert 'the subtask s2 ("endpoint") is now yours' in text and 'ws task subtask done renderer/bridge s2' in text
+        ws('subtask', 'propose', 'bridge', '--title', 'more', '--why', 'w')
+        assert data(ws, 'subtask', 'assign', 'bridge', 's3', '--fork', 'f-2a', session='f-lead')['fork'] == helper
+        shown = data(ws, 'show', 'bridge')['subtasks']
+        assert [s['fork'] for s in shown] == [None, helper, helper]
+
+    def it_lets_the_fork_mark_it_done(ws, root, helper):
+        started(ws)
+        ws('subtask', 'assign', 'bridge', 's1', '--fork', 'robots-sim:s1')
+        ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')
+        assert ws('subtask', 'done', 'bridge', 's2', session='f-1')[0] == 0
+        assert fields_of(task_dir(root) / 'subtasks' / 's2.md')['status'] == 'done'
+
+    def it_refuses_a_worker_a_held_subtask_and_an_unknown_fork(ws, root, helper):
+        started(ws)
+        code, _, err = ws('subtask', 'assign', 'bridge', 's2', '--fork', helper, session='f-1')
+        assert code == 1 and 'a worker asks the lead' in err
+        assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:nobody')[0] == 1
+        assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'f-')[0] == 1          # names several
+        assert ws('subtask', 'assign', 'bridge', 's9', '--fork', helper)[0] == 1
+        ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')
+        assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')[0] == 1   # its already
+        code, _, err = ws('subtask', 'assign', 'bridge', 's2', '--fork', helper)
+        assert code == 1 and 'robots-sim:s1 works on s2' in err
+        ws('subtask', 'park', 'bridge', 's1')
+        assert ws('subtask', 'assign', 'bridge', 's1', '--fork', helper)[0] == 1
+        assert ws('subtask', 'assign', 'bridge', 's1')[0] == 2
 
 
 def describe_supersedes():

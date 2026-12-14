@@ -7,7 +7,8 @@ role comes from `WS_SUBTASK`: a worker on that subtask, or the lead when it is e
 instead (exit 2, the reason on stderr):
 
   - in the task folder, a worker writes only its own subtask file, the lead only plan.md, decisions/ and inbox/;
-    contracts/ only a worker whose bounds name them, until G2 is approved; nobody task.md or reviews/;
+    either also a subtask file whose `fork` names the session (`ws task subtask assign`); contracts/ only a worker
+    whose bounds name them, until G2 is approved; nobody task.md or reviews/;
   - nobody changes the front matter `ws task` writes (task.md, subtasks/, decisions/, inbox/, reviews/): the edit
     is applied to the file as it is, and its front matter compared;
   - outside the task folder, through Write, Edit and NotebookEdit, a file of the workspace outside the session's
@@ -64,14 +65,31 @@ def task_folder(root, task):
     return root / pattern.replace('<package>', package).replace('<name>', name)
 
 
-def bounds(root, session_id):
-    """The session's paths from the workspace's registry, or None when it is not there (no bounds to check)."""
+def registered(root, session_id):
+    """The session's entry in the workspace's registry, {} when it is not there."""
     try:
         forks = json.loads((root / '.claude' / 'sessions.json').read_text()).get('forks', {})
     except (OSError, ValueError):
-        return None
-    paths = (forks.get(session_id) or {}).get('paths')
+        return {}
+    return forks.get(session_id) or {}
+
+
+def bounds(root, session_id):
+    """The session's paths from the workspace's registry, or None when it is not there (no bounds to check)."""
+    paths = registered(root, session_id).get('paths')
     return [str(p) for p in paths] if paths else None
+
+
+def fork_of(path):
+    """The `fork` field of a subtask file's front matter, '' without one."""
+    match = re.search(r'^fork:[ \t]*(.*?)[ \t]*$', front_matter(read(path)), re.M)
+    value = match.group(1) if match else ''
+    if value and value[0] in '"\'':
+        try:
+            value = json.loads(value) if value[0] == '"' else value.strip("'")
+        except ValueError:
+            return ''
+    return '' if value in ('null', '~') else value
 
 
 def glob_regex(pattern):
@@ -129,6 +147,7 @@ class Guard:
         self.task, self.subtask = task, subtask
         self.folder = task_folder(self.root, task)
         self.paths = bounds(self.root, session_id)
+        self.name = registered(self.root, session_id).get('name') or ''
         self.role = f'the worker of {subtask}' if subtask else 'the lead'
 
     def place(self, path):
@@ -199,6 +218,8 @@ class Guard:
             raise Refused(f'{rel} is a contract: only the subtask drafting it writes it, until G2 is approved; then '
                           f'only the user. Ask for a change with: ws task inbox add {self.task} --type contract '
                           '--title "<what changes>" --refs <contract>')
+        if self.assigned(in_task):
+            return
         if self.subtask:
             if in_task == own:
                 return
@@ -209,6 +230,11 @@ class Guard:
             return
         raise Refused(f"the lead writes plan.md, decisions/ and inbox/ of the task folder; {rel} is not the lead's "
                       f'({self.how(in_task)})')
+
+    def assigned(self, in_task):
+        """A subtask file whose `fork` names this session: given to it by `ws task subtask assign`."""
+        return bool(self.name and re.fullmatch(r'subtasks/s\d+\.md', in_task)
+                    and fork_of(self.folder / in_task) == self.name)
 
     def how(self, in_task):
         if in_task.startswith('subtasks/'):

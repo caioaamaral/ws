@@ -272,6 +272,59 @@ def subtask_done(task: Task, sid: str) -> Result:
     return Result(f'subtask {sid} of {task.id}: done', views.subtask_object(task, sid, fields, body, None))
 
 
+def fork_named(task: Task, key: str, registry: dict) -> str:
+    """The name of a fork of the registry given by its name, its session id or a prefix of it naming one fork."""
+    forks = registry['forks']
+    if any(f.get('name') == key for f in forks.values()):
+        return key
+    found = [i for i in forks if i == key] or [i for i in forks if key and i.startswith(key)]
+    if len(found) == 1 and forks[found[0]].get('name'):
+        return forks[found[0]]['name']
+    if len(found) > 1:
+        raise TaskError(f'ws task subtask assign: {key} names {len(found)} sessions; give more of its id, or its name')
+    raise TaskError(f'ws task subtask assign: no fork {key} in {task.place.short(task.place.registry_file)} '
+                    '(ws claude list)')
+
+
+def assign(task: Task, sid: str, key: str) -> Result:
+    """The lead's or the user's: makes a fork (name or session id) the owner of a subtask, its `fork`, so that it
+    writes the subtask's handoff notes and may mark it done; a fork may own several. Refused to a task's worker, and
+    while another fork holds the subtask and is not done. The fork is told by a request."""
+    from ..claude.registry import load
+    from .session import is_done
+    place = task.place
+    mine = caller_fork(place)
+    if place.env('WS_SUBTASK') or (mine.get('task') and mine.get('subtask')):
+        raise TaskError('ws task subtask assign: the lead or the user gives a subtask to a fork; a worker asks the lead '
+                        '(ws claude request <lead> "<what>")')
+    registry = load(place.registry_file)
+    name = fork_named(task, key, registry)
+    with store.locked(task.folder):
+        fields, body = subtask_fields(task, sid)
+        if fields.get('status') == 'parked':
+            raise TaskError(f'ws task subtask assign: {sid} is parked (ws task subtask approve {task.id} {sid} first)')
+        holder = fields.get('fork')
+        if holder == name:
+            raise TaskError(f"ws task subtask assign: {sid} is {name}'s already")
+        if holder and not is_done(registry)(holder):
+            raise TaskError(f'ws task subtask assign: {holder} works on {sid}; end it first (ws claude scope --done, '
+                            'from it) before it goes to another fork')
+        fields['fork'] = name
+        store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
+    line = f'subtask {sid} of {task.id}: assigned to {name}'
+    warnings = []
+    if name != caller(place):
+        from ..claude import requests
+        text = (f"Task {task.id}: the subtask {sid} (\"{fields.get('title')}\") is now yours: keep the \"Handoff notes\" "
+                f'of {place.short_rel(task.path(sid))} current, and mark it done when its work is merged or handed back '
+                f'(ws task subtask done {task.id} {sid}).')
+        try:
+            line += '\n' + requests.ask(place, name, text, False, queue=True)
+        except ClaudeError as error:
+            warnings.append(f'ws task subtask assign: {name} got no request: {error}')
+    return Result(line, views.subtask_object(task, sid, fields, body, None), warnings)
+
+
 def set_fork(task: Task, sid: str, name: str, is_done) -> None:
     """Records the fork that works on an active subtask; refuses while another fork has it and is not done."""
     with store.locked(task.folder):
