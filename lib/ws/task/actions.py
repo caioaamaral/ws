@@ -100,6 +100,81 @@ def set_lead(task: Task, name: str, is_done) -> None:
     change_task(task, change)
 
 
+# ----- acceptance criteria --------------------------------------------------------------------------------------------
+
+def one_line(text: str | None, what: str) -> str:
+    if not text or not text.strip() or '\n' in text.strip():
+        raise TaskError(f'{what} is one line')
+    return text.strip()
+
+
+def change_criteria(task: Task, verb: str, cid: str | None, text: str | None, item: str | None) -> Result:
+    """The user's change to task.md's acceptance criteria: `add` a new one (the next number, never one taken before),
+    `set` the text of one, `drop` one (kept in task.md as dropped, so its id is never given again). Refused to a fork on
+    the task, which proposes a change through the inbox (a `criterion` item). With `item`, that open criterion item is
+    approved with it; else the lead is told."""
+    from .asks import kept_out
+    command = f'ws task criterion {verb}'
+    why = kept_out(task)
+    if why:
+        raise TaskError(f"{command}: the acceptance criteria are the user's; {why} proposes a change through the inbox: "
+                        f'ws task inbox add {task.id} --type criterion --title "<what changes>" [--refs a<N>] '
+                        '--text "<the new text, and why>"')
+    if verb != 'drop':
+        text = one_line(text, f'{command}: the criterion')
+    if verb != 'add' and not re.fullmatch(r'a\d+', cid or ''):
+        raise TaskError(f'{command}: {cid!r} is not a criterion id (a<N>)')
+    if item:
+        found = item_fields(task, item, f'criterion {verb}')[0]
+        if found.get('type') != 'criterion' or found.get('status') != 'open':
+            raise TaskError(f"{command}: --item {item} is a {found.get('status')} {found.get('type')} item; it names an "
+                            'open criterion item')
+    now = now_iso()
+    changed = {}
+
+    def change(fields):
+        if fields.get('status') in ('done', 'closed'):
+            return f"{command}: {task.id} is {fields['status']}"
+        criteria = views.criteria_of(fields)
+        if verb == 'add':
+            taken = [store.number(c['id']) for c in criteria]
+            changed.update(id=f'a{max(taken, default=0) + 1}', text=text)
+            criteria.append(dict(changed))
+        else:
+            entry = next((c for c in criteria if c['id'] == cid and not c.get('dropped')), None)
+            if entry is None:
+                return f'{command}: {task.id} has no criterion {cid} (ws task show {task.id})'
+            if verb == 'set':
+                entry['text'] = text
+            else:
+                entry['dropped'] = now
+            changed.update(id=cid, text=entry['text'])
+        fields['acceptance'] = criteria
+    fields = change_task(task, change)
+    said = {'add': 'added', 'set': 'now says', 'drop': 'dropped'}[verb]
+    line = f"criterion {changed['id']} of {task.id}: {said}" + ('' if verb == 'drop' else f': {changed["text"]}')
+    obj = {'task': task.id, 'action': verb, 'criterion': changed, 'acceptance': views.acceptance_of(fields)}
+    if item:
+        answered = answer(task, item, 'approve', f"applied: {changed['id']} {said}", [])
+        return Result(f'{line}\n{answered.line}', obj, answered.warnings)
+    told, warnings = notify_lead(task, fields.get('lead'), [
+        f"Task {task.id}: {caller(task.place) or 'the user'} changed its acceptance criteria: {changed['id']} {said}"
+        + ('.' if verb == 'drop' else f': "{changed["text"]}".')])
+    return Result(line + (f'\n{told}' if told else ''), obj, warnings)
+
+
+def notify_lead(task: Task, lead: str | None, lines: list[str]) -> tuple[str | None, list[str]]:
+    """Leaves the task's lead a request with these lines (none without a lead, or when the lead runs the command)."""
+    if not lead or lead == caller(task.place):
+        return None, []
+    from ..claude import requests
+    lines = lines + [f'Read it with `ws -C {task.place.root} task show {task.id}`.']
+    try:
+        return requests.ask(task.place, lead, '\n'.join(lines), False, queue=True), []
+    except ClaudeError as error:
+        return None, [f'ws task: the change is recorded, but the lead {lead} got no request: {error}']
+
+
 # ----- subtasks -------------------------------------------------------------------------------------------------------
 
 def subtask_fields(task: Task, sid: str) -> tuple[dict, str]:
@@ -299,14 +374,18 @@ def add_review(task: Task, subtask: str, diff_range: str, verdict: str, criteria
 def check_ref(task: Task, ref: str, what: str) -> None:
     if ref == 'all' or ref in GATES:
         return
+    if re.fullmatch(r'a\d+', ref):
+        if ref not in [c['id'] for c in views.acceptance_of(store.read(task.file)[0])]:
+            raise TaskError(f'ws task inbox add: {what} {ref}: {task.id} has no criterion {ref}')
+        return
     if re.fullmatch(r'[sd]\d+', ref):
         if not task.has(ref):
             raise TaskError(f'ws task inbox add: {what} {ref}: {task.id} has no {ref}')
         return
     contract = task.folder / 'contracts' / (ref if ref.endswith('.md') else f'{ref}.md')
     if not contract.is_file() and not (task.folder / ref).is_file():
-        raise TaskError(f'ws task inbox add: {what} {ref} is not a subtask (s<N>), a decision (d<N>), a gate, `all` '
-                        'or a file of contracts/')
+        raise TaskError(f'ws task inbox add: {what} {ref} is not a subtask (s<N>), a decision (d<N>), a criterion '
+                        '(a<N>), a gate, `all` or a file of contracts/')
 
 
 def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[str], refs: list[str],

@@ -50,6 +50,19 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('--reason', help='one line: why')
 
+    criterion = commands.add_parser('criterion', help="change task.md's acceptance criteria (the user's)")
+    actions_crit = criterion.add_subparsers(dest='action', metavar='<action>', required=True)
+    for verb, help_text in (('add', 'a new criterion, the next a<N> (an id is never given twice)'),
+                            ('set', 'the new text of a criterion'),
+                            ('drop', 'drop a criterion: kept in task.md as dropped, out of every view')):
+        sub = command(actions_crit, verb, help_text, cmd_criterion)
+        sub.add_argument('task')
+        if verb != 'add':
+            sub.add_argument('criterion', metavar='a<N>')
+        if verb != 'drop':
+            sub.add_argument('text', help='one line')
+        sub.add_argument('--item', metavar='i<N>', help='the open criterion item that proposed it: approved with it')
+
     subtask = commands.add_parser('subtask', help='propose, approve, park or finish a subtask')
     actions_sub = subtask.add_subparsers(dest='action', metavar='<action>', required=True)
     sub = command(actions_sub, 'propose', 'a new subtask, proposed, with the inbox item that decides it', cmd_propose)
@@ -220,6 +233,12 @@ def cmd_propose(place: Place, args) -> int:
 def cmd_answer_subtask(place: Place, args) -> int:
     return written(args, actions.answer_subtask(store.find(place, args.task), args.subtask, args.action, args.note,
                                                  getattr(args, 'test', None)))
+
+
+def cmd_criterion(place: Place, args) -> int:
+    return written(args, actions.change_criteria(store.find(place, args.task), args.action,
+                                                 getattr(args, 'criterion', None), getattr(args, 'text', None),
+                                                 args.item))
 
 
 def cmd_subtask_done(place: Place, args) -> int:

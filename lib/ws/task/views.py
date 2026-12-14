@@ -29,15 +29,23 @@ def gates_of(fields: dict) -> dict:
     return out
 
 
-def acceptance_of(fields: dict) -> list[dict]:
+def criteria_of(fields: dict) -> list[dict]:
+    """Every acceptance criterion task.md holds, a dropped one too (`dropped`: when), as {id, text[, dropped]}."""
     found = fields.get('acceptance') if isinstance(fields.get('acceptance'), list) else []
     out = []
     for n, entry in enumerate(found, 1):
         if isinstance(entry, dict):
             out.append({'id': entry.get('id') or f'a{n}', 'text': entry.get('text') or ''})
+            if entry.get('dropped'):
+                out[-1]['dropped'] = entry['dropped']
         elif isinstance(entry, str):
             out.append({'id': f'a{n}', 'text': entry})
     return out
+
+
+def acceptance_of(fields: dict) -> list[dict]:
+    """The acceptance criteria in force, as {id, text}: the dropped ones left out."""
+    return [{'id': c['id'], 'text': c['text']} for c in criteria_of(fields) if not c.get('dropped')]
 
 
 def items(task: Task, prefix: str) -> list[tuple[str, dict, str]]:
