@@ -2,6 +2,7 @@
 worktree at a range's head in scratchpads/<package>/, its test command, reused, and removed by `review add` and
 `--clean`."""
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -71,7 +72,7 @@ def describe_review_prepare():
         here = str(wt(root, 's1', head))
         assert made['test'] == f'pytest -q {here}/tests && ruff check {here}'
         assert made['cwd'] == str(root) and made['source'] == 'subtask'
-        assert made['run'] == f"cd {root} && {made['test']}"
+        assert made['run'] == f"cd {root} && ws task review run --worktree {here} '{made['test']}'"
 
     def it_runs_a_test_that_names_no_repository_in_the_worktree(ws, root, repo):
         started(ws)
@@ -82,24 +83,6 @@ def describe_review_prepare():
         marker = json.loads((root / 'src' / 'driver' / '.git' / 'worktrees' / wt(root, 's2', head).name
                              / 'ws-review.json').read_text())
         assert marker['test']['declared'] == 'make check' and marker['subtask'] == 's2'
-
-    def it_runs_the_test_the_manifest_gives_the_package_in_the_worktree(ws, root, repo):
-        started(ws)
-        _, base, head = repo
-        (root / '.ws' / 'manifest').write_text('[package "driver"]\n\tpath = src/driver\n'
-                                              '\ttest = make && XVFB_ENV=/opt/x/env.sh test/run.sh\n'
-                                              '[package "other"]\n\tpath = src/other\n\ttest = make other\n')
-        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
-        assert (made['test'], made['source']) == ('make && XVFB_ENV=/opt/x/env.sh test/run.sh', 'manifest')
-        assert made['cwd'] == made['path']
-
-    def it_prefers_the_subtasks_test_to_the_manifests(ws, root, repo):
-        started(ws)
-        _, base, head = repo
-        (root / '.ws' / 'manifest').write_text('[package "driver"]\n\tpath = src/driver\n\ttest = make\n')
-        set_test(root, 's1', 'make check')
-        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
-        assert (made['test'], made['source']) == ('make check', 'subtask')
 
     def it_leaves_a_node_package_without_a_declared_test_with_none(ws, root, repo):
         started(ws)
@@ -161,3 +144,52 @@ def describe_removing_review_worktrees():
         assert code == 0 and 'removed 1 review worktree of renderer/bridge' in out
         assert not wt(root, 's1', head).exists() and (root / 'scratchpads' / 'renderer' / 'wt-review-other').is_dir()
         assert git(root / 'src' / 'driver', 'worktree', 'list').count('\n') == 0
+
+
+def bwrap_works():
+    return bool(shutil.which('bwrap')) and subprocess.run(
+        ['bwrap', '--ro-bind', '/', '/', '--', 'true'], capture_output=True).returncode == 0
+
+
+def describe_review_run():
+    @pytest.mark.skipif(not bwrap_works(), reason='bwrap cannot make a sandbox here')
+    def it_writes_in_the_worktree_and_nowhere_else(ws, root, repo, monkeypatch):
+        started(ws)
+        _, base, head = repo
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
+        path = made['path']
+        monkeypatch.chdir(path)
+        code, _, _ = ws('review', 'run', 'touch built && echo "$HOME" > home && test -z "$DISPLAY"')
+        assert code == 0 and (wt(root, 's1', head) / 'built').exists()
+        assert '/ws-review-home' in (wt(root, 's1', head) / 'home').read_text()
+        # outside the worktree nothing is written: refused (read-only), or kept in the sandbox's own /tmp when the
+        # workspace is under /tmp, as here
+        ws('review', 'run', f'touch {root}/outside {root}/src/driver/x.py')
+        assert not (root / 'outside').exists() and (root / 'src' / 'driver' / 'x.py').read_text() == 'b\n'
+        code, _, _ = ws('review', 'run', 'touch /usr/outside')
+        assert code != 0
+        code, _, _ = ws('review', 'run', '--', 'sh', '-c', 'exit 3')
+        assert code == 3
+
+    @pytest.mark.skipif(not bwrap_works(), reason='bwrap cannot make a sandbox here')
+    def it_takes_the_worktree_from_an_option_and_runs_from_the_folder(ws, root, repo, monkeypatch):
+        started(ws)
+        _, base, head = repo
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
+        monkeypatch.chdir(root)
+        code, _, _ = ws('review', 'run', '--worktree', made['path'], f'pwd > {made["path"]}/where')
+        assert code == 0 and (wt(root, 's1', head) / 'where').read_text().strip() == str(root)
+
+    def it_refuses_outside_a_review_worktree(ws, root, monkeypatch):
+        started(ws)
+        monkeypatch.chdir(root)
+        code, _, err = ws('review', 'run', 'true')
+        assert code == 1 and 'not in a review worktree' in err
+
+    def it_prints_a_run_line_through_the_sandbox_for_the_subtasks_test(ws, root, repo):
+        started(ws)
+        _, base, head = repo
+        set_test(root, 's2', 'make check')
+        made = data(ws, 'review', 'prepare', 'bridge', 's2', '--range', f'src/driver@{base}..{head}')
+        assert made['run'] == f"cd {made['path']} && ws task review run --worktree {made['path']} 'make check'"
+

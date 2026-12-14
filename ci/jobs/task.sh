@@ -151,15 +151,14 @@ wt=$(jq_ 'd["path"]' <<<"$made")
   || fail "review prepare: a worktree at the head ($made)"
 [[ $(jq_ '(d["test"], d["source"])' <<<"$made") == "(None, 'none')" ]] \
   || fail "review prepare: no test of its own kind for a package.json ($made)"
-git config -f .ws/manifest "package.$(basename "$repo").path" "$(realpath --relative-to=. "$repo")"
-git config -f .ws/manifest "package.$(basename "$repo").test" 'npm ci --ignore-scripts && npm run build && npm test'
-made=$(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json) || fail "review prepare ($made)"
-[[ $(jq_ '(d["test"], d["cwd"] == d["path"], d["source"])' <<<"$made") == \
-   "('npm ci --ignore-scripts && npm run build && npm test', True, 'manifest')" ]] \
-  || fail "review prepare: the manifest's test ($made)"
+if bwrap --ro-bind / / -- true 2>/dev/null; then   # the review run's sandbox, where bwrap can make one
+  (cd "$wt" && mt review run "touch built $sandbox/w/outside") >/dev/null 2>&1
+  [[ -e $wt/built && ! -e $sandbox/w/outside ]] || fail 'review run writes in the worktree only'
+  (cd "$sandbox/w" && mt review run true) 2>/dev/null && fail 'review run outside a review worktree'
+fi
 mt subtask test bridge s1 'make check' >/dev/null || fail 'subtask test'
-[[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json | jq_ 'd["test"]') == 'make check' ]] \
-  || fail "review prepare: the subtask's test first"
+[[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" --json | jq_ 'd["run"]') == \
+   "cd $wt && ws task review run --worktree $wt 'make check'" ]] || fail "review prepare: the subtask's test, sandboxed"
 [[ $(mt review prepare bridge s1 --range "$repo@HEAD~1..$node_head" | head -1) == "$wt" ]] || fail 'review prepare: reused'
 mt review prepare bridge s2 --range "$repo@HEAD..$head" >/dev/null || fail 'review prepare s2'
 mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict pass >/dev/null || fail 'review add s1'
@@ -167,5 +166,5 @@ mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict p
 mt review prepare bridge --clean | grep -q 'removed 1 review worktree' || fail 'review prepare --clean'
 [[ -z $(ls scratchpads/renderer) && $(git -C "$repo" worktree list | wc -l) == 1 ]] || fail 'every review worktree gone'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes, subtask test'
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes, subtask test, review run'
 exit $status

@@ -56,19 +56,22 @@ ws task review prepare "$WS_TASK" s<N> --range <repo path>@<base>..<head> --json
 ```
 
 It makes (or reuses) a detached worktree, `scratchpads/<package>/wt-review-<task>-s<N>-<short head>`, and prints its
-`path`, `head`, and the test command to run there: `test`, from the folder `cwd`, as one line in `run`. The command
-is the subtask's `test` (pointed at the worktree), else the `test` the workspace's manifest gives the package (run in
-the worktree), else `ws ci` on the jobs the workspace's triggers name (`source` `ci-triggers`: that one tests the
-workspace's checkout, not the worktree, so say so in the report). Run it as `run` gives it, `cd <cwd> && <test>`, or
-one step at a time (its commands between `&&`, each as `cd <cwd> && <step>`): only those steps run in the worktree,
-whatever the package's kind. When `test` is null, run the package's tests the hook allows anyway (`pytest`,
-`python -m unittest`, `colcon test`, `ctest`, `make`), or say in the report that none ran and that the lead can give
-the subtask one (`ws task subtask test`). A C++ test that needs only the compiler can be built into `/tmp`
-(`g++ ... -o /tmp/test_x`) and run from there.
+`path`, `head`, and, when the subtask has one, its test command (`test`) as one line in `run`.
+
+Work out how the package is built and tested from the package itself, at that head: its CI workflow
+(`.github/workflows/*.yml`, its `run:` steps), its README, its scripts (`package.json`, `Makefile`, `pyproject.toml`,
+`Cargo.toml`...). Run what you find with `ws task review run`, from the worktree:
+`cd <path> && ws task review run '<command>'` (one shell line in single quotes), as many times as needed: install,
+build, then the tests. It runs in a sandbox where the machine is read-only but the worktree, a scratch HOME and `/tmp`,
+with no display and the network kept; whatever the package's kind, nothing outside the worktree changes, and the
+worktree is thrown away after the review. A test that opens windows needs a private display the package provides (its
+CI's `xvfb-run`, a script of its own); never the user's. When the subtask has a `test`, run it too, as `run` gives it.
+When nothing can run (no commands found, a tool missing, the sandbox refused), say so in the report rather than guessing
+a verdict.
 
 A long run (a whole build, a test suite that opens windows) goes through `capsule` (`capsule [--mem 8G] <command>`,
-the machine's memory cap), a step at a time: `cd <cwd> && capsule --mem 8G <step>`. Run each command alone, without
-redirections into files. Recording the review removes the worktree; you need not clean it.
+the machine's memory cap): `cd <path> && capsule --mem 8G ws task review run '<command>'`. Run each command alone,
+without redirections into files. Recording the review removes the worktree; you need not clean it.
 
 When the tests cannot run (`ws task review prepare` refused, a tool is missing, the build needs what you cannot
 run), say so in the report and mark the criteria that depend on them `unknown`, never `met`.

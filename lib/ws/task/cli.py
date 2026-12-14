@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import TaskError, actions, asks, diff, store, views, worktrees
 from ..claude.place import ClaudeError, Place
@@ -118,6 +119,11 @@ def parser() -> argparse.ArgumentParser:
                           'true|false} (repeat)')
     sub.add_argument('--item', metavar='i<N>', help="the inbox item it is evidence for: added to the item's evidence")
     sub.add_argument('--text', help='the report\'s text ("-" reads stdin)')
+    sub = command(actions_rev, 'run', "run a command in a review worktree's sandbox: the machine read-only but the "
+                  'worktree, a scratch HOME and /tmp; its exit code', cmd_review_run)
+    sub.add_argument('--worktree', metavar='PATH', help='the review worktree (default: the one the folder lies in)')
+    sub.add_argument('argv', nargs=argparse.REMAINDER, metavar='COMMAND',
+                     help='one shell command line, or a program and its arguments')
     sub = command(actions_rev, 'prepare', "a detached worktree at the head of a subtask's range, in "
                   'scratchpads/<package>/, where the reviewer reruns the tests; prints its path and the test command',
                   cmd_review_prepare)
@@ -271,6 +277,11 @@ def cmd_review(place: Place, args) -> int:
     text = sys.stdin.read() if args.text == '-' else args.text
     return written(args, actions.add_review(store.find(place, args.task), args.subtask, args.range, args.verdict,
                                             args.criterion, args.finding, args.item, text))
+
+
+def cmd_review_run(place: Place, args) -> int:
+    argv = args.argv[1:] if args.argv[:1] == ['--'] else args.argv
+    return worktrees.run(argv, Path.cwd(), args.worktree)
 
 
 def cmd_review_prepare(place: Place, args) -> int:
