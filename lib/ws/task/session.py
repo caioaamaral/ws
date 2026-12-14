@@ -73,7 +73,7 @@ def bounds(prepared: Prepared, place: Place, entry_paths: list[str], given: list
         found = list(given or entry_paths) + [f'{folder}/**']
     else:
         found = views.as_list(prepared.fields.get('paths')) or list(entry_paths)
-        found = found + list(given or []) + [f'{folder}/subtasks/{prepared.subtask}.md']
+        found = found + list(given or []) + [place.short_rel(prepared.task.path(prepared.subtask))]
     return list(dict.fromkeys(found))
 
 
@@ -190,9 +190,9 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
         lines.append(f'- As the lead you write plan.md and decisions/ (`ws task decision add {task.id} --title "<t>"`), '
                      f'and open the gates (`ws task inbox add {task.id} --type gate --gate G<N> ...`); the user\'s '
                      'answers reach you as requests.')
-    lines += ['', f'`{place.short_rel(task.file)}`:', '', task.file.read_text().strip()]
+    lines += ['', f'`{place.short_rel(task.file)}`:', '', store.split(task.file.read_text())[0].strip()]
     if sid and task.has(sid):
-        lines += ['', f'`{place.short_rel(task.path(sid))}`:', '', task.path(sid).read_text().strip()]
+        lines += ['', f'`{place.short_rel(task.path(sid))}`:', '', store.split(task.path(sid).read_text())[0].strip()]
     subtasks = views.items(task, 's')
     # never an ask: the asks stay apart from the review (ADR 0003, D10)
     mine = [views.item_object(task, i, f, b, subtasks, asked={}) for i, f, b in views.items(task, 'i')

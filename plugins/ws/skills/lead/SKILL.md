@@ -26,7 +26,24 @@ differ, stop and say so.
 | `reviews/r<N>.md` | never: the reviewer's `ws task review add` |
 | front matter of any task file | never by hand: only `ws task` writes it |
 
-The `ws` plugin's write guard refuses the rest, and says what to run instead.
+The `ws` plugin's write guard refuses the rest, and says what to run instead. `task.md`, the subtasks and the inbox
+items are trackable files, `<name>.trailer.md` (`ws task show --json` gives each one's `path`, and the task's
+`file`); the same rules hold for them, and their trailer, after the last line, is written by mdtrack and mdnotes
+only. A task started before them keeps its plain `<name>.md` files.
+
+## Notes on the task's files
+
+The user takes notes on a task's text (an inbox item, `task.md`, a subtask) with MdNotes, and submits them to the
+sessions whose bounds hold the file: you, for the whole task folder. A note reaches you as a request naming the file
+and the note. Read it with `mdnotes <file>`, and answer in its thread:
+
+```sh
+mdnotes reply <file> <note id> -m "<the answer>"
+```
+
+You only reply: never resolve, edit or withdraw a note you did not write. Resolving is the user's, once the answer
+settles it. A note that asks for a change to the work is a request like any other: act on it (step 5) and say in the
+reply what you did.
 
 ## 1. Read the task on start
 

@@ -138,5 +138,24 @@ grep -q "the user's asks" "$sandbox/err" || { echo 'FAIL: the refusal says why';
 call PASS none Read "$(read_ "$t/inbox/i1/asks/a1.md")"
 call PASS none Bash "$(bash_ 'ws task asks renderer/bridge')"
 
+# trackable files (<name>.trailer.md): the same rules, and G2 read from task's trackable file
+trailer=$'\n<!-- trailer v1\n# history\nabc\n-->\n'
+for f in task subtasks/s1 subtasks/s2; do
+  { cat "$t/$f.md"; printf '%s' "$trailer"; } >"$t/$f.trailer.md" && rm "$t/$f.md"
+done
+call PASS worker Edit "$(edit "$t/subtasks/s1.trailer.md" '## Handoff notes' '## Handoff notes and more')"
+call BLOCK worker Edit "$(edit "$t/subtasks/s1.trailer.md" 'status: active' 'status: done')"
+call BLOCK worker Edit "$(edit "$t/subtasks/s2.trailer.md" '## Handoff notes' '## Handoff notes x')"
+call BLOCK worker Write "$(write "$t/task.trailer.md" 'x')"
+call BLOCK lead Edit "$(edit "$t/task.trailer.md" '# bridge' '# bridge v2')"
+call BLOCK worker Edit "$(edit "$t/contracts/points.md" 'points' 'point')"
+sed -i 's/"G2": {"status": "approved"}/"G2": {"status": "open"}/' "$t/task.trailer.md"
+call PASS worker Edit "$(edit "$t/contracts/points.md" 'points' 'point')"
+# a subtask given with ws task subtask assign, trackable: its notes still the fork's, its front matter not
+{ cat "$t/subtasks/s3.md"; printf '%s' "$trailer"; } >"$t/subtasks/s3.trailer.md" && rm "$t/subtasks/s3.md"
+call PASS worker Edit "$(edit "$t/subtasks/s3.trailer.md" '<!-- n -->' 'Done by robots-sim:s1 along with s1.')"
+call BLOCK worker Edit "$(edit "$t/subtasks/s3.trailer.md" 'status: done' 'status: active')"
+call BLOCK worker2 Edit "$(edit "$t/subtasks/s3.trailer.md" '<!-- n -->' 'x')"
+
 [[ $failed == 0 ]] && echo 'task-guard.py: all cases pass'
 exit $failed
