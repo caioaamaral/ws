@@ -76,13 +76,14 @@ Added
   to a missing file or anchor; in ``whiteboards/`` (``[lint "links"] symlinks-only``) only the links that lead nowhere
   are.
 - ``ws task review prepare <task> s<N> --range <repo>@<base>..<head>``: the reviewer's worktree, a detached git
-  worktree at the head in ``scratchpads/<package>/wt-review-<name>-s<N>-<short head>``, and the command that tests it
-  (the subtask's ``test`` pointed at it, else the package's ``test`` in the workspace's manifest,
-  ``[package "<name>"] test = <command>``, run in the worktree, else the stop hook's ``ws ci`` jobs), chosen again
-  each time the worktree is reused. ``ws task review add`` removes it; ``--clean`` removes a task's. The reviewer's
-  hook lets it run that command, whole or a step at a time, wrapped or not (``capsule``, ``env``), from its folder
-  only, also reached through a symbolic link, and knows no package kind; the reviewer tests there instead of the
-  package's checkout.
+  worktree at the head in ``scratchpads/<package>/wt-review-<name>-s<N>-<short head>``, and the subtask's ``test``
+  pointed at it, if any (else the stop hook's ``ws ci`` jobs), chosen again each time the worktree is reused.
+  ``ws task review add`` removes it; ``--clean`` removes a task's. The reviewer tests there instead of the package's
+  checkout.
+- ``ws task review run [--worktree <path>] '<command>'``: runs a command in a review worktree's ``bwrap`` sandbox, the
+  machine read-only but the worktree, a scratch HOME and ``/tmp``, no display. The reviewer works out a package's build
+  and tests from the package itself (its CI workflow, README, scripts) and runs them so; its hook allows that and no
+  list of package kinds, and refuses a substitution that is not single-quoted, which would run before the sandbox.
 - ``ws task subtask test <task> s<N> "<command>"``: the lead or the user sets a subtask's test command whatever its
   status (``""`` removes it).
 - ``ws task criterion add|set|drop``: the user changes a task's acceptance criteria (a dropped one is kept in

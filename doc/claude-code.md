@@ -343,6 +343,7 @@ the fork assigned gets a request saying so.
 | `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
 | `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. It removes the review worktree of that subtask at the range's head. |
+| `ws task review run [--worktree <path>] '<command>'` | The reviewer's: runs one shell command line (or, after `--`, a program and its arguments) in a review worktree's sandbox, the machine read-only but the worktree, a scratch HOME and `/tmp`; the worktree is the one the folder lies in, else `--worktree`. Exits with the command's code. |
 | `ws task review prepare <task> s<N> --range <repo>@<base>..<head> [--json]` | The reviewer's worktree: a detached git worktree at `<head>`, `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` (reused while it is at that head), and the test command to run there. Prints the path, then `run: cd <cwd> && <test>`; `--json` prints `{task, subtask, path, repo, base, head, reused, test, cwd, source, run}` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task review prepare <task> [s<N>] --clean` | Removes the task's review worktrees (of one subtask with `s<N>`). |
 | `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal`, `decision-batch` (its decisions in `--refs`) or `criterion` (the criteria it changes in `--refs`). `--supersedes` names an item of the same type answered `changes`. |
@@ -398,22 +399,20 @@ program it built), read-only git and file reading, and `ws task show|review add|
 files, command substitution and `sh -c` are refused.
 
 **The reviewer's worktree:** a package's checkout is seldom at the head under review (a fork commits on its branch and
-puts the checkout back), and the reviewer cannot check out a commit, so it never tests the checkout. `ws task review
-prepare <task> s<N> --range <repo>@<base>..<head>` makes a detached worktree at `<head>` in
-`scratchpads/<package>/wt-review-<name>-s<N>-<short head>` and prints the command that tests it. That command is the
-subtask's `test` with the repository's path replaced by the worktree's (run from the workspace root; a command that
-names no repository runs in the worktree); else the package's `test` in the workspace's manifest (`.ws/manifest`,
-`[package "<name>"] test = <command>`, the package whose `path` is the repository), run in the worktree; else what
-the stop hook would run, `ws ci` on the jobs of the workspace's triggers, which tests the workspace's checkout
-(`source` `ci-triggers`). The workspace thus says how each package is built and tested (an extension's build before
-its window tests, a private display), and the hook knows no package kind. Its marker, `ws-review.json` in the
-worktree's git folder, records what it was made for and the command, chosen again each time the worktree is reused;
-with it the hook lets the reviewer run that command as a whole, or each of its steps alone (its simple commands),
-from the folder the marker records (the event's folder, or a `cd` before the command, also through a symbolic link to
-it), wrapped or not (`capsule`, `env`, `VAR=value`). `ws task review add` removes the worktree of the subtask and head
-it records; `--clean` removes the rest. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
-plugin's agents ignore the `hooks` and `permissionMode` fields, so the restriction is a `PreToolUse` hook of the
-plugin that reads the `agent_type` of the event (`ws:reviewer`).
+puts the checkout back), and the reviewer cannot check out a commit, so it never tests the checkout.
+`ws task review prepare <task> s<N> --range <repo>@<base>..<head>` makes a detached worktree at `<head>` in
+`scratchpads/<package>/wt-review-<name>-s<N>-<short head>`, with the subtask's `test`, if any, as the command to run
+there (the repository's path replaced by the worktree's; else the `ws ci` jobs of the workspace's triggers, which test
+the workspace's checkout, `source` `ci-triggers`). The reviewer works out how the package is built and tested from the
+package itself (its CI workflow, README and scripts), so no list of package kinds is kept anywhere, and runs those
+commands with `ws task review run [--worktree <path>] '<command>'`: in a `bwrap` sandbox where the machine is read-only
+but the worktree, its git folder, a scratch HOME (in that git folder) and a private `/tmp`, with no display or session
+bus and the network kept for installs. The hook allows `ws task review run` with any command; outside it, only its fixed
+list of builds, tests and reads. A substitution (`$(...)`, backquotes) is refused unless single-quoted, since it would
+run in the reviewer's own shell before the sandbox. `ws task review add` removes the worktree of the subtask and head it
+records; `--clean` removes the rest. Claude Code gives no finer tool than "Bash" to a subagent's `tools:`, and a
+plugin's agents ignore the `hooks` and `permissionMode` fields, so the restriction is a `PreToolUse` hook of the plugin
+that reads the `agent_type` of the event (`ws:reviewer`).
 
 **The guard** (`task-guard.py`) acts in sessions with `WS_TASK` only. A worker (`WS_SUBTASK` set) writes, in the task
 folder, only its own subtask file; the lead (`WS_SUBTASK` empty) only `plan.md`, `decisions/` and `inbox/`; either

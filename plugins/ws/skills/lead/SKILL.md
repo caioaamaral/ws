@@ -66,8 +66,8 @@ ws task inbox add <task> --type gate --gate G1 --title "The split: s1, s2" --ref
 `--paths` are the worker's bounds; keep each subtask inside one package when you can. `--test` is the command its fork's
 stop hook runs from the workspace root before the fork may stop (`pytest src/<package>/tests`, `ws ci <job>`,
 `colcon test --packages-select <package>`); without it the hook falls back to the workspace's ci jobs that its paths
-trigger. The reviewer runs it too, in a worktree at the reviewed head, else the package's `test` in the workspace's
-manifest; set or change it later with `ws task subtask test <task> s<N> "<command>"` (a package that must be built
+trigger. The reviewer runs it too, in a worktree at the reviewed head, besides the tests it finds in the package
+itself; set or change it later with `ws task subtask test <task> s<N> "<command>"` (a package that must be built
 before its tests says so in the command: `npm ci --ignore-scripts && npm run build && npm test`). A contract several
 subtasks share gets its own subtask that drafts it in `contracts/`; G2 freezes it.
 
