@@ -13,6 +13,10 @@ Unreleased
 Added
 -----
 
+- A role key ``made-by``: the command that makes the role's documents (``made-by = ws task new`` for the role
+  ``task``). Such a role needs no template, ``ws document write`` refuses it and names the command,
+  ``ws document roles`` shows it as ``made-by``, ``ws bootstrap`` writes the command as its kind's mdquill ``via``,
+  and the job ``templates`` checks it.
 - ``ws task``: tasks above forks (ADR 0003). A task is a folder of the new role ``task``
   (``tasks/<package>/<name>/``, linked by the instance's new ``[link "tasks"]``) with ``task.md`` (goal, acceptance
   criteria, lead, status, the gates G0 to G3) and one file per subtask, decision, inbox item and review, written only

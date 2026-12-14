@@ -8,8 +8,8 @@ note without it.
 mdquill: `.ws/mdquill` added to the folder names mdquill looks for (`[lookup] dirs` of its user config), so it finds
 a workspace's and the instance's kinds alone (the package's ADR 0002); and `[kind "<k>"] via = ws document write` in
 the instance's scope for the kinds of its folder roles (a plan, a report): started with `mdquill write` alone, such a
-document would miss its place, its template's other files and `mdtrack init`. mdquill applies a kind's guard to the
-kinds that extend it too.
+document would miss its place, its template's other files and `mdtrack init`. A role made by a command (`made-by`)
+gets that command as its kind's `via` instead. mdquill applies a kind's guard to the kinds that extend it too.
 
 The lookup policy, as lines of the scopes' configs that mdquill's walk reads (`lookup_lines`, run by `ws
 housekeeping`): `[lookup] root = true` in the instance's scope, so the walk from a document ends there, with
@@ -118,13 +118,22 @@ def guard_folder_kinds(context: Context, say: Callable[[str], None]) -> None:
     if not (context.home / '.ws' / 'config').is_file():
         return
     roles = Roles(context)
-    kinds = {roles.get(role, 'kind') for role in roles.names() if roles.get(role, 'shape') == 'folder'} - {''}
+    vias: dict[str, dict[str, str]] = {}
+    for role in roles.names():
+        kind, via = roles.get(role, 'kind'), roles.made_by(role)
+        if kind and (via or roles.get(role, 'shape') == 'folder'):
+            vias.setdefault(kind, {})[role] = via or VIA
     config = ConfigFile(context.home / MDQUILL_DIR / 'config')
-    for kind in sorted(kinds):
-        if config.get(f'kind.{kind}.via') == VIA:
+    for kind, by_role in sorted(vias.items()):
+        if len(set(by_role.values())) > 1:
+            said = ', '.join(f'{role} ({via})' for role, via in by_role.items())
+            say(f'note: the roles {said} share the kind {kind!r} but not its command: its guard is left as it is')
             continue
-        _set(config, f'kind.{kind}.via', VIA)
-        say(f'set {context.shown(config.path)}: [kind "{kind}"] via = {VIA}')
+        via = next(iter(by_role.values()))
+        if config.get(f'kind.{kind}.via') == via:
+            continue
+        _set(config, f'kind.{kind}.via', via)
+        say(f'set {context.shown(config.path)}: [kind "{kind}"] via = {via}')
 
 
 def lookup_wanted(context: Context, workspace: Workspace) -> dict[str, str | None]:
