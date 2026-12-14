@@ -4,7 +4,8 @@ A role (`[role "plan"]` in a `.ws/config`) says where a document goes and how it
 `~/ws/.ws/config` holds the roles and the lookup policy (`lookup.scope`, `lookup.order`); a workspace may add roles
 or replace a role's keys, unless the role is `final`, and an isolated workspace reads nothing of the instance.
 A role's template is the folder `templates/<role>/` of the workspace, of the instance or of the built-ins
-(`~/.local/share/ws/templates`), in the order the policy gives.
+(`~/.local/share/ws/templates`), in the order the policy gives. A role whose `made-by` names a command (`ws task new`)
+has its documents made by that command only: it needs no template, and `ws document write` refuses it.
 """
 from __future__ import annotations
 
@@ -76,6 +77,10 @@ class Roles:
         if outer and self._instance_first(role):
             return outer
         return inner or outer or ''
+
+    def made_by(self, role: str) -> str:
+        """The command that makes the role's documents (`made-by`), or '' when `ws document write` does."""
+        return self.get(role, 'made-by').strip()
 
     def template_dirs(self, role: str) -> list[Path]:
         """The folders a role's template may be in, in the order they are tried."""

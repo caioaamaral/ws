@@ -144,6 +144,10 @@ git config -f "$i/config" role.issue.kind issue
 git config -f "$i/config" role.plan.path 'plans/<package>/<name>/'
 git config -f "$i/config" role.plan.kind plan
 git config -f "$i/config" role.plan.shape folder
+git config -f "$i/config" role.task.path 'tasks/<package>/<name>/'
+git config -f "$i/config" role.task.kind task
+git config -f "$i/config" role.task.shape folder
+git config -f "$i/config" role.task.made-by 'ws task new'
 mkdir -p "$home/ws/templates/report" "$home/ws/templates/plan"
 printf '# {{name}}\n\n- [The report](report-{{name}}.trailer.md)\n' >"$home/ws/templates/report/README.md"
 printf -- '---\nkind: report\n---\n\n# {{name}}\n' >"$home/ws/templates/report/report-{{name}}.trailer.md"
@@ -153,13 +157,20 @@ for kind in report check issue adr plan; do mkdir -p "$i/mdquill/kinds/$kind"; d
 printf 'kind: check\nextends: report\n' >"$i/mdquill/kinds/check/kind.yaml"
 write() { run $with env WS_TARGET="$w" "${document[@]}" write "$@"; }
 
-# The setup guards the folder roles' kinds in the instance's scope (mdquill extends a guard to the variants), and
-# leaves the others open.
+# The setup guards the folder roles' kinds in the instance's scope (mdquill extends a guard to the variants), a
+# made-by role's kind with its command, and leaves the others open.
 run $with "${document[@]}" --setup >/dev/null
 via() { git config -f "$i/mdquill/config" "kind.$1.via"; }
-[[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && -z $(via check) &&
-  -z $(via issue) && -z $(via adr) ]] || fail "the setup guards plan and report only: $(cat "$i/mdquill/config" 2>&1)"
+[[ $(via plan) == 'ws document write' && $(via report) == 'ws document write' && $(via task) == 'ws task new' &&
+  -z $(via check) && -z $(via issue) && -z $(via adr) ]] ||
+  fail "the setup guards plan, report and task only: $(cat "$i/mdquill/config" 2>&1)"
 [[ -z $(run $with "${document[@]}" --setup) ]] || fail 'the guards a second time change nothing'
+git config -f "$i/config" role.draft.kind task
+git config -f "$i/config" role.draft.shape folder
+out=$(run $with "${document[@]}" --setup)
+[[ $out == *"share the kind 'task' but not its command"* && $(via task) == 'ws task new' ]] ||
+  fail "two roles of one kind with different commands: a note, the guard left: $out"
+git config -f "$i/config" --remove-section role.draft
 
 out=$(write report reach --package arm --kind check)
 r=$w/experiments/arm/reach
@@ -173,6 +184,12 @@ write report reach --package arm >/dev/null 2>&1 && fail 'write: an existing doc
 write report reach3 >/dev/null 2>&1 && fail 'write: <package> without --package is refused'
 out=$(write plan arm2 --package arm 2>&1) && fail 'write: a kind mdquill lacks is refused'
 [[ $out == *"no kind 'worklist'"* && ! -e $w/plans/arm/arm2 ]] || fail "write names the missing kind and makes nothing: $out"
+out=$(write task t1 --package arm 2>&1) && fail 'write: a made-by role is refused'
+[[ $out == *'made by `ws task new`'* && ! -e $w/tasks ]] || fail "write names the command of a made-by role: $out"
+out=$(run $with env WS_TARGET="$w" "${document[@]}" roles task 2>&1) && fail 'roles <role>: a made-by role exits 1'
+[[ $out == *'made by: ws task new'* ]] || fail "roles <role> shows made-by: $out"
+[[ $(run $with env WS_TARGET="$w" "${document[@]}" roles 2>&1) =~ task\ +task\ +made-by ]] ||
+  fail 'roles lists a made-by role as made-by'
 write issue slow-grip --package arm >/dev/null && write issue loose-grip --package arm >/dev/null
 [[ -f $w/issues/arm/0001-slow-grip.md && -f $w/issues/arm/0002-loose-grip.md ]] ||
   fail "write: issues numbered in turn: $(ls "$w/issues/arm" 2>&1)"
@@ -191,5 +208,5 @@ run $with "${document[@]}" mv "$w/issues/arm/0002-loose-grip.md" "$w/archived/is
   write issue worn-grip --package arm >/dev/null && [[ -f $w/issues/arm/0003-worn-grip.md ]] ||
   fail "write: a number archived from the folder is not given again: $(ls "$w/issues/arm" 2>&1)"
 
-((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds), the table checked"
+((status)) || echo "   mv, lint through mdtrailer cat, the setup and its guards, write (roles, templates, kinds, made-by), the table checked"
 exit $status

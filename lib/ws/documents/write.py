@@ -119,6 +119,10 @@ def plan(context: Context, workspace: Workspace, role: str, name: str, kind: str
     if role not in names:
         raise DocumentError(f'no role {role!r} (the roles here: {", ".join(names) or "none"}; they are set in '
                             '.ws/config)')
+    made_by = roles.made_by(role)
+    if made_by:
+        raise DocumentError(f'role {role!r}: its documents are made by `{made_by}` (role.{role}.made-by), not by '
+                            'ws document write')
     pattern, role_kind = roles.get(role, 'path'), roles.get(role, 'kind')
     shape, track = roles.get(role, 'shape') or 'file', roles.get(role, 'track') == 'true'
     if not pattern or not role_kind:

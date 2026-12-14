@@ -275,6 +275,11 @@ otherwise:
     shape = folder          ; folder (from the template plan/) or file
     track = true            ; a trackable file, <name>.trailer.md
     final = false           ; true: a workspace may add keys to the role, not replace it
+[role "task"]
+    path = tasks/<package>/<name>/
+    kind = task
+    shape = folder
+    made-by = ws task new   ; a command makes its documents: no template, and ws document write refuses the role
 ```
 
 A workspace may add roles, or replace a role's keys, in its own `.ws/config`. A workspace with
@@ -337,11 +342,14 @@ ws document write issue slow-grip --package arm            # issues/arm/0003-slo
   `<workspace>/.ws/mdquill/` and `~/ws/.ws/mdquill/` by walking up from the document. `ws housekeeping` writes the
   lookup policy into those scopes' configs: `[lookup] root = true` in the instance's, with `order = outer-first`
   when `lookup.order = instance-first`, and `root = true` in an isolated workspace's (ADR 0002, D3).
+- **Made by a command:** a role with `made-by` (the `task` role above) is refused, and the command named: a task is
+  written by `ws task new` alone, and a copied template would make a folder `ws task` does not know.
 - **In front of mdquill:** `ws` runs `mdquill write` with `MDQUILL_VIA=ws document write`. `ws bootstrap` writes
   `[kind "<kind>"] via = ws document write` into `~/ws/.ws/mdquill/config` for the kinds of the folder roles (a
   plan, a report), so `mdquill write report` alone refuses and names `ws document write`: started that way, the
   document would miss its folder, its template's other files and `mdtrack init`. mdquill applies the guard to the
-  kinds that extend one too (a `check` report). The other kinds (an ADR, a package's README) stay open.
+  kinds that extend one too (a `check` report). A `made-by` role's kind gets its command as `via` instead. The
+  other kinds (an ADR, a package's README) stay open.
 
 Documents link to each other across the workspaces, so moving one by hand breaks every link to it. `ws document mv`
 moves it and fixes them:

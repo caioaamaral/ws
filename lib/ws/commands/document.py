@@ -12,7 +12,8 @@ kind replaced by --kind, which must extend it; the others are copied, {{name}} f
 (<name>.trailer.md in the template, or a trackable file role) gets `mdtrack init`. Each file mdquill writes gets its
 row in the workspace's table of documents (<workspace>/.ws/mdquill/documents.tsv). Every kind is checked before
 anything is made. mdquill's guidelines for the kinds written are printed at the end. A kind no scope defines, or one
-turned off (mdquill kinds <kind> off), is refused.
+turned off (mdquill kinds <kind> off), is refused. A role whose documents a command makes (role.<role>.made-by,
+such as `ws task new`) is refused too, and the command named.
 
 
 mv moves a document (a file or a folder) and rewrites every link to it in the markdown of every workspace and of
@@ -28,9 +29,10 @@ mdquill installed, the rows are left as they are. Not searched: the packages (<w
 to workspace documents, and the scratchpads.
 
 roles lists the roles of the active workspace, each with its kind and whether a document can be written from it:
-on, off (the kind turned off in a scope) or missing (no scope defines it). With <role>, it prints that role's
-fields (kind, path, shape, template, trackable, the index its documents are listed in) and exits 1, with the one
-line saying why, when the role has no kind to write from: a role's skill runs it first and stops there.
+on, off (the kind turned off in a scope), missing (no scope defines it) or made-by (a command makes its documents).
+With <role>, it prints that role's fields (kind, path, shape, template, trackable, made by, the index its documents
+are listed in) and exits 1, with the one line saying why, when no document can be written from it: a role's skill
+runs it first and stops there.
 
 -n, --dry-run: print what would change, change nothing.
 """
@@ -111,6 +113,8 @@ def roles(context: Context, args: list[str]) -> int:
         state = kinds.role_state(context, workspace, args[0], mdquill)
         rows = [('role', state.role), ('kind', f'{state.kind or "-"} ({state.state})'), ('path', state.path),
                 ('shape', state.shape), ('trackable', 'yes' if state.track else 'no')]
+        if state.made_by:
+            rows.append(('made by', state.made_by))
         if state.template is not None:
             rows.append(('template', context.shown(state.template)))
         if state.index is not None:

@@ -17,7 +17,9 @@
 #   ws_scope_root <dir>        the workspace whose roles and templates apply to a document going in <dir>, by
 #                              lookup.scope: the one holding <dir>, or the session's (ws_resolve); fails when none
 #   ws_roles [<ws>]            the role names, of the instance and of workspace <ws>, one per line
-#   ws_role_get <role> <key> [<ws>]  a key of a role: the workspace's or the instance's, by lookup.order and final
+#   ws_role_get <role> <key> [<ws>]  a key of a role: the workspace's or the instance's, by lookup.order and final;
+#                              the keys: path, kind, shape (file|folder), track, final, made-by (the command that
+#                              makes the role's documents, such as `ws task new`: no template, no ws document write)
 #   ws_template_dirs <role> [<ws>]   the template folders of a role, the one that wins first: <ws>/templates/<role>,
 #                              $WS_HOME/templates/<role> (by lookup.order and final), then the built-in
 #   ws_template <role> [<ws>]  the first of those folders that exists; fails when none

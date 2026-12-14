@@ -89,11 +89,11 @@ class RoleState:
     """A role as its skill needs it: its fields, the kind it writes from and whether a document can be written from
     it, and the index a document of the role is listed in (the README of the role's top folder, when there is one)."""
 
-    __slots__ = ('role', 'kind', 'path', 'shape', 'track', 'template', 'index', 'state', 'reason')
+    __slots__ = ('role', 'kind', 'path', 'shape', 'track', 'made_by', 'template', 'index', 'state', 'reason')
 
-    def __init__(self, role, kind, path, shape, track, template, index, state, reason):
+    def __init__(self, role, kind, path, shape, track, made_by, template, index, state, reason):
         self.role, self.kind, self.path, self.shape, self.track = role, kind, path, shape, track
-        self.template, self.index, self.state, self.reason = template, index, state, reason
+        self.made_by, self.template, self.index, self.state, self.reason = made_by, template, index, state, reason
 
     @property
     def usable(self) -> bool:
@@ -117,16 +117,20 @@ def role_state(context: Context, workspace: Workspace, role: str, mdquill: Mdqui
                             '.ws/config)')
     kind, path = roles.get(role, 'kind'), roles.get(role, 'path')
     shape, track = roles.get(role, 'shape') or 'file', roles.get(role, 'track') == 'true'
-    template = roles.template(role) if shape == 'folder' else None
+    made_by = roles.made_by(role)
+    template = roles.template(role) if shape == 'folder' and not made_by else None
     top = path.split('/', 1)[0]
     index = workspace.root / top / 'README.md' if '/' in path and '<' not in top else None
     index = index if index is not None and index.is_file() else None
 
     def result(state: str, reason: str = '') -> RoleState:
-        return RoleState(role, kind, path, shape, track, template, index, state, reason)
+        return RoleState(role, kind, path, shape, track, made_by, template, index, state, reason)
 
     if not kind:
         return result('missing', f'the role {role!r} names no kind (role.{role}.kind in .ws/config)')
+    if made_by:
+        return result('made-by', f'the documents of the role {role!r} are made by `{made_by}`, not by ws document '
+                                 'write')
     if shape == 'folder' and template is None:
         return result('missing', f'the role {role!r} is a folder, and no template {role}/ is found')
     if not looked_for(context):

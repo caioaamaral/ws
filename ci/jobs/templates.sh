@@ -2,8 +2,9 @@
 # The roles and the templates: `ws bootstrap` installs the built-ins into the data folder (once, then "ok"), never reads
 # them from the package; the lookup of common.sh (ws_roles, ws_role_get, ws_template_dirs, ws_template,
 # ws_containing, ws_scope_root) follows lookup.scope, lookup.order, a role's final and workspace.isolated; `ws workspace new`
-# takes the instance's workspace/ over the built-in. Then the real instance's roles, when it has a .ws/config: each
-# has a path and a kind, a shape (file or folder), a boolean track and final, and a folder role a template.
+# takes the instance's workspace/ over the built-in. Then the instance's roles (check_roles, tried first on a sandbox
+# instance, then run on the real one when it has a .ws/config): each has a path and a kind, a shape (file or folder),
+# a boolean track and final, and a folder role a template, unless its made-by names the command that makes its documents.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 status=0
@@ -46,6 +47,24 @@ wsc workspace.name w; wsc workspace.kind packages
 wsc role.plan.kind wplan; wsc role.report.kind wreport; wsc role.report.track false; wsc role.note.path 'notes/<name>.md'
 lookup() { bash -c '. "$WS_TOOL/lib/ws/common.sh"; "$@"' lookup "$@"; }
 
+# check_roles <label>: the roles of the instance $WS_HOME, as the real instance's are checked; prints its failures
+check_roles() {
+  local label=$1 config=$WS_HOME/.ws/config role key
+  for role in $(lookup ws_roles); do
+    get() { git config -f "$config" "role.$role.$1"; }
+    [[ -n $(get path) && -n $(get kind) ]] || echo "$label role $role: no path or no kind"
+    case $(get shape) in file|folder) ;; *) echo "$label role $role: shape must be file or folder" ;; esac
+    for key in track final; do
+      case $(get $key) in ''|true|false) ;; *) echo "$label role $role: $key must be true or false" ;; esac
+    done
+    if git config -f "$config" "role.$role.made-by" >/dev/null; then
+      [[ -n $(get made-by | tr -d '[:space:]') ]] || echo "$label role $role: made-by names no command"
+    elif [[ $(get shape) == folder ]] && ! lookup ws_template "$role" >/dev/null; then
+      echo "$label role $role: no template"
+    fi
+  done
+}
+
 [[ $(lookup ws_roles "$w" | sort | paste -sd,) == note,plan,report ]] || fail "ws_roles: $(lookup ws_roles "$w" | paste -sd,)"
 [[ $(lookup ws_roles | sort | paste -sd,) == plan,report ]] || fail 'ws_roles without a workspace: the instance only'
 [[ $(lookup ws_lookup scope) == document && $(lookup ws_lookup order) == inner-first ]] || fail 'lookup defaults'
@@ -81,6 +100,23 @@ wsc workspace.isolated true
 [[ $(lookup ws_template_dirs report "$w" | paste -sd' ') == "$w/templates/report $WS_DATA/templates/report" ]] ||
   fail 'isolated: the instance templates looked at'
 
+# --- check_roles, on a sandbox instance: made-by stands for the template -----------------------------------------
+(
+  export WS_HOME=$sandbox/roles WS_DATA=$sandbox/roles-data
+  mkdir -p "$WS_HOME/.ws" "$WS_HOME/templates/plan"
+  rc() { git config -f "$WS_HOME/.ws/config" "$@"; }
+  rc role.plan.path 'plans/<name>/'; rc role.plan.kind plan; rc role.plan.shape folder
+  rc role.task.path 'tasks/<package>/<name>/'; rc role.task.kind task; rc role.task.shape folder
+  rc role.task.made-by 'ws task new'
+  [[ $(lookup ws_role_get task made-by) == 'ws task new' ]] || echo 'ws_role_get: made-by not read'
+  out=$(check_roles sandbox); [[ -z $out ]] || echo "made-by: a folder role with no template refused ($out)"
+  rc role.note.path 'notes/<name>/'; rc role.note.kind note; rc role.note.shape folder
+  [[ $(check_roles sandbox) == 'sandbox role note: no template' ]] || echo 'a folder role with no template and no made-by passes'
+  rc --unset-all role.note.path; rc --unset-all role.note.kind; rc --unset-all role.note.shape
+  rc role.task.made-by ' '
+  [[ $(check_roles sandbox) == 'sandbox role task: made-by names no command' ]] || echo 'an empty made-by passes'
+) | while read -r line; do echo "   FAIL: $line"; done | grep . && status=1
+
 # --- ws workspace new takes the instance's workspace/ over the built-in ----------------------------------------------------
 out=$("$ws" workspace new n1 --kind packages --path "$sandbox/n1" --no-plugins 2>&1) || fail "ws workspace new (built-in): $out"
 [[ -f $sandbox/n1/CLAUDE.md ]] || fail 'ws workspace new: the built-in template'
@@ -100,15 +136,8 @@ if [[ -f $config ]]; then
   export WS_HOME=$real_home
   unset WS_DATA
   roles=$(lookup ws_roles)
-  for role in $roles; do
-    get() { git config -f "$config" "role.$role.$1"; }
-    [[ -n $(get path) && -n $(get kind) ]] || fail "instance role $role: no path or no kind"
-    case $(get shape) in file|folder) ;; *) fail "instance role $role: shape must be file or folder" ;; esac
-    for key in track final; do
-      case $(get $key) in ''|true|false) ;; *) fail "instance role $role: $key must be true or false" ;; esac
-    done
-    [[ $(get shape) == folder ]] && ! lookup ws_template "$role" >/dev/null && fail "instance role $role: no template"
-  done
+  out=$(check_roles instance)
+  [[ -z $out ]] || { echo "$out" | sed 's/^/   FAIL: /'; status=1; }
   for key in scope order; do
     value=$(git config -f "$config" "lookup.$key")
     case $key:${value:-unset} in scope:document|scope:session|order:inner-first|order:instance-first|*:unset) ;;
