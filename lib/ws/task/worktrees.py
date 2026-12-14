@@ -5,26 +5,29 @@ A review worktree is `scratchpads/<package>/wt-review-<task name>-s<N>-<short he
 `<package>` the task's. It is scratch: `ws task review add` removes the one of the subtask and head it records, and
 `ws task review prepare --clean <task>` every one of the task. Its marker, `ws-review.json` in the worktree's own git
 folder (`git rev-parse --git-dir`, never in the worktree itself, which stays clean), says what it was made for and the
-test command to run there; the reviewer's hook (`plugins/ws/hooks/reviewer-bash.py`) reads it to know a prepared
-worktree and its command.
+test command to run there, if any.
 
-The test command, as the reviewer runs it (`cd <cwd> && <command>`):
+The reviewer works out how a package is built and tested from the package itself (its CI workflow, its README), and
+runs those commands with `ws task review run`: in a sandbox (`bwrap`) where the whole machine is read-only but the
+worktree, its git folder and a scratch HOME and /tmp, so a package of any kind can be built and tested there and
+nothing else changes. The reviewer's hook (`plugins/ws/hooks/reviewer-bash.py`) allows `ws task review run` and knows
+no package kind.
+
+The test command `prepare` suggests, as the reviewer runs it (`run`):
 
   - the subtask's `test`, which its fork's stop hook runs from the workspace root: with the repository's path in it
     (relative to the workspace, or absolute) replaced by the worktree's, run from the workspace root; a command that
     does not name the repository runs in the worktree;
-  - else the package's `test` in the workspace's manifest (`.ws/manifest`, `[package "<name>"] test = <command>`,
-    the package the one whose `path` is the repository), run in the worktree: the workspace says how its packages are
-    built and tested, whatever their kind (an extension's build before its window tests, a private display);
   - else what the stop hook runs: `ws ci` with the jobs the workspace's own ci/triggers names for the subtask's paths,
     from the workspace root (it tests the workspace's checkout, not the worktree: `source` says `ci-triggers`);
-  - else none.
+  - else none: the reviewer reads the package for its commands.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -94,24 +97,6 @@ def rewrite(command: str, repo_texts: list[str], path: Path) -> str:
     return command
 
 
-def manifest_test(root: Path, repo: Path) -> str | None:
-    """The `test` of the manifest's package whose `path` is the repository, else None."""
-    manifest = root / '.ws' / 'manifest'
-    if not manifest.is_file():
-        return None
-    found = subprocess.run(['git', 'config', '-f', str(manifest), '--get-regexp', r'^package\..*\.(path|test)$'],
-                           capture_output=True, text=True).stdout
-    paths, tests = {}, {}
-    for line in found.splitlines():
-        key, _, value = line.partition(' ')
-        name, field = key[len('package.'):].rsplit('.', 1)
-        (paths if field == 'path' else tests)[name] = value.strip()
-    for name, rel in paths.items():
-        if tests.get(name) and (root / rel).resolve() == repo.resolve():
-            return tests[name]
-    return None
-
-
 def test_of(task: Task, fields: dict, repo: Path, path: Path) -> dict:
     """{command, cwd, source, declared} of a review worktree (the module's doc says how it is chosen)."""
     root = task.place.root
@@ -127,9 +112,6 @@ def test_of(task: Task, fields: dict, repo: Path, path: Path) -> dict:
         if rewritten != declared:
             return {'command': rewritten, 'cwd': str(root), 'source': 'subtask', 'declared': declared}
         return {'command': declared, 'cwd': str(path), 'source': 'subtask', 'declared': declared}
-    manifest = manifest_test(root, repo)
-    if manifest:
-        return {'command': manifest, 'cwd': str(path), 'source': 'manifest', 'declared': manifest}
     hook = stop_hook()
     jobs = hook.trigger_jobs(root, views.as_list(fields.get('paths'))) if hook else []
     if jobs:
@@ -154,9 +136,14 @@ def parse(task: Task, diff_range: str) -> tuple[Path, str, str]:
 def obj_of(task: Task, sid: str, path: Path, marker: dict, reused: bool) -> dict:
     test = marker.get('test') or {}
     command, cwd = test.get('command'), test.get('cwd')
+    run = None
+    if command and test.get('source') == 'subtask':
+        run = f'cd {cwd} && ws task review run --worktree {path} {shlex.quote(command)}'
+    elif command:
+        run = f'cd {cwd} && {command}'
     return {'task': task.id, 'subtask': sid, 'path': str(path), 'repo': marker.get('repo'), 'base': marker.get('base'),
             'head': marker.get('head'), 'reused': reused, 'test': command, 'cwd': cwd, 'source': test.get('source'),
-            'run': f'cd {cwd} && {command}' if command else None}
+            'run': run}
 
 
 def prepare(task: Task, sid: str, diff_range: str):
@@ -186,10 +173,9 @@ def prepare(task: Task, sid: str, diff_range: str):
     admin = Path(git(path, 'rev-parse', '--absolute-git-dir'))
     (admin / MARKER).write_text(json.dumps(marker, indent=2) + '\n')
     obj = obj_of(task, sid, path, marker, reused)
-    line = str(path) + (f"\nrun: {obj['run']}" if obj['run'] else '\nno test command: the subtask has no test, the '
-                        "manifest none for this repository and ci/triggers no jobs; run the package's tests the "
-                        "hook allows, or say in the review that none ran (ws task subtask test, or the manifest's "
-                        '`test`, gives it one)')
+    line = str(path) + (f"\nrun: {obj['run']}" if obj['run'] else '\nno test command: the subtask has no test and ci/triggers no '
+                        "jobs; read how the package is built and tested (its CI workflow, its README) and run "
+                        f"each command with `cd {path} && ws task review run '<command>'`")
     return Result(line, obj)
 
 
@@ -241,3 +227,43 @@ def after_review(task: Task, sid: str, diff_range: str) -> list[str]:
             warnings.append(f'ws task review add: the review worktree {task.place.short(path)} is still there; '
                             f'remove it with: ws task review prepare --clean {task.id} {sid}')
     return warnings
+
+
+def of_path(path: Path) -> tuple[Path, Path] | None:
+    """(worktree, its git folder) of the review worktree a folder lies in, through links too; None outside one."""
+    here = path.resolve()
+    for top in [here, *here.parents]:
+        if top.name.startswith(PREFIX) and top.parent.parent.name == 'scratchpads' and marker_of(top) is not None:
+            text = (top / '.git').read_text()
+            admin = Path(text[len('gitdir:'):].strip())
+            return top, (admin if admin.is_absolute() else (top / admin).resolve())
+    return None
+
+
+def sandbox(top: Path, admin: Path, cwd: Path, command: list[str]) -> list[str]:
+    """The bwrap command line that runs `command` from `cwd` with the machine read-only but the worktree, its git
+    folder, a scratch HOME (in the git folder, so it goes with the worktree) and a private /tmp; no display, no
+    session bus; the network kept, for a package manager's install."""
+    home = admin / 'ws-review-home'
+    home.mkdir(exist_ok=True)
+    line = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
+            '--tmpfs', '/tmp', '--bind', str(top), str(top), '--bind', str(admin), str(admin),
+            '--setenv', 'HOME', str(home), '--setenv', 'TMPDIR', '/tmp']
+    for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'):
+        line += ['--unsetenv', name]
+    return line + ['--unshare-pid', '--die-with-parent', '--chdir', str(cwd), '--', *command]
+
+
+def run(command: list[str], cwd: Path, worktree: str | None = None) -> int:
+    """Runs a command in the sandbox of a review worktree (the one given, else the one `cwd` lies in): its exit code.
+    One word is a shell command line (`bash -c`), several a program and its arguments."""
+    found = of_path(Path(worktree)) if worktree else of_path(cwd)
+    if not found:
+        raise TaskError('ws task review run: not in a review worktree; run it from the folder ws task review prepare '
+                        'printed, or give --worktree <path>')
+    if not command:
+        raise TaskError('ws task review run: give the command to run')
+    if not shutil.which('bwrap'):
+        raise TaskError('ws task review run: bwrap is not installed (it keeps the run to the worktree)')
+    argv = ['bash', '-c', command[0]] if len(command) == 1 else command
+    return subprocess.run(sandbox(*found, cwd, argv)).returncode
