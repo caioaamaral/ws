@@ -6,7 +6,8 @@
 # that is not --side; the review page: an item's diff as hunks, a question to the explainer (a stub claude), the asks
 # kept from the task's forks, and a review comment turned from an ask reaching the lead; the reviewer's worktree at a
 # range's head, its test command, removed once the review is recorded; the criteria changed by the user and refused
-# to the lead, a subtask given to another fork, an item answered with changes listed with the lead until superseded. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
+# to the lead, a subtask given to another fork, an item answered with changes listed with the lead until superseded;
+# task.md, the subtasks and the items made trackable by a fake mdtrack, their trailer kept through every write. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -14,6 +15,13 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/home/.claude" "$sandbox/w/.claude" "$sandbox/bin" "$sandbox/state"
 cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
+# A fake mdtrack: init renames <name>.md to <name>.trailer.md and adds a trailer.
+cat >"$sandbox/bin/mdtrack" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == init ]] || exit 2
+new=${2%.md}.trailer.md; mv "$2" "$new"; printf '\n<!-- trailer v1\n# history\n## first version\n-->\n' >>"$new"
+EOF
+chmod +x "$sandbox/bin/mdtrack"
 mkdir -p "$sandbox/w/.ws" && git config -f "$sandbox/w/.ws/config" workspace.name robots-sim
 git config -f "$sandbox/w/.ws/config" claude.channel false
 # Every input ws resolves a workspace from points at the sandbox; never at a real workspace.
@@ -31,7 +39,7 @@ fork_id() { python3 -c 'import json,sys; print(next(i for i,f in json.load(open(
 
 # --- the task and its first gates
 mt new bridge --package renderer --goal 'Bring the lidar in' --accept 'points drawn' >/dev/null || fail 'new'
-[[ -f tasks/renderer/bridge/task.md ]] || fail 'new writes tasks/<package>/<name>/task.md'
+[[ -f tasks/renderer/bridge/task.trailer.md ]] || fail 'new writes tasks/<package>/<name>/task.trailer.md'
 mt new bridge --package renderer --goal 'again' >/dev/null 2>&1 && fail 'new refuses a task that exists'
 mt inbox add bridge --type gate --gate G0 --title 'the spec' >/dev/null || fail 'inbox add G0'
 out=$(mt inbox approve bridge i1 2>&1) || fail 'inbox approve G0'
@@ -53,7 +61,12 @@ grep -q 'WS_TASK\|fake claude' <<<"$out" || fail "fork starts claude ($out)"
 python3 "$ws" claude fork robots-sim view --task bridge --subtask s2 >/dev/null || fail 'fork --subtask s2'
 driver=$(fork_id robots-sim:driver)
 [[ $(python3 -c 'import json; f=json.load(open(".claude/sessions.json"))["forks"]; print([v["paths"] for v in f.values() if v["name"]=="robots-sim:driver"][0])') \
-  == "['src/driver/**', 'tasks/renderer/bridge/subtasks/s1.md']" ]] || fail "the subtask's paths are the fork's bounds"
+  == "['src/driver/**', 'tasks/renderer/bridge/subtasks/s1.trailer.md']" ]] || fail "the subtask's paths are the fork's bounds"
+trailers=$(grep -c '^<!-- trailer v1$' tasks/renderer/bridge/task.trailer.md tasks/renderer/bridge/subtasks/s1.trailer.md \
+  tasks/renderer/bridge/inbox/i4.trailer.md | grep -c ':1$')
+[[ $trailers == 3 ]] || fail 'task.md, a subtask and an item keep one trailer each through their writes'
+[[ $(mt show bridge --json | jq_ 'd["task"]["file"]') == "$PWD/tasks/renderer/bridge/task.trailer.md" ]] ||
+  fail "show gives the task's file"
 
 # --- a fork proposes, the user approves
 out=$(CLAUDE_CODE_SESSION_ID=$driver mt subtask propose bridge --title 'A point type' --why shared --json)

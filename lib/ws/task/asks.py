@@ -194,10 +194,10 @@ def context(task: Task, iid: str, item: dict, files: list[dict] | None, repo, co
                 parts.append('The hunk around it:\n\n```diff\n' + diff.hunk_text(hunk) + '\n```')
     else:
         parts.append('The question is on the whole change.')
-    parts.append(f'`task.md`:\n\n{task.file.read_text().strip()}')
+    parts.append(f'`task.md`:\n\n{store.split(task.file.read_text())[0].strip()}')
     refs = [str(r) for r in views.as_list(item.get('refs')) + views.as_list(item.get('blocks'))]
     for sid in dict.fromkeys(r for r in refs if re.fullmatch(r's\d+', r) and task.has(r)):
-        text = task.path(sid).read_text()
+        text = store.split(task.path(sid).read_text())[0]
         text = re.sub(r'^## Handoff notes[ \t]*\n.*?(?=^## |\Z)', '', text, flags=re.M | re.S).strip()
         parts.append(f'`subtasks/{sid}.md` (its handoff notes left out):\n\n{text}')
     folder = task.folder / 'contracts'

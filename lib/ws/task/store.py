@@ -3,6 +3,11 @@
 The task folder comes from the role `task` (`role.task.path` of the instance's or the workspace's .ws/config), with
 `tasks/<package>/<name>/` when no role says. A task is named `<package>/<name>`, or `<name>` alone when it is the only
 one of that name in the workspace.
+
+`task.md`, the subtasks and the inbox items are trackable files, `<name>.trailer.md`: `mdtrack init` makes each one
+(`track`), and their trailer, where MdNotes keeps the notes, is written by mdtrack, mdnotes and mdtrailer only. `read`
+leaves it out and `write` puts it back as it is on disk. A file named `<name>.md` (a task written before, or made
+without mdtrack installed) is read and written the same way, and stays plain.
 """
 from __future__ import annotations
 
@@ -10,6 +15,8 @@ import contextlib
 import fcntl
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from . import TaskError
@@ -40,6 +47,21 @@ REVIEW_FIELDS = ('kind', 'id', 'item', 'subtask', 'range', 'verdict', 'criteria'
 # The folder and file prefix of each numbered item.
 FOLDERS = {'s': 'subtasks', 'd': 'decisions', 'i': 'inbox', 'r': 'reviews'}
 NAME = re.compile(r'[a-z0-9][a-z0-9._-]*\Z')
+SUFFIX = '.trailer.md'
+TRAILER = re.compile(r'^<!-- trailer v1\r?$', re.M)   # the marker line, exactly (mdtrailer's format)
+TRAILER_END = re.compile(r'(?:\A|\n)-->\r?\n?\Z')   # the file's last line, exactly
+
+
+def named(folder: Path, stem: str) -> Path:
+    """The file `<stem>.trailer.md` of a folder, else `<stem>.md` (also when neither exists)."""
+    trackable = folder / f'{stem}{SUFFIX}'
+    return trackable if trackable.is_file() else folder / f'{stem}.md'
+
+
+def task_file(folder: Path) -> Path | None:
+    """A task folder's task.trailer.md or task.md, None when it has neither."""
+    found = named(folder, 'task')
+    return found if found.is_file() else None
 
 
 class Task:
@@ -54,20 +76,15 @@ class Task:
 
     @property
     def file(self) -> Path:
-        return self.folder / 'task.md'
+        return named(self.folder, 'task')
 
     def path(self, item_id: str) -> Path:
-        """The file of s<N>, d<N>, i<N> or r<N>."""
-        return self.folder / FOLDERS[item_id[0]] / f'{item_id}.md'
+        """The file of s<N>, d<N>, i<N> or r<N>: `<id>.trailer.md`, else `<id>.md`."""
+        return named(self.folder / FOLDERS[item_id[0]], item_id)
 
     def ids(self, prefix: str) -> list[str]:
         """The item ids of one kind, in their numbers' order."""
-        found = []
-        for path in (self.folder / FOLDERS[prefix]).glob(f'{prefix}*.md'):
-            match = re.fullmatch(rf'{prefix}(\d+)\.md', path.name)
-            if match:
-                found.append(int(match[1]))
-        return [f'{prefix}{n}' for n in sorted(found)]
+        return numbered(self.folder / FOLDERS[prefix], prefix)
 
     def asks_folder(self, item_id: str) -> Path:
         """Where the asks of an inbox item are: inbox/i<N>/asks/."""
@@ -100,9 +117,10 @@ def every(place: Place) -> list[Task]:
     shape = re.compile(re.escape(pattern).replace(re.escape('<package>'), '(?P<package>[^/]+)')
                        .replace(re.escape('<name>'), '(?P<name>[^/]+)') + r'\Z')
     found = []
-    for file in place.root.glob(pattern.replace('<package>', '*').replace('<name>', '*') + '/task.md'):
-        match = shape.match(str(file.parent.relative_to(place.root)))
-        if match:
+    for folder in place.root.glob(pattern.replace('<package>', '*').replace('<name>', '*')):
+        file = task_file(folder)
+        match = shape.match(str(folder.relative_to(place.root)))
+        if file and match:
             package = match.groupdict().get('package') or read(file)[0].get('package') or ''
             found.append(Task(place, package, match['name'], file.parent))
     return sorted(found, key=lambda t: t.id)
@@ -113,7 +131,7 @@ def find(place: Place, key: str) -> Task:
     if '/' in key:
         package, name = key.rsplit('/', 1)
         folder = folder_of(place, package, name)
-        if (folder / 'task.md').is_file():
+        if task_file(folder):
             return Task(place, package, name, folder)
         raise TaskError(f'ws task: no task {key} in {place.short(place.root)} (ws task list)')
     named = [t for t in every(place) if t.name == key]
@@ -143,16 +161,48 @@ def locked(folder: Path):
         os.close(fd)  # closing releases the lock
 
 
+def split(text: str) -> tuple[str, str]:
+    """(document, trailer) of a file's text: the trailer runs from its last line reading exactly `<!-- trailer v1` to
+    the end, provided the file's last line reads exactly `-->`; '' when it has none (a document quoting the marker
+    has none). The blank line before it belongs to neither."""
+    found = list(TRAILER.finditer(text))
+    if not found or not TRAILER_END.search(text):
+        return text, ''
+    start = found[-1].start()
+    return text[:start].rstrip('\n') + '\n', text[start:]
+
+
 def read(path: Path) -> tuple[dict, str]:
+    """(fields, body) of a file, its trailer left out."""
     try:
-        return frontmatter.read(Path(path).read_text())
+        return frontmatter.read(split(Path(path).read_text())[0])
     except FileNotFoundError:
         raise TaskError(f'ws task: {path} is gone')
 
 
 def write(path: Path, fields: dict, body: str, order) -> None:
-    """Writes a file whole, through a temporary file renamed over it."""
-    atomic_write(path, frontmatter.write(fields, body, order))
+    """Writes a file whole, through a temporary file renamed over it; the trailer the file has on disk follows the new
+    text byte for byte."""
+    text = frontmatter.write(fields, body, order)
+    trailer = split(path.read_text())[1] if path.is_file() else ''
+    if trailer:
+        text = text.rstrip('\n') + '\n\n' + trailer
+    atomic_write(path, text)
+
+
+def track(place: Place, path: Path) -> Path:
+    """Makes a new file trackable with `mdtrack init`, which renames it `<name>.trailer.md`: the path it has then. A
+    file already trackable, or mdtrack not installed, keeps its path."""
+    if path.name.endswith(SUFFIX):
+        return path
+    environ = dict(place.context.environ)
+    if not shutil.which('mdtrack', path=environ.get('PATH', '')):
+        return path
+    done = subprocess.run(['mdtrack', 'init', str(path)], capture_output=True, text=True, env=environ)
+    trackable = path.with_name(path.name[:-len('.md')] + SUFFIX)
+    if done.returncode or not trackable.is_file():
+        raise TaskError(f'ws task: mdtrack init {place.short(path)}: {done.stderr.strip() or done.stdout.strip()}')
+    return trackable
 
 
 def new_file(task: Task, prefix: str) -> tuple[str, Path]:
@@ -162,12 +212,13 @@ def new_file(task: Task, prefix: str) -> tuple[str, Path]:
 
 
 def numbered(folder: Path, prefix: str) -> list[str]:
-    """The ids `<prefix><N>` of the files `<prefix><N>.md` of a folder, in their numbers' order."""
-    found = []
+    """The ids `<prefix><N>` of the files `<prefix><N>.md` or `<prefix><N>.trailer.md` of a folder, in their numbers'
+    order."""
+    found = set()
     for path in folder.glob(f'{prefix}*.md') if folder.is_dir() else []:
-        match = re.fullmatch(rf'{prefix}(\d+)\.md', path.name)
+        match = re.fullmatch(rf'{prefix}(\d+)(?:\.trailer)?\.md', path.name)
         if match:
-            found.append(int(match[1]))
+            found.add(int(match[1]))
     return [f'{prefix}{n}' for n in sorted(found)]
 
 
@@ -178,6 +229,9 @@ def take(folder: Path, prefix: str) -> tuple[str, Path]:
     number = int(taken[-1][len(prefix):]) + 1 if taken else 1
     while True:
         path = folder / f'{prefix}{number}.md'
+        if (folder / f'{prefix}{number}{SUFFIX}').exists():
+            number += 1
+            continue
         try:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
             return f'{prefix}{number}', path

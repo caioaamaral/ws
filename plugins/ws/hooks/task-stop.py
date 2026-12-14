@@ -167,9 +167,16 @@ def decide(event, environ):
     root = Path(environ.get('CLAUDE_PROJECT_DIR') or event.get('cwd') or '.')
     if not task or not subtask or environ.get('WS_TASK_STOP') == 'off' or not (root / '.ws' / 'config').is_file():
         return None
-    path = task_folder(root, task, environ) / 'subtasks' / f'{subtask}.md'
+    folder = task_folder(root, task, environ) / 'subtasks'
+    path = folder / f'{subtask}.trailer.md'   # trackable (mdtrack), else plain
+    if not path.is_file():
+        path = folder / f'{subtask}.md'
     try:
-        fields, body = fields_and_body(path.read_text())
+        text = path.read_text()
+        trailer = list(re.finditer(r'^<!-- trailer v1\r?$', text, re.M))   # as mdtrailer finds it
+        if not re.search(r'\n-->\r?\n?\Z', text):
+            trailer = []
+        fields, body = fields_and_body(text[:trailer[-1].start()] if trailer else text)
     except OSError:
         return None
     if fields.get('status') == 'parked':

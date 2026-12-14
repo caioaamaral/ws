@@ -137,6 +137,7 @@ def task_object(task: Task, full: bool = False) -> dict:
         'package': task.package,
         'name': task.name,
         'path': str(task.folder),
+        'file': str(task.file),
         'goal': fields.get('goal') or '',
         'lead': fields.get('lead') or None,
         'status': fields.get('status') or 'spec',

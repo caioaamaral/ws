@@ -42,7 +42,7 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
     if not goal or not goal.strip() or '\n' in goal.strip():
         raise TaskError('ws task new: --goal is one line')
     folder = store.folder_of(place, package, name)
-    if (folder / 'task.md').exists():
+    if store.task_file(folder):
         raise TaskError(f'ws task new: the task {package}/{name} exists ({place.short(folder)})')
     clash = [t.id for t in store.every(place) if t.name == name]
     fields = {
@@ -55,11 +55,14 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
             '<!-- What this task does not do: the user\'s, before G0. -->\n')
     with store.locked(folder):
         try:
+            if store.task_file(folder):
+                raise FileExistsError
             with open(folder / 'task.md', 'x'):
                 pass
         except FileExistsError:
             raise TaskError(f'ws task new: the task {package}/{name} was made meanwhile')
         store.write(folder / 'task.md', fields, body, store.TASK_FIELDS)
+        store.track(place, folder / 'task.md')
     task = Task(place, package, name, folder)
     warnings = [f'ws task new: {", ".join(clash)} has the same name: give {task.id} in full'] if clash else []
     return Result(f'task {task.id}: {place.short(task.file)} (status spec; open G0 with: ws task inbox add {task.id} '
@@ -215,6 +218,7 @@ def propose(task: Task, title: str, why: str, parent: str | None, paths: list[st
                   'paths': list(paths or []), 'test': test, 'status': 'proposed', 'why': why.strip(), 'proposed_by': me,
                   'item': iid, 'created': now}
         store.write(spath, fields, f'# {sid}: {title.strip()}\n\n{SUBTASK_BODY}', store.SUBTASK_FIELDS)
+        spath = store.track(place, spath)
         item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': 'subtask-proposal', 'gate': None,
                 'title': title.strip(), 'from': me, 'blocks': [parent] if parent else [], 'refs': [sid],
                 'evidence': [], 'status': 'open', 'note': '', 'created': now, 'answered': None, 'supersedes': None}
@@ -222,6 +226,7 @@ def propose(task: Task, title: str, why: str, parent: str | None, paths: list[st
         text = (f'A new subtask {sid}, "{title.strip()}"{f", under {parent}" if parent else ""}.\n\nWhy: {why.strip()}'
                 f'\n\nBounds: {where}.\n')
         store.write(ipath, item, text, store.ITEM_FIELDS)
+        store.track(place, ipath)
     obj = views.subtask_object(task, sid, *store.read(spath), None)
     return Result(f'subtask {sid} of {task.id}: proposed, decided by the inbox item {iid}', obj)
 
@@ -513,6 +518,7 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         if not diff_range:
             item.pop('range')
         store.write(path, item, (text or title).strip() + '\n', store.ITEM_FIELDS)
+        path = store.track(task.place, path)
         if supersedes:
             old['superseded_by'] = iid
             store.write(task.path(supersedes), old, old_text, store.ITEM_FIELDS)

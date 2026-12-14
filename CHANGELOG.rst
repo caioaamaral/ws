@@ -95,6 +95,12 @@ Added
   item; a gate answered ``changes`` takes its next item only so. ``ws task inbox list`` lists the items answered
   ``changes`` that nothing supersedes yet after the open ones, "(with the lead)", with ``with_lead`` in their JSON
   and ``inbox_with_lead`` in a task's.
+- ``ws task`` writes ``task.md``, the subtasks and the inbox items as trackable files, ``<name>.trailer.md``, made by
+  ``mdtrack init`` when ``mdtrack`` is on ``PATH``, so MdNotes can take notes on them. Every ``ws task`` write keeps
+  the file's trailer byte for byte, and its reads leave the trailer out. Older tasks with plain ``.md`` files are read
+  and written as they are, and numbering counts both names. ``show --json`` gives the task's own file as
+  ``task.file``; ``path`` is unchanged. The task guard and the Stop hook take ``<name>.trailer.md`` as
+  ``<name>.md``, and the skill ``ws:lead`` answers a note with ``mdnotes reply``, never resolving it.
 
 Changed
 -------

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # task-stop.py in a sandbox workspace: a worker stops only with its handoff notes written and its tests passing; a
 # passing run is not repeated while the repository does not change; the escape after three blocks; the ci triggers
-# when the subtask has no test command; the lead, a parked subtask and a session without a task stop freely.
+# when the subtask has no test command; the lead, a parked subtask and a session without a task stop freely; a trackable subtask file is read the same.
 set -uo pipefail
 hook=$(cd "$(dirname "$0")" && pwd)/task-stop.py
 sandbox=$(mktemp -d)
@@ -74,6 +74,17 @@ stop pass WS_SUBTASK=
 out=$(echo '{"session_id": "x"}' | env -i PATH=/usr/bin:/bin CLAUDE_PROJECT_DIR="$w" "$hook")
 [[ -z $out ]] || { echo "FAIL: a session without a task ($out)"; failed=1; }
 [[ $(echo 'not json' | "$hook"; echo $?) == 0 ]] || { echo 'FAIL: bad input exits 0'; failed=1; }
+
+# a trackable subtask file (subtask propose makes s<N>.trailer.md through mdtrack): read the same, its trailer left out
+trailer=$'\n<!-- trailer v1\n# history\n## first version\n# notes\n## n1\ntext: some words\n-->\n'
+subtask '<!-- what is done -->' "$test_line"
+{ cat "$t/subtasks/s1.md"; printf '%s' "$trailer"; } >"$t/subtasks/s1.trailer.md" && rm "$t/subtasks/s1.md"
+stop block
+[[ $last == *'Handoff notes'* && $last == *'s1.trailer.md'* ]] || { echo "FAIL: trackable, names its notes ($last)"; failed=1; }
+rm "$t/subtasks/s1.trailer.md"
+subtask 'Done: the reader.'
+{ cat "$t/subtasks/s1.md"; printf '%s' "$trailer"; } >"$t/subtasks/s1.trailer.md" && rm "$t/subtasks/s1.md"
+stop pass
 
 [[ $failed == 0 ]] && echo 'task-stop.py: notes, tests, the cache, the escape, the triggers, who is checked'
 exit $failed

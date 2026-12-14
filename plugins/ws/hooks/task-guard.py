@@ -11,6 +11,8 @@ instead (exit 2, the reason on stderr):
     whose bounds name them, until G2 is approved; nobody task.md or reviews/;
   - nobody changes the front matter `ws task` writes (task.md, subtasks/, decisions/, inbox/, reviews/): the edit
     is applied to the file as it is, and its front matter compared;
+  - task.md, a subtask and an inbox item are named `<name>.md` or, trackable, `<name>.trailer.md`: both are the same
+    file to these rules;
   - outside the task folder, through Write, Edit and NotebookEdit, a file of the workspace outside the session's
     bounds (its `paths` in .claude/sessions.json); files outside the workspace are not the guard's.
 
@@ -32,7 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-OWNED = ('task.md', 'subtasks/', 'decisions/', 'inbox/', 'reviews/')   # front matter written by ws task only
+TASK_FILES = ('task.md', 'task.trailer.md')
+OWNED = TASK_FILES + ('subtasks/', 'decisions/', 'inbox/', 'reviews/')   # front matter written by ws task only
 SEPARATORS = {';', '&&', '||', '|', '&', '|&', '(', ')', ';;'}
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 WRITERS = {'tee', 'sed', 'perl', 'cp', 'mv', 'rm', 'touch', 'truncate', 'install', 'ln', 'dd'}
@@ -124,7 +127,7 @@ def front_matter(text):
 
 
 def g2_approved(folder):
-    text = front_matter(read(folder / 'task.md'))
+    text = front_matter(read(folder / 'task.trailer.md') or read(folder / 'task.md'))
     match = re.search(r'^gates:\s*(\{.*\})\s*$', text, re.M)
     try:
         return json.loads(match.group(1))['G2']['status'] == 'approved' if match else False
@@ -206,7 +209,7 @@ class Guard:
         own = f'subtasks/{self.subtask}.md'
         if ASKS.search(in_task) or re.fullmatch(r'inbox/i\d+', in_task):
             raise self.asks_refusal(rel)
-        if in_task == 'task.md':
+        if in_task in TASK_FILES:
             raise Refused(f"task.md is the user's: ws task new, ws task close and the answers to gate items write it "
                           f'(ws task inbox approve {self.task} i<N>)')
         if in_task.startswith('reviews/'):
@@ -221,7 +224,7 @@ class Guard:
         if self.assigned(in_task):
             return
         if self.subtask:
-            if in_task == own:
+            if in_task in (own, f'subtasks/{self.subtask}.trailer.md'):
                 return
             raise Refused(f'{self.role} writes only its own subtask file ({own}) in the task folder; '
                           f'{rel} is not yours. Tell the lead (ws claude request <lead> "<what>") or propose a subtask '
@@ -233,7 +236,7 @@ class Guard:
 
     def assigned(self, in_task):
         """A subtask file whose `fork` names this session: given to it by `ws task subtask assign`."""
-        return bool(self.name and re.fullmatch(r'subtasks/s\d+\.md', in_task)
+        return bool(self.name and re.fullmatch(r'subtasks/s\d+(?:\.trailer)?\.md', in_task)
                     and fork_of(self.folder / in_task) == self.name)
 
     def how(self, in_task):

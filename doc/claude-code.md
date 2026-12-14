@@ -295,6 +295,14 @@ Numbers are taken by creating the file with `O_EXCL`, so two forks proposing at 
 `ws task` is a temporary file renamed over the target, under the lock `.lock` of the task folder. The front matter
 holds lists and maps as one-line JSON, which `ws.lib.frontmatter` reads back.
 
+**Trackable files:** `task.md`, the subtasks and the inbox items are made trackable by
+[mdtrack](https://github.com/caioaamaral/mdtrack) (`mdtrack init`), so they are named `task.trailer.md`,
+`s<N>.trailer.md` and `i<N>.trailer.md`, and the user can take notes on their text with MdNotes. The notes and the
+history live in a trailer after the file's last line, which only mdtrack, mdnotes and mdtrailer write: `ws task`
+reads a file without it, and each write puts it back byte for byte. Without `mdtrack` installed, or in a task
+started before, the files stay plain `<name>.md`; `ws task` reads and writes both, and `mdtrack init <file>`
+converts one by hand. Every rule below holds for both names.
+
 **The gates:** G0 spec (`task.md` before any fork works on it), G1 decomposition (`plan.md` and the subtasks it
 proposes), G2 contracts (`contracts/`, frozen once approved), G3 integration (the result against every criterion,
 with the reviewer's report). A gate is `pending` (no item), `open` (an item waits), `approved`, or `changes` (a new
@@ -759,6 +767,7 @@ open items first, then by name:
   "package": "renderer",
   "name": "lidar-bridge",
   "path": "/home/me/ws/robots/robots-sim/tasks/renderer/lidar-bridge",
+  "file": "/home/me/ws/robots/robots-sim/tasks/renderer/lidar-bridge/task.trailer.md",
   "goal": "Bring the lidar into the renderer with under 5 ms added latency.",
   "lead": "robots-sim:lidar-lead",
   "status": "active",
@@ -776,6 +785,8 @@ open items first, then by name:
 }
 ```
 
+- `path`: the task's folder; `file`: its own file, `task.trailer.md` (or `task.md`). A subtask's and an item's
+  `path` is its file, whatever its name.
 - `status`: `spec`, `active`, `done` or `closed` (then also `closed`, the time, and `reason`). A gate's `status`:
   `pending`, `open`, `approved` or `changes`. `lead` is `null` until a fork is made the lead.
 - `next_gate`: the first gate not `approved`, or `null` once all are. With `--all`, `workspace` tells apart the
@@ -798,7 +809,7 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
       "status": "proposed", "why": "both sides share it",
       "proposed_by": "robots-sim:driver", "item": "i7",
       "created": "2026-12-07T16:51:00Z", "notes": "the Handoff notes section's text",
-      "path": ".../subtasks/s3.md",
+      "path": ".../subtasks/s3.trailer.md",
       "session": null
     }
   ],
@@ -839,7 +850,7 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
   "created": "2026-12-07T16:51:00Z", "answered": null, "supersedes": null,
   "superseded_by": null, "with_lead": false,
   "body": "what the item asks",
-  "path": ".../inbox/i7.md",
+  "path": ".../inbox/i7.trailer.md",
   "blocked_count": 1,
   "review": {"id": "r3", "verdict": "pass", "findings": [], "criteria": []},
   "diff": {"repo": "/home/me/ws/robots/robots-sim/src/driver", "range": "abc123..def456",
