@@ -437,6 +437,16 @@ task's lead (`lead` in `task.md`, refused while another lead is not done), bound
 lead), `list --json` shows them, and Claude Code starts with `WS_TASK` and `WS_SUBTASK` set; from inside a session the
 handoff written for the fork carries `task`, `subtask` and `lead`, and its start command the options.
 
+**Who holds a task's folder:** MdNotes offers a note to the running sessions whose bounds hold the noted file, so the
+task's folder must be in the bounds of the session that answers for the task. `ws task new`, run from a session, adds
+`tasks/<package>/<name>/**` to that session's bounds: the writer holds the folder while it writes the spec. `ws claude
+fork --task <task> --lead` hands it to the lead: when it writes the lead's handoff, and again when the lead starts, it
+drops each bound lying inside the folder from every fork that is not the task's own (its lead and its workers), and
+prints what it dropped from whom. A task written with `--no-lead` (skill `ws:task`) stays with its writer until a lead
+is forked. A bound wider than the folder (`**`, `tasks/**`), or one that is all a fork has, stays, because bounds have
+no exclusions: for a running session the fork prints `<name> still holds <folder> (...)` and the `ws claude scope
+--set-paths` that narrows it, to run from that session.
+
 **What a fork on a task gets:** at `SessionStart`, the peers hook writes `WS_TASK` and `WS_SUBTASK` into
 `$CLAUDE_ENV_FILE` for its shell commands, and adds `task.md`, its subtask file and the open items that concern it
 (its subtask in their `blocks` or `refs`, `all` in their `blocks`, or raised by it; the lead sees every open item,

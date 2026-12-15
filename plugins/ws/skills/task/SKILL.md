@@ -43,7 +43,9 @@ ws task new <name> --package <package> --goal "<goal>" \
 ```
 
 It prints the task's folder. `task.md` (or `task.trailer.md`) is the user's; you write it here as the user's hand,
-before any fork works on it.
+before any fork works on it. Run from a session, it also adds `tasks/<package>/<name>/**` to your bounds and prints
+`added ... until a lead takes the task`: the folder is yours until the lead's fork is offered (step 5), so a note the
+user leaves on the task in MdNotes reaches you meanwhile.
 
 ## 3. Fill what `ws task new` leaves out
 
@@ -74,6 +76,18 @@ ws claude fork <entrypoint> <name>-lead --task <package>/<name> --lead \
 
 The entrypoint is `<workspace>/<package>` when `ws claude list` shows it, else `<workspace>`. From inside a session
 the fork writes a handoff that the window offers; the user starts it.
+
+The fork also hands the task's folder to the lead, so a note on the task reaches the lead and the task's own forks,
+not you:
+
+- **At the offer:** it drops `tasks/<package>/<name>/**` from your bounds, and from every other fork that is not the
+  task's own, and prints `dropped ... from the bounds of <name>: <folder> is the lead's now`. It drops it again when
+  the lead starts, from a fork that took it meanwhile.
+- **With `--no-lead`:** the folder stays yours until someone forks a lead for the task with `--lead`.
+- **When it prints `<name> still holds <folder> (...)`:** a bound of the running session `<name>`, wider than the
+  folder (`**`, `tasks/**`) or the only one it has, holds the folder, and the fork leaves it, because bounds have no
+  exclusions. That session narrows its own bounds, with the `ws claude scope --set-paths` command the line gives; when
+  the line names you, run it here, with the bounds you still need and without the folder.
 
 ## 6. Tell the user
 
