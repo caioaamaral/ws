@@ -17,13 +17,18 @@ from .text import bold, dim, now_iso, style
 
 VERSION = 2
 
+_INTRO = ('Your brief: the VS Code window shows, under your terminal, where your goal stands and a form with the '
+          'questions still open on it. Keep it with `ws claude brief` (never edit its file); the goal is your '
+          '`ws claude scope --goal`.')
+_SET = ('- At the end of a turn that moved your goal (a step done, a decision taken, a point opened or closed): '
+        '`ws claude brief set --done "<one to three lines>" --next "<one line: what comes next, what waits for the '
+        'user>"`. A turn that changes nothing runs nothing.')
+_SIDE = '- A turn on a side question leaves done and next as they are: a side answer is never written into done.'
+
 NOTICE = '\n'.join([
-    'Your brief: the VS Code window shows, under your terminal, where your goal stands and a form with the questions '
-    'still open on it. Keep it with `ws claude brief` (never edit its file); the goal is your `ws claude scope --goal`.',
-    '- At the end of a turn that moved your goal (a step done, a decision taken, a point opened or closed): '
-    '`ws claude brief set --done "<one to three lines>" --next "<one line: what comes next, what waits for the user>"`. '
-    'A turn that changes nothing runs nothing.',
-    '- A turn on a side question leaves done and next as they are: a side answer is never written into done.',
+    _INTRO,
+    _SET,
+    _SIDE,
     '- Every question your reply asks the user goes in the brief, after your reply\'s last question: '
     '`ws claude brief ask "<text>" [--option "<label>[=<detail>]"]... [--recommend <label>] [--link <path>[:<line>]]`, '
     '`--side` for one off the goal; it prints its id. Ask there and end your turn; do not use Claude Code\'s own '
@@ -33,6 +38,20 @@ NOTICE = '\n'.join([
     '- The answers come as one prompt, `Answers to your brief of <time>:` then `<id>: <answer>` per line; your next '
     '`set` clears the questions answered.',
 ])
+
+# A fork on a task asks nothing in its brief (refuse_task_question): its notice leaves the questions out.
+TASK_NOTICE = '\n'.join([
+    _INTRO.replace(' and a form with the questions still open on it', ''),
+    _SET,
+    _SIDE,
+    "- No question goes in your brief: you work on a task (below), and the user is asked only through the task's "
+    'inbox.',
+])
+
+
+def notice(fork: dict | None) -> str:
+    """The brief's notice for a session: a fork on a task gets the one without questions."""
+    return TASK_NOTICE if fork and fork.get('task') else NOTICE
 
 
 def path_of(place: Place, name: str) -> Path:
@@ -207,8 +226,8 @@ def read_many(files: list[str]) -> str:
 def command(place: Place, registry: dict, args) -> str | None:
     """Runs a brief action but `read` (args from ws claude brief's parser); returns what it prints, if anything."""
     name, goal = session_of(place, registry, getattr(args, 'session', None))
-    if args.action == 'ask' and not args.side:
-        refuse_task_question(registry, name)
+    if args.action == 'ask':
+        refuse_task_question(place, registry, name)
     path = path_of(place, name)
     with FileLock(path):
         brief = load(path, name)
@@ -271,19 +290,32 @@ def command(place: Place, registry: dict, args) -> str | None:
         return f'brief of {name}: {sum(not q.get("answered") for q in brief["questions"])} question(s) open'
 
 
-def refuse_task_question(registry: dict, name: str) -> None:
-    """A fork with a task asks its questions in the task's inbox, not its brief (ADR 0003, D5): refuses one that is
-    not `--side`, with the commands to use instead."""
+def refuse_task_question(place: Place, registry: dict, name: str) -> None:
+    """The user is asked only through a task's inbox (ADR 0003, D5): refuses every question of a fork on a task,
+    `--side` included, with what its role runs instead: the lead `ws task inbox add`, a worker SendMessage to the
+    lead."""
     fork = next((f for f in registry['forks'].values() if f.get('name') == name and f.get('task')), None)
     if not fork:
         return
     task, subtask = fork['task'], fork.get('subtask') or ''
-    blocks = f' --blocks {subtask}' if subtask else ''
-    raise ClaudeError(
-        f'ws claude brief ask: {name} works on the task {task}, whose questions go to its inbox, not the brief. A '
-        f'question that blocks the task: ws task inbox add {task} --type <contract|decision-batch|gate> --title '
-        f'"<the question>"{blocks} --text "<what it asks>"; a smaller one is the lead\'s to answer (SendMessage to '
-        'the lead, ws task show ' + task + '); a question off the goal: ws claude brief ask --side "<text>".')
+    said = f"ws claude brief ask: {name} works on the task {task}, and the user is asked only through the task's inbox"
+    if subtask:
+        lead = lead_of(place, task)
+        to = f'SendMessage to {lead}' if lead else f"SendMessage to the lead's name, from ws task show {task}"
+        raise ClaudeError(f'{said}. A worker never asks the user: send the question to the lead ({to}), who answers it '
+                          'or puts it in the inbox.')
+    raise ClaudeError(f'{said}: ws task inbox add {task} --type <gate|contract|decision-batch|criterion> --title '
+                      f'"<the question>" --text "<what it asks>". A question outside a gate becomes a decision '
+                      f'(ws task decision add {task} ...) that goes in one decision-batch.')
+
+
+def lead_of(place: Place, task: str) -> str:
+    """The lead named in the task's task.md, '' when the task or its lead cannot be read."""
+    from ..task import TaskError, store
+    try:
+        return store.read(store.find(place, task).file)[0].get('lead') or ''
+    except (TaskError, OSError, ValueError):
+        return ''
 
 
 def answer(path: Path, brief: dict, given_json: str) -> str:

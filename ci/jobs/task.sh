@@ -97,13 +97,24 @@ shown=$(mt show bridge --json)
 
 # --- the start hook and the brief
 env_file=$sandbox/env
-echo "{\"session_id\": \"$driver\", \"hook_event_name\": \"SessionStart\"}" |
-  CLAUDE_ENV_FILE=$env_file python3 "$ws" claude peers --hook | grep -q 'You work on the task' || fail 'the start context'
+start=$(echo "{\"session_id\": \"$driver\", \"hook_event_name\": \"SessionStart\"}" |
+  CLAUDE_ENV_FILE=$env_file python3 "$ws" claude peers --hook)
+grep -q 'You work on the task' <<<"$start" || fail 'the start context'
+grep -q 'No question goes in your brief' <<<"$start" && ! grep -q 'recommend <label>' <<<"$start" \
+  || fail "a task fork's brief notice leaves the questions out"
 grep -qx 'export WS_TASK=renderer/bridge' "$env_file" && grep -qx 'export WS_SUBTASK=s1' "$env_file" \
   || fail "the start hook writes WS_TASK and WS_SUBTASK ($(cat "$env_file" 2>/dev/null))"
-CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Which type?' >/dev/null 2>&1 \
-  && fail 'a task fork asks a blocking question in the inbox, not its brief'
-CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Off topic?' --side >/dev/null || fail 'a side question'
+# The user is asked only through the task's inbox: no brief question from a task fork, --side included.
+for side in '' --side; do
+  out=$(CLAUDE_CODE_SESSION_ID=$driver python3 "$ws" claude brief ask 'Which type?' $side 2>&1) \
+    && fail "a worker asks no brief question ($side)"
+  grep -q 'send the question to the lead (SendMessage to robots-sim:lead)' <<<"$out" \
+    || fail "the worker's refusal names the lead ($out)"
+  out=$(CLAUDE_CODE_SESSION_ID=$lead python3 "$ws" claude brief ask 'Which type?' $side 2>&1) \
+    && fail "the lead asks no brief question ($side)"
+  grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion>' <<<"$out" \
+    || fail "the lead's refusal names the inbox command ($out)"
+done
 
 # --- the review page: a diff, an ask to the explainer (a stub: the real claude never runs here), a comment from it
 repo=src/driver
