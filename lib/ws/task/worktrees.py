@@ -10,7 +10,9 @@ test command to run there, if any.
 The reviewer works out how a package is built and tested from the package itself (its CI workflow, its README), and
 runs those commands with `ws task review run`: in a sandbox (`bwrap`) where the whole machine is read-only but the
 worktree, its git folder and a scratch HOME and /tmp, so a package of any kind can be built and tested there and
-nothing else changes. The reviewer's hook (`plugins/ws/hooks/reviewer-bash.py`) allows `ws task review run` and knows
+nothing else changes. The sandbox shows the worktree at the repository's own path too (its git folder moved to
+/tmp/ws-review-git, read-only but for the worktree's own), so a command that names the repository, a ci job among
+them, runs on the commit under review. The reviewer's hook (`plugins/ws/hooks/reviewer-bash.py`) allows `ws task review run` and knows
 no package kind.
 
 The test command `prepare` suggests, as the reviewer runs it (`run`):
@@ -19,7 +21,8 @@ The test command `prepare` suggests, as the reviewer runs it (`run`):
     (relative to the workspace, or absolute) replaced by the worktree's, run from the workspace root; a command that
     does not name the repository runs in the worktree;
   - else what the stop hook runs: `ws ci` with the jobs the workspace's own ci/triggers names for the subtask's paths,
-    from the workspace root (it tests the workspace's checkout, not the worktree: `source` says `ci-triggers`);
+    from the workspace root, in the sandbox: the jobs find the worktree at the repository's path (`source` says
+    `ci-triggers`). The sandbox is read-only: a job that writes into the workspace outside the worktree fails there;
   - else none: the reviewer reads the package for its commands.
 """
 from __future__ import annotations
@@ -137,7 +140,7 @@ def obj_of(task: Task, sid: str, path: Path, marker: dict, reused: bool) -> dict
     test = marker.get('test') or {}
     command, cwd = test.get('command'), test.get('cwd')
     run = None
-    if command and test.get('source') == 'subtask':
+    if command and test.get('source') in ('subtask', 'ci-triggers'):
         run = f'cd {cwd} && ws task review run --worktree {path} {shlex.quote(command)}'
     elif command:
         run = f'cd {cwd} && {command}'
@@ -240,15 +243,30 @@ def of_path(path: Path) -> tuple[Path, Path] | None:
     return None
 
 
+GIT_MOUNT = '/tmp/ws-review-git'
+
+
 def sandbox(top: Path, admin: Path, cwd: Path, command: list[str]) -> list[str]:
     """The bwrap command line that runs `command` from `cwd` with the machine read-only but the worktree, its git
-    folder, a scratch HOME (in the git folder, so it goes with the worktree) and a private /tmp; no display, no
-    session bus; the network kept, for a package manager's install."""
+    folder, a scratch HOME (in the git folder, so it goes with the worktree; ws's state and cache there too) and a
+    private /tmp; the worktree also at its repository's path (the module's doc); no display, no session bus; the
+    network kept, for a package manager's install."""
+    import os
     home = admin / 'ws-review-home'
     home.mkdir(exist_ok=True)
+    repo = Path((marker_of(top) or {}).get('repo') or '')
+    hook = stop_hook() if repo.name and (repo / '.git').is_dir() else None
     line = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
-            '--tmpfs', '/tmp', '--bind', str(top), str(top), '--bind', str(admin), str(admin),
-            '--setenv', 'HOME', str(home), '--setenv', 'TMPDIR', '/tmp']
+            '--tmpfs', '/tmp', '--ro-bind', str(top.parent.parent.parent), str(top.parent.parent.parent),
+            '--bind', str(top), str(top)]   # the workspace (scratchpads/<package>/<worktree>'s), even under /tmp
+    if hook:
+        line += hook.overlay(repo, top, GIT_MOUNT, admin / 'ws-review-dotgit', admin_rw=True)
+        home = Path(GIT_MOUNT) / 'worktrees' / admin.name / home.name
+    else:
+        line += ['--bind', str(admin), str(admin)]
+    line += ['--setenv', 'HOME', str(home), '--setenv', 'TMPDIR', '/tmp',
+             '--setenv', 'XDG_STATE_HOME', f'{home}/.local/state', '--setenv', 'XDG_CACHE_HOME', f'{home}/.cache',
+             '--setenv', 'WS_HOME', os.environ.get('WS_HOME') or str(Path.home() / 'ws')]
     for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'):
         line += ['--unsetenv', name]
     return line + ['--unshare-pid', '--die-with-parent', '--chdir', str(cwd), '--', *command]
