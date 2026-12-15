@@ -451,6 +451,9 @@ question its reply ends on ([the stop hook](#the-lead-the-reviewer-and-the-hooks
 
 #### The lead, the reviewer and the hooks
 
+**A new task** comes from the skill `ws:task <goal>`: it picks the package and the name, writes the goal and
+the criteria with `ws task new`, fills "Out of scope", opens the G0 item and offers the lead's fork.
+
 **The lead** is the skill `ws:lead <task>`, run in the fork started with `--lead`: a top-level session, because it
 forks the workers and a subagent cannot. On start it reads `task.md`, `plan.md`, `subtasks/` and `inbox/`. It alone
 writes `plan.md` and the text of `decisions/`, and never `task.md` or a contract. It proposes the subtasks and opens
@@ -677,7 +680,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; `ws:route`, which picks the session to resume or the entrypoint to fork for a piece of work and only answers, as a JSON route; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:task`, a new task from a one-line goal; `ws:lead`, a task's lead; `ws:route`, which picks the session to resume or the entrypoint to fork for a piece of work and only answers, as a JSON route; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 | `ws-inbox` | none: the ws inbox as a channel | the user, opt-in ([The inbox without its question](#the-inbox-without-its-question)) |
 
