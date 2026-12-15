@@ -57,8 +57,7 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
         try:
             if store.task_file(folder):
                 raise FileExistsError
-            with open(folder / 'task.md', 'x'):
-                pass
+            store.create(folder / 'task.md')
         except FileExistsError:
             raise TaskError(f'ws task new: the task {package}/{name} was made meanwhile')
         store.write(folder / 'task.md', fields, body, store.TASK_FIELDS)

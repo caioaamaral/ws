@@ -163,6 +163,10 @@ Fixed
   yet running (between ``ws claude fork`` and Claude Code's first file) can lose its subtask the same way; a handoff
   not started holds nothing, as before, and starting it once another fork has the subtask is refused, naming that
   fork.
+- ``ws task``: a write of a trackable task file recorded no mdtrack round, so ``mdtrack check`` listed it as changed
+  by hand; each command now records one round per file it changed, ``ws task <command>``. A note mdnotes wrote while
+  a command rewrote the file was lost; the write now starts again when the file changed meanwhile. A failed
+  ``mdtrack init`` left the files the command had made (a plain subtask, an empty item); they are now removed.
 - ``ws bootstrap <url>`` left its staging folder ``~/ws/.bootstrap.XXXXXX`` behind when the clone failed or the
   clone could not be placed; it is now removed whatever happened. Those an earlier run left stay: remove them by
   hand.

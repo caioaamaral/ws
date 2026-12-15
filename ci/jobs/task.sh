@@ -16,9 +16,10 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 mkdir -p "$sandbox/home/.claude" "$sandbox/w/.claude" "$sandbox/bin" "$sandbox/state"
 cp "$CI_DIR/lib/fake-claude" "$sandbox/bin/claude"
-# A fake mdtrack: init renames <name>.md to <name>.trailer.md and adds a trailer.
+# A fake mdtrack: init renames <name>.md to <name>.trailer.md and adds a trailer; commit records nothing.
 cat >"$sandbox/bin/mdtrack" <<'EOF'
 #!/usr/bin/env bash
+[[ $1 == commit ]] && exit 0
 [[ $1 == init ]] || exit 2
 new=${2%.md}.trailer.md; mv "$2" "$new"; printf '\n<!-- trailer v1\n# history\n## first version\n-->\n' >>"$new"
 EOF
