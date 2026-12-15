@@ -233,3 +233,95 @@ def describe_title_words():
         assert session.title_words('x' * 40) == 'x' * 30
         assert session.title_words('exactly thirty characters long') == 'exactly-thirty-characters-long'
         assert session.title_words('') == ''
+
+
+def as_session(place, session_id):
+    return Place(Context.from_environ({'HOME': str(place.home), 'CLAUDE_CODE_SESSION_ID': session_id},
+                                      target=str(place.root)), place.root)
+
+
+def add_fork(place, session_id, name, paths):
+    with registry.lock(place.registry_file):
+        data = registry.load(place.registry_file)
+        data['forks'][session_id] = {'name': name, 'entrypoint': 'robots-sim', 'goal': 'g',
+                                     **({'paths': paths} if paths else {})}
+        registry.save(data, place.registry_file)
+
+
+def writer(place, paths=('src/a/**',)):
+    """A session robots-sim:writer that writes the task renderer/spec: (ws task new's result, its record)."""
+    add_fork(place, 'w-1', 'robots-sim:writer', list(paths))
+    result = actions.new(as_session(place, 'w-1'), 'spec', 'renderer', 'A goal', ['it works'])
+    return result, forks(place)['w-1']
+
+
+def describe_the_task_folder_moving_from_its_writer_to_its_lead():
+    def it_gives_the_writer_the_folder_when_it_writes_the_task(place):
+        result, record = writer(place)
+        assert record['paths'] == ['src/a/**', 'tasks/renderer/spec/**']
+        assert 'added tasks/renderer/spec/** to the bounds of robots-sim:writer' in result.line
+
+    def it_keeps_the_folder_with_the_writer_while_no_lead_is_forked(place):
+        writer(place)
+        fork.fork(place, args_of(topic='s1', task='bridge', subtask='s1'), lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['src/a/**', 'tasks/renderer/spec/**']
+
+    def it_moves_the_folder_to_the_lead_offered_from_the_writer(place):
+        writer(place)
+        said = fork.fork(as_session(place, 'w-1'), args_of(topic='lead', task='spec', lead=True, prompt='lead it'),
+                         lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['src/a/**']
+        assert any('dropped tasks/renderer/spec/** from the bounds of robots-sim:writer' in line for line in said)
+
+    def it_moves_the_folder_when_a_lead_starts_later(place):
+        writer(place)
+        started = fork.fork(place, args_of(topic='lead', task='spec', lead=True), lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['src/a/**']
+        assert any('dropped tasks/renderer/spec/**' in line for line in started.said)
+        lead = next(f for f in forks(place).values() if f.get('task') == 'renderer/spec')
+        assert 'tasks/renderer/spec/**' in lead['paths']
+
+    def it_leaves_the_tasks_own_forks_alone_but_not_another_tasks(place):
+        writer(place)
+        add_fork(place, 'own-1', 'robots-sim:own', ['src/b/**', 'tasks/renderer/spec/subtasks/s1.md'])
+        with registry.lock(place.registry_file):
+            data = registry.load(place.registry_file)
+            data['forks']['own-1'].update(task='renderer/spec', subtask='s1')
+            registry.save(data, place.registry_file)
+        fork.fork(place, args_of(topic='s1', task='bridge', subtask='s1', paths=['tasks/renderer/spec/**']),
+                  lambda q: False, print)
+        fork.fork(place, args_of(topic='lead', task='spec', lead=True), lambda q: False, print)
+        assert forks(place)['own-1']['paths'] == ['src/b/**', 'tasks/renderer/spec/subtasks/s1.md']
+        worker = next(f for f in forks(place).values() if f.get('task') == 'renderer/bridge')
+        assert worker['paths'] == ['src/a/**', 'tasks/renderer/bridge/subtasks/s1.md']
+
+    def it_keeps_a_wider_bound_and_says_so(place, monkeypatch):
+        writer(place, paths=('tasks/**',))
+        assert forks(place)['w-1']['paths'] == ['tasks/**']
+        monkeypatch.setattr(sessions, 'running', lambda place: {'w-1': {}})
+        started = fork.fork(place, args_of(topic='lead', task='spec', lead=True), lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['tasks/**']
+        assert any('robots-sim:writer still holds tasks/renderer/spec (tasks/**)' in line for line in started.said)
+
+    def it_keeps_the_folder_when_it_is_all_the_writer_has(place, monkeypatch):
+        add_fork(place, 'w-1', 'robots-sim:writer', ['tasks/renderer/bridge/**'])
+        monkeypatch.setattr(sessions, 'running', lambda place: {'w-1': {}})
+        started = fork.fork(place, args_of(topic='lead', task='bridge', lead=True), lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['tasks/renderer/bridge/**']
+        assert any('still holds' in line and '--set-paths' in line for line in started.said)
+
+    def it_adds_nothing_outside_a_session_or_to_a_session_holding_the_folder(place):
+        add_fork(place, 'w-1', 'robots-sim:writer', None)
+        result = actions.new(as_session(place, 'w-1'), 'spec', 'renderer', 'A goal', [])
+        assert 'paths' not in forks(place)['w-1'] and 'added' not in result.line
+        assert 'added' not in actions.new(place, 'other', 'renderer', 'A goal', []).line
+
+    def it_reports_a_bound_that_holds_a_file_the_task_gets_later(place, monkeypatch):
+        writer(place, paths=('src/a/**', 'tasks/**/plan.md'))
+        assert forks(place)['w-1']['paths'] == ['src/a/**', 'tasks/**/plan.md', 'tasks/renderer/spec/**']
+        assert not (place.root / 'tasks/renderer/spec/plan.md').exists()
+        monkeypatch.setattr(sessions, 'running', lambda place: {'w-1': {}})
+        started = fork.fork(place, args_of(topic='lead', task='spec', lead=True), lambda q: False, print)
+        assert forks(place)['w-1']['paths'] == ['src/a/**', 'tasks/**/plan.md']
+        assert any('robots-sim:writer still holds tasks/renderer/spec (tasks/**/plan.md)' in line and '--set-paths'
+                   in line for line in started.said)

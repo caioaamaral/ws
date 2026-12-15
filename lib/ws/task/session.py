@@ -6,6 +6,7 @@ entry; the subtask file names it in `fork`, task.md in `lead`.
 """
 from __future__ import annotations
 
+import os
 import re
 import shlex
 
@@ -100,6 +101,106 @@ def bounds(prepared: Prepared, place: Place, entry_paths: list[str], given: list
         found = views.as_list(prepared.fields.get('paths')) or list(entry_paths)
         found = found + list(given or []) + [place.short_rel(prepared.task.path(prepared.subtask))]
     return list(dict.fromkeys(found))
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    """True when a bound (a glob, ** across folders) holds the path."""
+    regex = ''
+    for part in re.split(r'(\*\*/|\*\*|\*|\?)', pattern):
+        regex += {'**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]'}.get(part, re.escape(part))
+    return re.fullmatch(regex, path) is not None
+
+
+def sample_files(task: Task) -> list[str]:
+    """The files of a task's folder, relative to it: those on disk, and one sample of each part a task gets later
+    (plan.md, a subtask, an item, a decision, a review, a contract), so a bound that holds one of them counts even
+    while the task is new."""
+    samples = ['plan.md', 'contracts/sample.md', 'contracts/sample.trailer.md']
+    for prefix, folder in store.FOLDERS.items():
+        samples += [f'{folder}/{prefix}1.md', f'{folder}/{prefix}1.trailer.md']
+    found = [p.relative_to(task.folder).as_posix() for p in task.folder.rglob('*') if p.is_file()]
+    return list(dict.fromkeys(found + samples))
+
+
+def folder_bounds(place: Place, task: Task, paths: list[str],
+                  files: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """(inside, wider): the bounds that lie in the task's folder, and the others that hold a file of it (`**`,
+    `tasks/**`, `tasks/**/plan.md`); relative bounds or absolute ones alike. `files` (relative to the folder) are the
+    files checked, by default those of `sample_files`."""
+    from ..claude.bounds import glob_prefix, resolve
+    files = sample_files(task) if files is None else files
+    forms = {False: place.short_rel(task.folder), True: os.path.realpath(task.folder)}
+    inside, wider = [], []
+    for path in paths:
+        folder = forms[path.startswith('/')]
+        pattern = resolve(path)
+        parts, prefix = folder.strip('/').split('/'), glob_prefix(pattern)
+        if prefix[:len(parts)] == parts:
+            inside.append(path)
+        elif any(glob_match(pattern, f'{folder}/{file}') for file in files):
+            wider.append(path)
+    return inside, wider
+
+
+def claim(place: Place, task: Task) -> list[str]:
+    """`ws task new` run by a session: the task's folder joins its declared bounds, so a note on the task reaches it
+    until a lead takes the task (`hand_over`). Returns the line to print; [] outside a session, for a session the
+    registry does not know, or one whose bounds hold the folder already."""
+    from ..claude import bounds, events
+    from ..claude.registry import load, lock, save
+    session_id = place.env('CLAUDE_CODE_SESSION_ID')
+    if not session_id:
+        return []
+    with lock(place.registry_file):
+        registry = load(place.registry_file)
+        fork = registry['forks'].get(session_id)
+        if fork is None:
+            return []
+        before = bounds.of(place, session_id, registry)[2]
+        inside, wider = folder_bounds(place, task, before, [task.file.relative_to(task.folder).as_posix()])
+        if inside or wider:
+            return []
+        added = f'{place.short_rel(task.folder)}/**'
+        fork['paths'] = before + [added]
+        save(registry, place.registry_file)
+    events.write('scope', place.root, session=session_id, name=fork.get('name'), goal=fork.get('goal'),
+                 paths=fork['paths'])
+    return [f'added {added} to the bounds of {fork.get("name") or session_id[:8]}, until a lead takes the task']
+
+
+def hand_over(place: Place, task: Task) -> list[str]:
+    """`ws claude fork --task <t> --lead`: drops from every fork of the workspace that is not the task's own (its lead
+    and its workers) each bound that lies in the task's folder, so notes on the task reach the lead alone. A wider
+    bound stays (bounds have no exclusions), and so does a bound that is all the fork has left. Returns the lines to
+    print: what was dropped from whom, and which running session still holds the folder."""
+    from ..claude import events, sessions
+    from ..claude.bounds import of
+    from ..claude.registry import load, lock, save
+    lines, changed = [], []
+    folder, live = place.short_rel(task.folder), sessions.running(place)
+    with lock(place.registry_file):
+        registry = load(place.registry_file)
+        for session_id, fork in registry['forks'].items():
+            if fork.get('task') == task.id or fork.get('status') == 'done':
+                continue
+            name = fork.get('name') or session_id[:8]
+            paths = of(place, session_id, registry)[2]
+            inside, wider = folder_bounds(place, task, paths)
+            kept = [p for p in paths if p not in inside]
+            if inside and fork.get('paths') and kept:
+                fork['paths'] = kept
+                changed.append((session_id, fork))
+                lines.append(f'dropped {", ".join(inside)} from the bounds of {name}: {folder} is the lead\'s now')
+                inside = []
+            if (inside or wider) and session_id in live:
+                lines.append(f'{name} still holds {folder} ({", ".join(inside + wider)}); narrow it from that '
+                             'session: ws claude scope --set-paths <the bounds it needs, without the folder>')
+        if changed:
+            save(registry, place.registry_file)
+    for session_id, fork in changed:
+        events.write('scope', place.root, session=session_id, name=fork.get('name'), goal=fork.get('goal'),
+                     paths=fork['paths'])
+    return lines
 
 
 def record(prepared: Prepared, name: str, registry: dict) -> None:
