@@ -109,6 +109,10 @@ Added
 Changed
 -------
 
+- ``ws claude list`` and the other commands that read the transcripts' headers (name, first message, start
+  folder) keep them in ``$XDG_CACHE_HOME/ws/headers.json`` (``~/.cache/ws``), keyed by the transcript's path, mtime
+  and size: only a transcript that changed is read again, and one that only grew is read from where its entry
+  stopped, so a rename shows in the next list. The file is written once per run, atomically; a broken one is a miss.
 - ``ws manifest``, ``ws package``, ``ws workspace``, ``ws status``, ``ws activate``, ``ws deactivate``,
   ``ws housekeeping`` and ``ws bootstrap`` are written in Python (``ws.commands``), with the same options, output and
   exit codes; no command is a bash script any more. What stays bash is the activated shell's start file and ``wcd``
