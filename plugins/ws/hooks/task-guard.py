@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep and Glob: who may write which file of a
-task (ADR 0003, D2), and the asks no fork reads (D10).
+"""PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep, Glob and AskUserQuestion: who may write
+which file of a task (ADR 0003, D2), the asks no fork reads (D10), and where a fork's questions go.
 
 Acts only in a session on a task (`WS_TASK` set, as `ws claude fork --task` sets it); every other session passes. The
 role comes from `WS_SUBTASK`: a worker on that subtask, or the lead when it is empty. Refused, with what to run
@@ -25,6 +25,10 @@ Bash is checked for writes into the task folder only (redirections, tee, sed -i,
 outside it a command writes build trees, caches and logs the bounds do not name, and catching those by parsing the
 shell would refuse honest work while missing the rest. `ws task` itself is the writer of the front matter, so it
 passes.
+
+The user is asked only through the task's inbox, so AskUserQuestion is refused in every fork on the task: the lead
+asks through the inbox (`ws task inbox add`), a worker asks the lead (SendMessage), who answers it or puts it in the
+inbox. The refusal names the command for the fork's role.
 """
 import json
 import os
@@ -126,8 +130,18 @@ def front_matter(text):
     return match.group(0) if match else ''
 
 
+def task_front_matter(folder):
+    return front_matter(read(folder / 'task.trailer.md') or read(folder / 'task.md'))
+
+
+def lead_of(folder):
+    """The `lead` field of task.md's front matter, '' without one."""
+    match = re.search(r'^lead:[ \t]*["\']?(.*?)["\']?[ \t]*$', task_front_matter(folder), re.M)
+    return '' if not match or match.group(1) in ('null', '~') else match.group(1)
+
+
 def g2_approved(folder):
-    text = front_matter(read(folder / 'task.trailer.md') or read(folder / 'task.md'))
+    text = task_front_matter(folder)
     match = re.search(r'^gates:\s*(\{.*\})\s*$', text, re.M)
     try:
         return json.loads(match.group(1))['G2']['status'] == 'approved' if match else False
@@ -239,6 +253,18 @@ class Guard:
         return bool(self.name and re.fullmatch(r'subtasks/s\d+(?:\.trailer)?\.md', in_task)
                     and fork_of(self.folder / in_task) == self.name)
 
+    def ask_refusal(self):
+        """Where a question to the user goes instead, for this fork's role."""
+        if self.subtask:
+            lead = lead_of(self.folder)
+            to = f'SendMessage to {lead}' if lead else f"SendMessage to the lead's name, from ws task show {self.task}"
+            return Refused(f"the user is asked only through the task's inbox, and a worker never asks the user: send "
+                           f'the question to the lead ({to}), who answers it or puts it in the inbox')
+        return Refused("the user is asked only through the task's inbox: ws task inbox add "
+                       f'{self.task} --type <gate|contract|decision-batch|criterion> --title "<the question>" --text '
+                       f'"<what it asks>". A question outside a gate becomes a decision (ws task decision add {self.task} '
+                       '...) that goes in one decision-batch')
+
     def how(self, in_task):
         if in_task.startswith('subtasks/'):
             return f'ws task subtask propose|approve|park|done {self.task} ...'
@@ -337,6 +363,8 @@ def decide(event, environ):
     guard = Guard(root, task, environ.get('WS_SUBTASK') or '', event.get('session_id') or '')
     tool, given = event.get('tool_name') or '', event.get('tool_input') or {}
     try:
+        if tool == 'AskUserQuestion':
+            raise guard.ask_refusal()
         if tool == 'Write':
             guard.check(given.get('file_path') or '', given.get('content') or '', 'Write')
         elif tool in ('Edit', 'MultiEdit'):
