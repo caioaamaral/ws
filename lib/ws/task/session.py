@@ -175,13 +175,21 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
         return None
     sid, name = fork.get('subtask') or '', fork.get('name')
     role = f'the subtask {sid}' if sid else 'its lead'
+    lead = store.read(task.file)[0].get('lead') or 'the lead in `ws task show`'
     lines = [f'You work on the task `{task.id}` as {role} (WS_TASK={task.id}, WS_SUBTASK={sid}). Task work is '
-             f'approved by the user at four gates, through the inbox: `ws task show {task.id}` shows it all.',
-             '- A question that blocks the task is an inbox item, not a brief question: '
-             f'`ws task inbox add {task.id} --type <contract|decision-batch|gate> --title "<t>" --blocks <id>... '
-             '--refs <id>... --text "<what it asks>"`; a smaller one is the lead\'s to answer (SendMessage). '
-             '`ws claude brief ask` takes only `--side` questions here.',
-             f'- Work found outside {"your subtask" if sid else "the plan"}: `ws task subtask propose {task.id} '
+             f'approved by the user at four gates, through the inbox: `ws task show {task.id}` shows it all.']
+    if sid:
+        lines.append(f'- You never ask the user: send the question to the lead (SendMessage to `{lead}`), who answers '
+                     'it or puts it in the inbox. Not with AskUserQuestion, not with `ws claude brief ask`, not as a '
+                     'question your reply ends on.')
+    else:
+        lines.append('- You ask the user only through the inbox: '
+                     f'`ws task inbox add {task.id} --type <gate|contract|decision-batch|criterion> --title "<t>" '
+                     '--blocks <id>... --refs <id>... --text "<what it asks>"`. A question outside a gate becomes a '
+                     f'decision (`ws task decision add {task.id}`) that goes in one `decision-batch`. Not with '
+                     'AskUserQuestion, not with `ws claude brief ask`, not as a question your reply ends on. A worker '
+                     'never asks the user: it sends you its question, and you answer it or put it in the inbox.')
+    lines += [f'- Work found outside {"your subtask" if sid else "the plan"}: `ws task subtask propose {task.id} '
              '--title "<t>" --why "<w>" [--paths <glob>...]`, which the lead or the user decides.']
     if sid:
         lines.append(f'- Keep the "Handoff notes" of your subtask file current; when its work is merged or handed back: '

@@ -52,6 +52,12 @@ def world(tmp_path, monkeypatch):
     return w
 
 
+def task_block(text):
+    """The start context's rules of task work, without the brief notice or task.md that come with them."""
+    begin = text.index('You work on the task')
+    return text[begin:text.index('\n\n', begin)]
+
+
 def start(world, session_id, event='SessionStart'):
     said = hooks.on_peers(world.place, json.dumps({'session_id': session_id, 'hook_event_name': event}))
     return json.loads(said)['hookSpecificOutput']['additionalContext'] if said else None
@@ -73,7 +79,18 @@ def describe_session_start():
         assert 'You work on the task `renderer/bridge` as the subtask s1' in text
         assert 'goal: Expose the lidar' in text and 'title: adapter' in text and '## Handoff notes' in text
         assert 'i4' in text and 'a field for s2' not in text
-        assert '`ws claude brief ask` takes only `--side`' in text
+
+    def it_tells_a_worker_to_ask_the_lead_and_never_the_user(world):
+        actions.set_lead(world.task, 'rs:lead', lambda name: False)
+        text = task_block(start(world, 'f-1'))
+        assert 'You never ask the user: send the question to the lead (SendMessage to `rs:lead`)' in text
+        assert 'AskUserQuestion' in text and '--side' not in text and 'ws task inbox add' not in text
+
+    def it_tells_the_lead_to_ask_only_through_the_inbox(world):
+        text = task_block(start(world, 'f-lead'))
+        assert ('You ask the user only through the inbox: `ws task inbox add renderer/bridge --type '
+                '<gate|contract|decision-batch|criterion>') in text
+        assert '`decision-batch`' in text and 'A worker never asks the user' in text and '--side' not in text
 
     def it_lists_the_tasks_peers_first_whatever_their_bounds(world):
         text = start(world, 'f-1')

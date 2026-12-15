@@ -99,9 +99,12 @@ A fork that finds work outside its subtask proposes one (`ws task subtask propos
 | touches a contract, adds a dependency, or spans several packages | leave its item open for the user; add to its text what you know and what you recommend |
 | out of the task's scope (`task.md`'s "Out of scope") | `ws task subtask park <task> s<N> --note "<why>"` |
 
-A question from a fork that blocks the task is an inbox item (`ws task inbox add --type contract|decision-batch`); a
-smaller one is yours to answer, by a request (`ws claude request <fork> "<answer>"`). Several decisions you took alone
-go to the user together, as one `decision-batch` item (`--refs d1 d2 ...`), which they may veto one by one.
+You ask the user only through the inbox: `ws task inbox add <task> --type <gate|contract|decision-batch|criterion> ...`.
+A question outside a gate becomes a decision (`ws task decision add`) that goes in one `decision-batch`. Never
+AskUserQuestion, `ws claude brief ask` or a question your reply ends on: the user checks the inbox and nothing else.
+A worker never asks the user: it sends the question to you (SendMessage), and you answer it, by a request
+(`ws claude request <fork> "<answer>"`), or put it in the inbox. Several decisions you took alone go to the user
+together, as one `decision-batch` item (`--refs d1 d2 ...`), which they may veto one by one.
 
 The acceptance criteria are the user's: `ws task criterion` refuses you. When one is wrong, missing or no longer
 needed, propose the change through the inbox, the new text and why in the item:
@@ -129,7 +132,8 @@ ws claude fork <entrypoint> <topic> --task <task> --subtask s<N> --prompt -   # 
 ```
 
 The brief names the subtask, its criteria, its contracts and its test command; never your own reasoning or
-transcript. Inside a session, fork writes a handoff and prints the command that starts it, which a ws window offers;
+transcript. It also carries the rule, in these words: "You never ask the user: send the question to the lead
+(SendMessage to `<your name>`), who answers it or puts it in the inbox." Inside a session, fork writes a handoff and prints the command that starts it, which a ws window offers;
 give that command to the user. A fork's bounds are its subtask's paths and its subtask file; its peers within the task
 are listed to it.
 

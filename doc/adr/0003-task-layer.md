@@ -160,9 +160,12 @@ every front matter of the instance. An item is answered once; a `changes` answer
 `supersedes` it. A decision batch lists the decisions it covers in `refs`; the user may veto some of them when
 approving the batch (D6), which marks those decisions `vetoed`.
 
-A fork that works on a subtask does not ask its questions in its brief: a question that blocks the task becomes an
-inbox item, and a smaller one is the lead's to answer. Its brief keeps `done`, `next` and side questions (`--side`).
-`ws claude brief ask` without `--side`, run by a fork with a task, is refused with the command to use instead.
+A task fork asks the user nothing outside the inbox. The lead asks the user only through the inbox:
+`ws task inbox add <task> --type <gate|contract|decision-batch|criterion> ...`; a question outside a gate becomes a
+decision (`ws task decision add`) that goes in one `decision-batch`. A worker never asks the user: it sends the
+question to the lead (SendMessage), who answers it or puts it in the inbox. A task fork's brief keeps `done` and
+`next` only: `ws claude brief ask`, `--side` included, is refused there with the command to use instead, and so is
+AskUserQuestion; a turn that ends on a question in the reply is stopped once and told where the question goes.
 
 **Rationale:** briefs are per session, so a decision that touches three forks was asked three times, and answered
 differently once (2026-10-14, the reason for the rule "one decision, one place"). One queue across tasks, sorted by
@@ -319,7 +322,8 @@ asked on several reviews is a gap in the handoff or the docs, which `repeats` sh
 
 - **New:** the role `task` and the kinds `task`, `subtask`, `inbox` and `review` in the instance; `ws task`; `--task`,
   `--subtask` and `--lead` on `ws claude fork`; `task` and `subtask` in `sessions.json` and `list --json`.
-- **Changed:** `ws claude brief ask` refuses a question that is not `--side` from a fork with a task; the peers hook
+- **Changed:** `ws claude brief ask` and AskUserQuestion are refused in a fork with a task, and its stop hook blocks
+  once a turn that ends on a question; the peers hook
   lists task peers first; the `claude-metrics` hook records `task` and `subtask`.
 - **The window** gets a Tasks view next to the sessions view (in the WS Sessions extension), reading only the
   `--json` commands and writing only through `ws task`.
