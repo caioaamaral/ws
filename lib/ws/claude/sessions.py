@@ -9,6 +9,7 @@ import shutil
 import time
 from pathlib import Path
 
+from . import headers
 from .place import ClaudeError, Place
 from .registry import is_done, load
 
@@ -16,7 +17,7 @@ ACTIVE_DAYS = 3
 
 
 class Session:
-    """One transcript; its header (name, first message, start folder) read on demand."""
+    """One transcript; its header (name, first message, start folder) read on demand, through the header cache."""
 
     def __init__(self, path: Path, project_dir: Path | None = None):
         self.path = path
@@ -24,6 +25,7 @@ class Session:
         self.project = path.parent
         stat = path.stat()
         self.mtime = stat.st_mtime
+        self._mtime_ns = stat.st_mtime_ns
         self.size = stat.st_size
         self._scanned = False
         self.name = None
@@ -36,23 +38,8 @@ class Session:
         if self._scanned:
             return self
         self._scanned = True
-        with self.path.open(errors='ignore') as stream:
-            for line in stream:
-                if '"customTitle"' in line:
-                    try:
-                        self.name = json.loads(line).get('customTitle') or self.name
-                    except json.JSONDecodeError:
-                        pass
-                    continue
-                if self.first_uuid is None and '"uuid"' in line:
-                    try:
-                        record = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if record.get('type') in ('user', 'assistant'):
-                        self.first_uuid = record.get('uuid')
-                        self.cwd = record.get('cwd')
-                        self.started = record.get('timestamp')
+        header = headers.scan(self.path, self._mtime_ns, self.size)
+        self.name, self.first_uuid, self.cwd, self.started = (header.get(field) for field in headers.FIELDS)
         return self
 
     def records(self):
