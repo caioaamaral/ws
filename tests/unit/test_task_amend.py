@@ -4,6 +4,8 @@ subtask given to a fork (`ws task subtask assign`), and an item answered with ch
 import pytest
 
 from ws.claude import registry
+from ws.claude.place import Place
+from ws.context import Context
 from ws.lib import frontmatter
 from ws.task import store
 
@@ -19,6 +21,13 @@ def with_lead(root):
 def requests_of(root, name):
     folder = root / '.ws' / 'agents' / 'requests' / name.replace(':', '--')
     return [p.read_text() for p in sorted(folder.glob('*.md'))]
+
+
+def transcript(root, session_id):
+    """The transcript Claude Code writes at a session's first message: a fork without one never started."""
+    place = Place(Context.from_environ({'HOME': str(root.parent.parent)}, target=str(root)), root)
+    place.project.mkdir(parents=True, exist_ok=True)
+    (place.project / f'{session_id}.jsonl').write_text('{"type": "summary"}\n')
 
 
 @pytest.fixture
@@ -121,6 +130,7 @@ def describe_subtask_assign():
         assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:nobody')[0] == 1
         assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'f-')[0] == 1          # names several
         assert ws('subtask', 'assign', 'bridge', 's9', '--fork', helper)[0] == 1
+        transcript(root, 'f-1')
         ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')
         assert ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')[0] == 1   # its already
         code, _, err = ws('subtask', 'assign', 'bridge', 's2', '--fork', helper)
@@ -128,6 +138,11 @@ def describe_subtask_assign():
         ws('subtask', 'park', 'bridge', 's1')
         assert ws('subtask', 'assign', 'bridge', 's1', '--fork', helper)[0] == 1
         assert ws('subtask', 'assign', 'bridge', 's1')[0] == 2
+
+    def it_takes_a_subtask_from_a_fork_never_started(ws, root, helper):
+        started(ws)
+        ws('subtask', 'assign', 'bridge', 's2', '--fork', 'robots-sim:s1')
+        assert data(ws, 'subtask', 'assign', 'bridge', 's2', '--fork', helper)['fork'] == helper
 
 
 def describe_subtask_test():

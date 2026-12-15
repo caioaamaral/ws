@@ -53,6 +53,20 @@ def table(place: Place, stale: bool) -> list[str]:
             kind_text = kind
         rows.append((kind, label, kind_text, state, ago(session.mtime), f'{session.size / 1e6:.1f} MB',
                      session.id[:8]))
+    # Forks recorded but without a transcript: just started (no first message yet), or quit before one, which the
+    # user resumes by forking again or drops with `ws claude rm`.
+    for session_id, fork in registry['forks'].items():
+        if session_id in by_id or stale:
+            continue
+        info = live.get(session_id)
+        if is_done(fork):
+            state = f"done {fork.get('done', '?')}"
+        elif info:
+            state = f"running ({info.get('status', 'live')}, pid {info['pid']})"
+        else:
+            state = 'never started'
+        rows.append(('fork', fork.get('name') or dim('(no name)'), f"fork of {fork.get('entrypoint')}", state, '-',
+                     '-', session_id[:8]))
 
     order = {'entrypoint': 0, 'fork': 1, 'session': 2, 'legacy': 3}
     rows.sort(key=lambda row: order[row[0]])

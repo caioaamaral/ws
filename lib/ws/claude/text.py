@@ -29,7 +29,7 @@ def plain(text: str) -> str:
 
 
 def color_state(state: str) -> str:
-    return style(state, {'running': '32', 'idle': '32', 'active': '33', 'stale': '2', 'done': '36'}.get(
+    return style(state, {'running': '32', 'idle': '32', 'active': '33', 'stale': '2', 'done': '36', 'never': '33'}.get(
         state.split()[0], '0'))
 
 
