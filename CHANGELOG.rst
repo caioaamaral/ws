@@ -133,6 +133,10 @@ Changed
   ``order = outer-first`` in the instance's for ``lookup.order = instance-first``), ``--check`` reports a line
   missing or left over, and a root written in an isolated workspace is followed by the rows it hides. A workspace
   outside its instance no longer sees the instance's kinds. Needs an mdquill with ``--config-dir``.
+- ``ws claude list --json`` reads the running sessions, the workspaces, their registries and each peer's bounds
+  once per run (``peers.Shared``) instead of once per running session: the peers of 50 running sessions took 3.5 s
+  of the list, now 0.4 s. The output is the same; ``peers.of`` and ``peers.describe`` take the shared reads as an
+  optional argument.
 
 Fixed
 -----

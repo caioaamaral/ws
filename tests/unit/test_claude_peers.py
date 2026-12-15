@@ -167,6 +167,87 @@ def describe_peers():
         assert 'ws:other' not in names_of(peers.of(world.place, 'f-bare', world.registry))
 
 
+
+def describe_shared():
+    """One Shared for the peers of many sessions (ws claude list) gives each the peers it gets alone."""
+    @pytest.fixture
+    def crowd(world):
+        root, inner = world.root, workspace(world.root / 'inner', 'inner')
+        beside = workspace(world.tmp / 'beside', 'beside')
+        (inner / 'real' / 'doc').mkdir(parents=True)
+        (root / 'docs-link').symlink_to(inner / 'real' / 'doc')
+        world.registry['forks']['f-link'] = {'name': 'ws:link', 'entrypoint': 'ws', 'goal': 'through the link',
+                                             'paths': ['docs-link/**']}
+        world.registry['forks']['f-other'].update(status='done', done='2026-10-07')
+        registry.save(world.registry, world.place.registry_file)
+        for folder, forks in ((inner, {'n-doc': {'name': 'inner:doc', 'goal': 'the real folder',
+                                                 'paths': ['real/doc/**']},
+                                       'n-out': {'name': 'inner:out', 'goal': 'outer file',
+                                                 'paths': [f'{root}/CLAUDE.md']}}),
+                              (beside, {'b-doc': {'name': 'beside:doc', 'goal': 'our docs',
+                                                  'paths': [f'{root}/docs/a.md']}, 'b-any': {}})):
+            (folder / '.claude').mkdir()
+            (folder / '.claude' / 'sessions.json').write_text(json.dumps({'entrypoints': {}, 'forks': forks}))
+        world.state['found'] = [root.resolve(), inner.resolve(), beside.resolve()]
+        world.state['running'].update({sid: {'cwd': str(root), 'status': 'busy'} for sid in
+                                       ('f-bare', 'f-goal', 'f-full', 'f-other', 'f-link', 'e-ws', 'unknown')})
+        world.state['running'].update({'n-doc': {'cwd': str(inner), 'status': 'idle'},
+                                       'n-out': {'cwd': str(inner / 'real'), 'status': 'busy'},
+                                       'b-doc': {'cwd': str(beside), 'status': 'idle', 'name': 'renamed',
+                                                 'nameSource': 'user'},
+                                       'b-any': {'cwd': str(beside)}, 'stranger': {'cwd': '/elsewhere'}})
+        world.inner, world.beside = inner, beside
+        return world
+
+    def _places(crowd):
+        return [(crowd.place.at(root), registry.load(crowd.place.at(root).registry_file))
+                for root in (crowd.root, crowd.inner, crowd.beside)]
+
+    def it_gives_every_session_the_peers_it_gets_alone(crowd):
+        shared = peers.Shared(crowd.place)
+        alone, together = {}, {}
+        for place, reg in _places(crowd):
+            for sid in crowd.state['running']:
+                alone[place.root, sid] = peers.of(place, sid, reg)
+                together[place.root, sid] = peers.of(place, sid, reg, shared)
+        assert together == alone
+        assert any(len(found) > 1 for found in alone.values())
+        assert any(p['workspace'] == 'beside' and p['name'] == 'renamed' for found in alone.values() for p in found)
+
+    def it_describes_a_session_the_same_way(crowd):
+        shared = peers.Shared(crowd.place)
+        for sid in ('f-bare', 'f-link', 'f-full'):
+            assert peers.describe(crowd.place, sid, crowd.registry, shared) == peers.describe(crowd.place, sid,
+                                                                                                crowd.registry)
+
+    def it_follows_the_registry_a_call_passes(crowd):
+        shared = peers.Shared(crowd.place)
+        assert 'ws:full' in names_of(peers.of(crowd.place, 'f-bare', crowd.registry, shared))
+        changed = json.loads(json.dumps(crowd.registry))
+        changed['forks']['f-full']['paths'] = ['src/far/**']
+        changed['forks']['f-bare']['paths'] = ['docs/**']
+        assert 'ws:full' not in names_of(peers.of(crowd.place, 'f-bare', changed, shared))
+
+    def it_reads_the_running_sessions_and_the_workspaces_once(crowd, monkeypatch):
+        from ws.claude import listing
+        reads = {'running': 0, 'found': 0}
+
+        def running(place):
+            reads['running'] += 1
+            return crowd.state['running']
+
+        def found(self):
+            reads['found'] += 1
+            return crowd.state['found']
+        monkeypatch.setattr(sessions, 'running', running)
+        monkeypatch.setattr(Place, 'workspaces', found)
+        listed = json.loads(listing.as_json(crowd.place, True))
+        assert reads == {'running': 1, 'found': 1}
+        forks = [f for w in listed['workspaces'] for e in w.get('entrypoints', []) for f in e['forks']]
+        bare = next(f for f in forks if f['id'] == 'f-bare')
+        assert [p['name'] for p in bare['peers']] == names_of(peers.of(crowd.place, 'f-bare', crowd.registry))
+
+
 def hook(world, session, event, **environ):
     place = Place(Context.from_environ({**world.place.context.environ, **environ}, target=str(world.root)),
                   world.root)

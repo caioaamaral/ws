@@ -103,11 +103,18 @@ def overlap(paths_a, paths_b, nested_a=(), nested_b=()) -> bool:
     links: a link of the outer workspace into a nested one is the outer one's file, its target the nested one's.
     nested_a and nested_b are the workspaces nested in each side's root (absolute bounds only), which that side's
     bounds leave out."""
-    def forms(paths):
-        return [(glob_prefix(str(p)), glob_prefix(resolve(str(p)))) for p in paths]
-    nested_a, nested_b = forms(nested_a), forms(nested_b)
-    paths_b = forms(paths_b)
-    for a_forms in forms(paths_a):
+    return overlap_forms(forms(paths_a), forms(paths_b), forms(nested_a), forms(nested_b))
+
+
+def forms(paths) -> list[tuple[list[str], list[str]]]:
+    """Each bound's glob prefix as written and resolved through links: what overlap compares. A caller that compares
+    the same bounds many times (one list run) computes them once and calls overlap_forms."""
+    return [(glob_prefix(str(p)), glob_prefix(resolve(str(p)))) for p in paths]
+
+
+def overlap_forms(paths_a, paths_b, nested_a=(), nested_b=()) -> bool:
+    """overlap, on bounds and nested workspaces already turned into their forms."""
+    for a_forms in paths_a:
         for b_forms in paths_b:
             for form in (0, 1):
                 a, b = a_forms[form], b_forms[form]

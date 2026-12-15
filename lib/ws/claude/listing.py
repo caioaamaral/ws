@@ -91,9 +91,10 @@ def live_state(info: dict | None):
 
 
 def session_object(place: Place, session_id: str, kind: str, registry: dict, live: dict, pending: dict,
-                   session=None, entrypoint=None, inferred=False) -> dict:
+                   session=None, entrypoint=None, inferred=False, shared: peers.Shared | None = None) -> dict:
     """One session of the JSON list. `session` is its transcript (a Session), None for a fork recorded by
-    `ws claude fork` that has written no transcript yet (Claude Code writes it at the first message)."""
+    `ws claude fork` that has written no transcript yet (Claude Code writes it at the first message). `shared` is
+    what the peers of every session of the run read once."""
     fork = registry['forks'].get(session_id) or {}
     info = live.get(session_id)
     state, waiting_for, updated, pid = live_state(info)
@@ -124,7 +125,7 @@ def session_object(place: Place, session_id: str, kind: str, registry: dict, liv
         'sizeBytes': session.size if session else 0,
         'transcript': session is not None,
         'pending': pending.get(session_id, 0),
-        'peers': peers.listed(place, session_id, registry) if info and kind != 'entrypoint' else [],
+        'peers': peers.listed(place, session_id, registry, shared) if info and kind != 'entrypoint' else [],
     }
     if fork.get('task'):
         # Only for a fork started with --task (ADR 0003, D8): the others keep the shape they had.
@@ -132,8 +133,9 @@ def session_object(place: Place, session_id: str, kind: str, registry: dict, liv
     return item
 
 
-def workspace_object(place: Place, live: dict) -> dict:
+def workspace_object(place: Place, live: dict, shared: peers.Shared | None = None) -> dict:
     """One workspace of the JSON list: its entrypoints with their forks, the other sessions, the open requests."""
+    shared = shared or peers.Shared(place, live)
     registry = load(place.registry_file)
     found = sessions.every(place, include_legacy=True)
     by_id = {s.id: s for s in found}
@@ -160,7 +162,7 @@ def workspace_object(place: Place, live: dict) -> dict:
         kind, parent = sessions.classify(session, registry, entry_by_id, entry_by_uuid)
         inferred = bool(parent and parent.endswith(' (inferred)'))
         parent = parent[:-len(' (inferred)')] if inferred else parent
-        item = session_object(place, session.id, kind, registry, live, pending, session, parent, inferred)
+        item = session_object(place, session.id, kind, registry, live, pending, session, parent, inferred, shared)
         if kind == 'entrypoint':
             entrypoints[entry_by_id[session.id]]['session'] = item
         elif kind == 'fork' and parent in entrypoints:
@@ -171,7 +173,7 @@ def workspace_object(place: Place, live: dict) -> dict:
     for session_id, fork in registry['forks'].items():
         if session_id in by_id:
             continue
-        item = session_object(place, session_id, 'fork', registry, live, pending)
+        item = session_object(place, session_id, 'fork', registry, live, pending, shared=shared)
         (entrypoints[fork['entrypoint']]['forks'] if fork.get('entrypoint') in entrypoints else others).append(item)
     for entry in entrypoints.values():
         entry['forks'].sort(key=lambda s: s['lastActivity'] or '', reverse=True)
@@ -183,11 +185,14 @@ def workspace_object(place: Place, live: dict) -> dict:
 
 def as_json(place: Place, every: bool) -> str:
     live = sessions.running(place)
-    roots = place.workspaces() if every else [place.root]
+    # One read of the workspaces, registries and peers' bounds for every session's peers (3.5 s of a 7 s run when
+    # each session read them again).
+    shared = peers.Shared(place, live)
+    roots = shared.found if every else [place.root]
     workspaces = []
     for root in roots:
         try:
-            workspaces.append(workspace_object(place.at(root), live))
+            workspaces.append(workspace_object(place.at(root), live, shared))
         except (OSError, ValueError, KeyError) as error:
             # One broken registry must not hide every other workspace from a view that lists them all.
             workspaces.append({'name': Path(root).name, 'path': str(root), 'error': f'{type(error).__name__}: {error}'})
