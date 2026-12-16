@@ -367,9 +367,14 @@ the fork assigned gets a request saying so.
 reaches another one. Every command takes `--json`: a read prints the shapes of [Tasks as JSON](#tasks-as-json), a
 write the object it wrote. A refusal goes to stderr with exit 1; a wrong use exits 2.
 
-**A fork on a task:** `ws claude fork <entrypoint> <topic> --task <task> --subtask s<N>` starts a fork on an active
-subtask: its bounds are the subtask's paths (else the entrypoint's), what `--paths` adds, and its own subtask file;
-its goal defaults to the subtask's title; the subtask names it in `fork`. A subtask whose fork is still running and
+**A fork on a task:** `ws claude fork <entrypoint> [<topic>] --task <task> --subtask s<N>` starts a fork on an
+active subtask, named `<entrypoint>:<task-name>-s<N>-<title>` when no topic is given (`robots-sim:bridge-s1-adapter`:
+the task's name without its package, the subtask's title in lower case, an apostrophe dropped, other runs of
+non-alphanumerics one dash, cut at a word to 30 characters); its lead, with `--lead`, `<entrypoint>:<task-name>-lead`.
+When forks that are all done hold that name, the next one gets a number (`bridge-s1-adapter-2`, `bridge-lead-2`); a
+fork never started gives its name up instead.
+A subtask's fork is bounded by the subtask's paths (else the entrypoint's), what `--paths` adds, and its own
+subtask file; its goal defaults to the subtask's title; the subtask names it in `fork`. A subtask whose fork is still running and
 not done is refused, so the next fork takes over only once the first is done. `--lead` instead makes the fork the
 task's lead (`lead` in `task.md`, refused while another lead is not done), bounded by the entrypoint's bounds (or
 `--paths`) and the task folder. Either way the fork's `sessions.json` entry gets `task` and `subtask` (empty for the

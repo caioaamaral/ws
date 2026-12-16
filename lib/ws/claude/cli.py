@@ -66,9 +66,10 @@ def parser() -> argparse.ArgumentParser:
                               'the fork and prints the start command instead of starting Claude (ws claude handoff '
                               '--list).')
     sub.add_argument('entrypoint', help='e.g. robots-sim or robots-sim/renderer')
-    sub.add_argument('topic', help='short topic; the session is named <entrypoint>:<topic>, e.g. '
+    sub.add_argument('topic', nargs='?', help='short topic; the session is named <entrypoint>:<topic>, e.g. '
                      'robots-sim/renderer:shadows (a topic that already has a colon is used as the '
-                     'whole name; an entrypoint with a tag names its forks <tag>:<topic>)')
+                     'whole name; an entrypoint with a tag names its forks <tag>:<topic>). With --task it may be '
+                     'left out: <task-name>-<id>-<title> for a subtask, <task-name>-lead for the lead')
     sub.add_argument('--name', help='name the session (and its terminal) exactly this instead of <entrypoint>:<topic>')
     sub.add_argument('--goal', help='one line: what the session is for (shown to the sessions running alongside)')
     sub.add_argument('--paths', nargs='+', metavar='GLOB',

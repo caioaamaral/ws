@@ -9,7 +9,7 @@ from ws.claude import fork, listing, registry, sessions
 from ws.claude.place import ClaudeError, Place
 from ws.context import Context
 from ws.lib import frontmatter
-from ws.task import actions, store
+from ws.task import actions, session, store
 
 
 @pytest.fixture
@@ -38,6 +38,18 @@ def args_of(**given):
 
 def forks(place):
     return registry.load(place.registry_file)['forks']
+
+
+def finish(place, name, started=True):
+    """Marks the fork of that name done; started, it gets a transcript, as a fork that took its first message."""
+    with registry.lock(place.registry_file):
+        data = registry.load(place.registry_file)
+        session_id = next(sid for sid, f in data['forks'].items() if f['name'] == name)
+        data['forks'][session_id]['status'] = 'done'
+        registry.save(data, place.registry_file)
+    if started:
+        place.project.mkdir(parents=True, exist_ok=True)
+        (place.project / f'{session_id}.jsonl').write_text('{}\n')
 
 
 def sub(place, sid):
@@ -85,6 +97,52 @@ def describe_fork_with_a_task():
         with pytest.raises(ClaudeError, match='go with --task'):
             fork.fork(place, args_of(lead=True), lambda q: False, print)
 
+    def it_names_a_fork_without_a_topic_after_its_task_subtask_and_title(place):
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:bridge-s1-adapter'
+        assert [f['name'] for f in forks(place).values()] == ['robots-sim:bridge-s1-adapter']
+
+    def it_names_the_lead_without_a_topic_task_name_lead(place):
+        fork.fork(place, args_of(topic=None, task='renderer/bridge', lead=True), lambda q: False, print)
+        assert next(iter(forks(place).values()))['name'] == 'robots-sim:bridge-lead'
+
+    def it_numbers_the_default_name_once_a_done_fork_holds_it(place):
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        finish(place, 'robots-sim:bridge-s1-adapter')
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:bridge-s1-adapter-2'
+        finish(place, 'robots-sim:bridge-s1-adapter-2')
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:bridge-s1-adapter-3'
+
+    def it_numbers_the_lead_once_a_done_lead_holds_its_name(place):
+        fork.fork(place, args_of(topic=None, task='bridge', lead=True), lambda q: False, print)
+        finish(place, 'robots-sim:bridge-lead')
+        fork.fork(place, args_of(topic=None, task='bridge', lead=True), lambda q: False, print)
+        task_md = frontmatter.read((place.root / 'tasks/renderer/bridge/task.md').read_text())[0]
+        assert task_md['lead'] == 'robots-sim:bridge-lead-2'
+
+    def it_reuses_the_name_of_a_fork_never_started_without_a_number(place):
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        finish(place, 'robots-sim:bridge-s1-adapter', started=False)
+        fork.fork(place, args_of(topic=None, task='bridge', subtask='s1'), lambda q: False, print)
+        assert [f['name'] for f in forks(place).values()] == ['robots-sim:bridge-s1-adapter']
+
+    def it_keeps_a_topic_given_by_hand_and_needs_one_without_a_task(place):
+        fork.fork(place, args_of(topic='mine', task='bridge', subtask='s1'), lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:mine'
+        with pytest.raises(ClaudeError, match='needs a topic'):
+            fork.fork(place, args_of(topic=None), lambda q: False, print)
+
+    def it_writes_the_default_name_into_a_handoff_and_its_start_line(place):
+        inside = Place(Context.from_environ({'HOME': str(place.home), 'CLAUDE_CODE_SESSION_ID': 'x'},
+                                            target=str(place.root)), place.root)
+        said = fork.fork(inside, args_of(topic=None, task='bridge', subtask='s1', prompt='go'), lambda q: False,
+                         print)
+        assert ' bridge-s1-adapter ' in said[-1]
+        fields = frontmatter.read((place.root / '.ws/agents/handoffs/bridge-s1-adapter.md').read_text())[0]
+        assert fields['for'] == 'robots-sim:bridge-s1-adapter' and fields['topic'] == 'bridge-s1-adapter'
+
     def it_writes_the_task_into_the_handoff_from_inside_a_session(place):
         inside = Place(Context.from_environ({'HOME': str(place.home), 'CLAUDE_CODE_SESSION_ID': 'x'},
                                             target=str(place.root)), place.root)
@@ -111,3 +169,16 @@ def describe_fork_with_a_task():
         by_name = {s['name']: s for s in workspace['entrypoints'][0]['forks']}
         assert (by_name['robots-sim:s1']['task'], by_name['robots-sim:s1']['subtask']) == ('renderer/bridge', 's1')
         assert 'task' not in by_name['robots-sim:plain'] and 'subtask' not in by_name['robots-sim:plain']
+
+
+def describe_title_words():
+    def it_lowers_drops_apostrophes_and_dashes_the_rest():
+        assert session.title_words("A subtask's fork: <name>") == 'a-subtasks-fork-name'
+
+    def it_cuts_at_a_word_to_30_characters():
+        title = 'Old tasks: a command to make them trackable, and old changes items cleared (0017, 0019)'
+        words = session.title_words(title)
+        assert words == 'old-tasks-a-command-to-make' and len(words) <= 30
+        assert session.title_words('x' * 40) == 'x' * 30
+        assert session.title_words('exactly thirty characters long') == 'exactly-thirty-characters-long'
+        assert session.title_words('') == ''
