@@ -185,7 +185,8 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
              '--title "<t>" --why "<w>" [--paths <glob>...]`, which the lead or the user decides.']
     if sid:
         lines.append(f'- Keep the "Handoff notes" of your subtask file current; when its work is merged or handed back: '
-                     f'`ws task subtask done {task.id} {sid}`.')
+                     f'`ws task subtask done {task.id} {sid}`. Once you post its PR, record it (`ws task subtask pr '
+                     f'{task.id} {sid} <package>#<n>`): done is refused while that PR is open.')
     else:
         lines.append(f'- As the lead you write plan.md and decisions/ (`ws task decision add {task.id} --title "<t>"`), '
                      f'and open the gates (`ws task inbox add {task.id} --type gate --gate G<N> ...`); the user\'s '

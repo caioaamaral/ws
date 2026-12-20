@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import TaskError, actions, asks, diff, store, views, worktrees
+from . import TaskError, actions, asks, diff, prs, store, views, worktrees
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -93,10 +93,20 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('subtask', metavar='s<N>')
     sub.add_argument('test', metavar='COMMAND', help='one command line; "" removes it')
-    sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back',
-                  cmd_subtask_done)
+    sub = command(actions_sub, 'done', 'the owning fork (or the lead): its work is merged or handed back; refused '
+                  'while a PR it records is open', cmd_subtask_done)
     sub.add_argument('task')
     sub.add_argument('subtask', metavar='s<N>')
+    sub = command(actions_sub, 'pr', "the owning fork's (or the lead's): record the PRs the subtask waits for, in place "
+                  'of those it had', cmd_subtask_pr)
+    sub.add_argument('task')
+    sub.add_argument('subtask', metavar='s<N>')
+    sub.add_argument('pr', nargs='+', metavar='PR', help='<owner>/<name>#<n>, <package>#<n> (the owner from the origin '
+                     'of src/<package>) or its URL; "" removes them')
+
+    sub = command(commands, 'prs', "read the state of the subtasks' PRs with gh and record it; a merging task with none "
+                  'open is done', cmd_prs)
+    sub.add_argument('task')
 
     decision = commands.add_parser('decision', help="record a lead's reversible decision")
     actions_dec = decision.add_subparsers(dest='action', metavar='<action>', required=True)
@@ -232,7 +242,11 @@ def cmd_list(place: Place, args) -> int:
 
 
 def cmd_show(place: Place, args) -> int:
-    shown = views.show(store.find(place, args.task))
+    task = store.find(place, args.task)
+    shown = views.show(task)
+    if not args.json:   # a tool polls the JSON, which keeps the states last recorded
+        for error in prs.look(task, shown):
+            warn(error)
     say(dump(shown) if args.json else views.show_text(shown))
     return 0
 
@@ -267,6 +281,14 @@ def cmd_set_test(place: Place, args) -> int:
 
 def cmd_subtask_done(place: Place, args) -> int:
     return written(args, actions.subtask_done(store.find(place, args.task), args.subtask))
+
+
+def cmd_subtask_pr(place: Place, args) -> int:
+    return written(args, prs.record(store.find(place, args.task), args.subtask, args.pr))
+
+
+def cmd_prs(place: Place, args) -> int:
+    return written(args, prs.check(store.find(place, args.task)))
 
 
 def cmd_decision(place: Place, args) -> int:

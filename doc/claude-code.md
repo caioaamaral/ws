@@ -307,7 +307,17 @@ converts one by hand. Every rule below holds for both names.
 proposes), G2 contracts (`contracts/`, frozen once approved), G3 integration (the result against every criterion,
 with the reviewer's report). A gate is `pending` (no item), `open` (an item waits), `approved`, or `changes` (a new
 item, `--supersedes` the old one, reopens it; a new item for that gate without `--supersedes` is refused). The task is `spec` until G0 is approved, `active` until G3 is, then
-`done`; `ws task close` sets `closed` for a task dropped before.
+`merging` while a PR of its subtasks is open, then `done`; `ws task close` sets `closed` for a task dropped before.
+
+**The pull requests:** a subtask's fork records the PR it posted with `ws task subtask pr <task> s<N> <package>#<n>`
+(several when the work spans packages); the front matter keeps each with its last known state, `prs: [{"ref":
+"<owner>/<name>#<n>", "state": "open|merged|closed"}]`. Approved work is finished only once it is merged, so `ws task
+subtask done` refuses while one is open, and so does a PR `gh` cannot read; a subtask that records none is done when
+its fork says so. Approving G3 makes the task `merging` when a PR is still open, and `done` at once when none is. `ws
+task prs <task>` reads the PRs again with `gh`: it asks the fork of a subtask whose PR was merged to mark it done, and
+marks a `merging` task `done` once no PR is open; `subtask done` and `subtask pr` end with that same check. A PR closed
+without a merge holds nothing back (it was dropped or replaced), nor do a parked subtask's. Nothing watches GitHub: a
+merge is noticed at the next of these commands.
 
 **The answers:** approving a gate item approves the gate; approving G1 or a `subtask-proposal` makes the subtasks it
 refers to (for a G1 that names none, every proposed one) `active`, and answers the proposals they had; parking it
@@ -339,7 +349,8 @@ the fork assigned gets a request saying so.
 | --- | --- |
 | `ws task new <name> --package <p> --goal "<line>" [--accept "<criterion>"]...` | Writes `task.md`, status `spec`, every gate `pending`. |
 | `ws task list [--all] [--json]` | The workspace's tasks (every workspace's with `--all`): status, gates, subtask counts, open items. |
-| `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state, decisions, the inbox, reviews. |
+| `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state and PRs, decisions, the inbox, reviews; then the PRs still open, as `gh` gives them now (`--json`: as last recorded, since a tool polls it). It writes nothing. |
+| `ws task prs <task> [--json]` | Reads the state of the subtasks' PRs with `gh` and records it; a `merging` task with none open is then `done`. |
 | `ws task close <task> [--reason "<why>"]` | Status `closed`. |
 | `ws task criterion add <task> "<text>" [--item i<N>]` | The user's: a new acceptance criterion, the next `a<N>`. With `--item`, approves that open `criterion` item. |
 | `ws task criterion set <task> a<N> "<text>" [--item i<N>]` | The user's: the criterion's new text. |
@@ -348,7 +359,8 @@ the fork assigned gets a request saying so.
 | `ws task subtask approve\|park <task> s<N> [--note "<n>"] [--test "<command>"]` | The lead's or the user's direct answer; an open proposal about it alone is answered with it. `approve --test` sets its test command. |
 | `ws task subtask test <task> s<N> "<command>"` | The lead's or the user's: the subtask's test command, whatever its status; `""` removes it. Its fork's stop hook runs it from the workspace root, and the reviewer in its worktree. |
 | `ws task subtask assign <task> s<N> --fork <session name\|id>` | The lead's or the user's: that fork owns the subtask (its `fork`), writes its handoff notes and marks it done; it is told by a request. |
-| `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. |
+| `ws task subtask done <task> s<N>` | The owning fork (or the lead): its work is merged or handed back. Refused while a PR it records is open, or cannot be read. |
+| `ws task subtask pr <task> s<N> <pr>...` | The owning fork's (or the lead's): the PRs the subtask waits for, in place of those it had; `""` removes them. Each is `<owner>/<name>#<n>`, `<package>#<n>` (the owner from the origin of `src/<package>`) or its URL. |
 | `ws task decision add <task> --title "<t>" [--subtask s<N>]` | Writes `d<N>`, `taken`, for the lead to fill in. |
 | `ws task review add <task> --subtask s<N> --range [<repo>@]<base>..<head> --verdict pass\|changes\|escalate [--criterion a<N>=met\|unmet\|unknown]... [--finding '<json>']... [--item i<N>] [--text "<report>"]` | Writes `r<N>`, the reviewer's report: each finding a JSON object `{"severity", "file", "issue", "confirmed"}`, a confirmed `high` one refusing `pass`. With `--item`, the review joins that item's `evidence`. It removes the review worktree of that subtask at the range's head. |
 | `ws task review run [--worktree <path>] '<command>'` | The reviewer's: runs one shell command line (or, after `--`, a program and its arguments) in a review worktree's sandbox, the machine read-only but the worktree, a scratch HOME and `/tmp`; the worktree is the one the folder lies in, else `--worktree`. Exits with the command's code. |
@@ -781,14 +793,16 @@ open items first, then by name:
   "subtasks": {"proposed": 1, "active": 2, "done": 1, "parked": 0},
   "inbox_open": 2,
   "inbox_with_lead": 0,
+  "prs_open": [{"subtask": "s1", "ref": "someone/driver#12"}],
   "created": "2026-12-07T09:40:00Z"
 }
 ```
 
 - `path`: the task's folder; `file`: its own file, `task.trailer.md` (or `task.md`). A subtask's and an item's
   `path` is its file, whatever its name.
-- `status`: `spec`, `active`, `done` or `closed` (then also `closed`, the time, and `reason`). A gate's `status`:
-  `pending`, `open`, `approved` or `changes`. `lead` is `null` until a fork is made the lead.
+- `status`: `spec`, `active`, `merging` (G3 approved, a PR still open), `done` (then also `done`, the time) or `closed`
+  (then also `closed`, the time, and `reason`). `prs_open`: the PRs recorded open, those of parked subtasks left out;
+  `ws task prs` reads them again. A gate's `status`: `pending`, `open`, `approved` or `changes`. `lead` is `null` until a fork is made the lead.
 - `next_gate`: the first gate not `approved`, or `null` once all are. With `--all`, `workspace` tells apart the
   tasks of several workspaces. `inbox_with_lead`: its items answered `changes` that nothing supersedes yet.
 
@@ -807,7 +821,7 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
       "id": "s3", "title": "A point type", "parent": "s1",
       "fork": null, "paths": ["src/driver/**"], "test": "pytest src/driver",
       "status": "proposed", "why": "both sides share it",
-      "proposed_by": "robots-sim:driver", "item": "i7",
+      "proposed_by": "robots-sim:driver", "item": "i7", "prs": [],
       "created": "2026-12-07T16:51:00Z", "notes": "the Handoff notes section's text",
       "path": ".../subtasks/s3.trailer.md",
       "session": null
@@ -830,7 +844,8 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
 - A subtask's `session`: `null` when `fork` is empty, else `{"id", "state"}` from the workspace's registry and
   running sessions, `state` one of `running` (busy), `idle` (idle or waiting for the user), `stopped`, `done`, or
   `none` with `id` `null` when the fork named is not in the registry.
-- A subtask's `test`: the command its fork's stop hook runs from the workspace root, or `null`.
+- A subtask's `test`: the command its fork's stop hook runs from the workspace root, or `null`. Its `prs`: `{"ref",
+  "state"}` each, `state` `open`, `merged` or `closed`, as last recorded.
 - A decision's `status`: `taken` or `vetoed`. A review's `verdict`: `pass`, `changes` or `escalate`; a finding's
   `severity`: `high`, `medium` or `low`; a criterion's `met`: `true`, `false`, or `null` when the review could not
   tell. A review is the reviewer's file, written by `ws task review add`: `show` passes its front matter's `item`,

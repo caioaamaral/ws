@@ -73,7 +73,7 @@ name: bridge-v2
 package: robots-sim
 goal: Expose the DVL, IMU and thrusters to the framework with under 5 ms added latency.
 lead: robots-sim:bridge-v2-lead          # the lead session's name; empty until one is forked
-status: active                          # spec | active | done | closed
+status: active                          # spec | active | merging | done | closed
 acceptance:
   - {id: a1, text: DVL, IMU and thrusters reach the framework}
   - {id: a2, text: Added latency under 5 ms at p99, measured at G3}
@@ -88,8 +88,8 @@ created: 2026-12-07T09:40:00Z
 
 The body says the goal at length and what is out of scope. A gate's `status` is `pending` (no item yet), `open` (an
 inbox item waits), `approved`, or `changes` (the user asked for changes; a new item reopens it). The task's
-`status` is `spec` until G0 is approved, `active` until G3 is, then `done`; `ws task close` sets `closed` for a task
-dropped before G3. A gate is approved only through its inbox item.
+`status` is `spec` until G0 is approved, `active` until G3 is, then `merging` while a subtask's PR is open, then `done`;
+`ws task close` sets `closed` for a task dropped before. A gate is approved only through its inbox item.
 
 - **G0, spec:** the user's `task.md` and its acceptance criteria, before any fork works on it.
 - **G1, decomposition:** `plan.md` and the subtasks it proposes; approving it makes them `active`.
@@ -124,7 +124,7 @@ created: 2026-12-07T16:51:00Z
 
 A subtask is `proposed` until approved (by G1 for those `plan.md` starts with, or by its own `subtask-proposal` item
 or the lead for one that appears later; see the lead's triage below), `active` once approved, `done` when its fork
-says so (`ws task subtask done`), and `parked` when set aside. Its bounds become the owning fork's bounds when it is
+says so (`ws task subtask done`, refused while a PR it records in `prs` is open), and `parked` when set aside. Its bounds become the owning fork's bounds when it is
 forked.
 
 **Rationale:** `parent` and `why` give the user the tree of how the work grew, which the window draws; `fork` links a
@@ -175,7 +175,7 @@ places that can each hold a question; replacing them for task work leaves one.
 ws task new <name> --package <p> --goal "<line>" [--accept "<criterion>"]...   writes task.md, status spec
 ws task list [--all] [--json]                    the workspace's tasks (with --all, every workspace's)
 ws task show <task> [--json]                     task.md, plan, subtasks, decisions, inbox, reviews, forks
-ws task close <task> [--reason "<why>"]          status closed (done comes from G3)
+ws task close <task> [--reason "<why>"]          status closed (done comes after G3)
 ws task subtask propose <task> --title "<t>" --why "<w>" [--parent s<N>] [--paths <glob>...]
                                                   writes s<N> proposed, and a subtask-proposal item
 ws task subtask approve|park <task> <s<N>> [--note "<n>"]   the lead's or the user's direct answer
@@ -195,7 +195,7 @@ ws claude fork <entrypoint> <topic> --task <task> [--subtask s<N>] [--lead]
 
 `<task>` is `<package>/<name>`, or `<name>` alone when it is unique in the workspace; `-C <workspace>` reaches
 another workspace. Approving a gate item sets the gate `approved` in `task.md` (G0 sets the status `active`, G3
-`done`); approving a `subtask-proposal` or G1 makes its subtasks `active`. `approve`, `changes` and `park` each also
+`merging` or `done`); approving a `subtask-proposal` or G1 makes its subtasks `active`. `approve`, `changes` and `park` each also
 send a request to the task's lead (`ws claude request <lead> ...`): through its ws inbox when it runs, otherwise as a
 request file it reads at its next start. A fork with `--task` gets the subtask's bounds and `task` and `subtask` in
 its `sessions.json` entry; `--lead` makes it the task's `lead`. `inbox list` sorts gates first (G0 to G3), then by
@@ -224,6 +224,18 @@ several subtasks, so the subtask whose work another fork did has an owner to wri
 `changes` keeps that status and gets `superseded_by` once a new item of the same type names it with `--supersedes`
 (D5); until then `ws task inbox list` lists it after the open items, `with_lead` in its JSON, and a gate answered
 `changes` takes its next item only that way.
+
+**Amendment (2026-12-20):** G3 made a task `done`, and a fork its subtask, with their PRs still open, so finished work
+could still change or never land. Both now wait for the merge, with two more commands:
+
+```text
+ws task subtask pr <task> <s<N>> <pr>...   the owning fork's: the PRs the subtask waits for, kept in its `prs`
+ws task prs <task>                         reads them with gh; a merging task with none open is done
+```
+
+A command moves the task from `merging` to `done`, not `show`: a read writes nothing, and the window polls `show
+--json`, which would call GitHub at every poll. A PR closed without a merge does not hold the task, or a dropped one
+would hold it forever. Nothing watches GitHub, so a merge is noticed at the next command that reads it.
 
 ### D7: Peers MUST be computed within the task first, then from overlapping bounds as today
 

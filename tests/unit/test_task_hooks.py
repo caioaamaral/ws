@@ -75,6 +75,10 @@ def describe_session_start():
         assert 'i4' in text and 'a field for s2' not in text
         assert '`ws claude brief ask` takes only `--side`' in text
 
+    def it_says_to_record_the_pr_done_waits_for(world):
+        assert 'ws task subtask pr renderer/bridge s1 <package>#<n>' in start(world, 'f-1')
+        assert 'ws task subtask pr ' not in start(world, 'f-lead')
+
     def it_lists_the_tasks_peers_first_whatever_their_bounds(world):
         text = start(world, 'f-1')
         task_block = text.index('Sessions running now on the same task')
