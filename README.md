@@ -121,7 +121,7 @@ ws/
 ├── tests/                  # the specs: unit/, integration/, smoke/
 ├── ci/                     # ws ci: the runner, the triggers, the jobs
 ├── templates/              # the built-in templates (workspace/, instance/, package/), installed by ws bootstrap
-├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks) and linter
+├── plugins/                # the Claude Code marketplace ws: plugins ws (skills, hooks), linter, ws-inbox
 ├── doc/                    # how it works, the Claude Code setup, the document formats, the ADRs
 ├── .editorconfig           # editor formatting rules: UTF-8, LF, indentation
 └── .github/                # PR template + issue forms (bug, enhancement)
