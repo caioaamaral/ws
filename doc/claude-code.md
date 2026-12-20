@@ -345,6 +345,15 @@ every view, so an id is never given twice. A lead proposes a change with an item
 for the criteria it changes, the new text in `--text`); the user applies it with `ws task criterion ... --item i<N>`,
 which approves that item, or answers it like any other. Each change is sent to the lead as a request.
 
+**Approvals of commands:** a risky command of a fork (a force-push, a history rewrite) is approved by an item of type
+`approval`. A worker sends its lead the exact commands; the lead opens the item with `--for s<N>` (or `--for lead`)
+and one `--command` per command line, kept in the item as `fork` and `commands`. Each is one simple command, without
+`;`, `|`, a redirection or a variable, and a force-push names the commit it replaces and the commit it pushes:
+`git -C <dir> push --force-with-lease=<branch>:<sha> <remote> <sha>:refs/heads/<branch>`. `approve` refuses such an
+item to every Claude Code session, found by its environment or its parent processes. The answer goes to the fork as a
+request, and to the lead. The item grants no permission: the fork still meets Claude Code's usual prompt, because the
+item is a file any program of the user could write, and the prompt is not.
+
 **A subtask's owner** is its `fork`: set by `ws claude fork --task --subtask`, or by `ws task subtask assign <task>
 s<N> --fork <session>` (the lead's or the user's, refused to a worker) when another fork did the subtask's work, for
 example along with its own. A fork may own several subtasks: it writes the handoff notes of each (the guard lets it)
@@ -372,7 +381,7 @@ the fork assigned gets a request saying so.
 | `ws task review run [--worktree <path>] '<command>'` | The reviewer's: runs one shell command line (or, after `--`, a program and its arguments) in a review worktree's sandbox, the machine read-only but the worktree, a scratch HOME and `/tmp`; the worktree is the one the folder lies in, else `--worktree`. Exits with the command's code. |
 | `ws task review prepare <task> s<N> --range <repo>@<base>..<head> [--json]` | The reviewer's worktree: a detached git worktree at `<head>`, `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` (reused while it is at that head), and the test command to run there. Prints the path, then `run: cd <cwd> && <test>`; `--json` prints `{task, subtask, path, repo, base, head, reused, test, cwd, source, run}` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task review prepare <task> [s<N>] --clean` | Removes the task's review worktrees (of one subtask with `s<N>`). |
-| `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal`, `decision-batch` (its decisions in `--refs`) or `criterion` (the criteria it changes in `--refs`). `--supersedes` names an item of the same type answered `changes`. |
+| `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>] [--for s<N>\|lead --command '<line>'...]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal`, `decision-batch` (its decisions in `--refs`) `criterion` (the criteria it changes in `--refs`) or `approval` (the commands in `--command`, whose fork runs them in `--for`). `--supersedes` names an item of the same type answered `changes`. |
 | `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first; then, marked "(with the lead)", the items answered `changes` that nothing supersedes yet. |
 | `ws task inbox diff <task> i<N> [--json]` | The item's `range` as hunks, each line with its numbers in the old and the new file ([the review page](#the-review-page)); exit 1 "no diff" without a range. |
 | `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]... [--comment "<file>:<n>=<text>"]... [--from-ask <n>=a<N>]...` | Approves an item, once, with the review's comments. |
@@ -893,11 +902,12 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
   "vetoed": [],
   "comments": [{"file": "driver/points.cpp", "line": 55, "side": "new", "text": "Clamp before publishing.",
                 "from_ask": "a2"}],
+  "fork": null, "commands": [],
   "asks": ["<ask>, oldest first"]
 }
 ```
 
-- `type`: `gate`, `contract`, `subtask-proposal`, `decision-batch` or `criterion`; `gate` is `G0` to `G3` for a gate
+- `type`: `gate`, `contract`, `subtask-proposal`, `decision-batch`, `criterion` or `approval`; `gate` is `G0` to `G3` for a gate
   item. `from` is the session that raised it, `null` for the user's own shell.
 - `status`: `open`, `approved`, `changes` or `parked`. `supersedes`: the item this one replaces; `superseded_by`: the
   item that replaced this one. `with_lead`: `true` for an item answered `changes` that nothing supersedes yet.
@@ -906,6 +916,8 @@ plus `acceptance` (the criteria in force: a dropped one is left out) and `body`:
 - `review`: the first review among `evidence`, or `null`. `diff`: from the item's `range` front matter field
   (`<repo path>@<base>..<head>`, the path relative to the workspace or absolute, set with `inbox add --range`), by
   `git diff --numstat`, or `null`. `vetoed`: the decisions a `decision-batch` approval vetoed.
+- `fork` and `commands`: of an `approval`, the session that runs the commands and the exact command lines, in order;
+  `null` and `[]` for the other types.
 - `comments`: the review's comments of the answer, `side` `new` or `old` (a removed line), `line` `null` for a whole
   file, `from_ask` the ask it was turned from or `null`. `asks`: its asks, as `ws task asks` gives them; empty for a
   fork on the task.

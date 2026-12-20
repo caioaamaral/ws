@@ -106,7 +106,7 @@ ask() {  # ask <expected: block|pass> <reply> [<stop_hook_active>] [VAR=value...
   last=$out
 }
 ask block $'Done: the reader.\n\nShould the bridge keep the old names?'
-[[ $last == *'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion>'* &&
+[[ $last == *'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion|approval>'* &&
   $last == *decision-batch* ]] || { echo "FAIL: the lead is sent to the inbox ($last)"; failed=1; }
 ask pass $'Done: the reader.\n\nShould the bridge keep the old names?' true    # once in a row only
 ask block $'Which one do you want: **A** or **B?**'                               # emphasis around the mark

@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import TaskError, actions, asks, diff, prs, store, views, worktrees
+from . import TaskError, actions, approvals, asks, diff, prs, store, views, worktrees
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -157,7 +157,8 @@ def parser() -> argparse.ArgumentParser:
 
     inbox = commands.add_parser('inbox', help='the items waiting for the user')
     actions_in = inbox.add_subparsers(dest='action', metavar='<action>', required=True)
-    sub = command(actions_in, 'add', 'open an item: a gate, a contract change, a proposal, a decision batch',
+    sub = command(actions_in, 'add', 'open an item: a gate, a contract change, a proposal, a decision '
+                  'batch, an approval of commands',
                   cmd_inbox_add)
     sub.add_argument('task')
     sub.add_argument('--type', required=True, choices=store.ITEM_TYPES)
@@ -172,6 +173,11 @@ def parser() -> argparse.ArgumentParser:
                      'the same type and gate; a gate answered with changes takes its next item only so)')
     sub.add_argument('--text', help='what the item asks, a few lines ("-" reads stdin; default: the title)')
     sub.add_argument('--range', metavar='REPO@BASE..HEAD', help='the diff it is about (repo relative to the workspace)')
+    sub.add_argument('--for', dest='who', metavar='s<N>|lead', help='with --type approval: whose fork runs the '
+                     'commands')
+    sub.add_argument('--command', dest='commands', action='append', default=[], metavar='LINE',
+                     help='with --type approval: one exact command line (repeat); a force-push is '
+                     + approvals.PINNED)
     sub = command(actions_in, 'list', 'the open items, gates first, then by what they block; then the items answered '
                   'with changes that no item supersedes yet (with the lead)', cmd_inbox_list, read=True)
     sub.add_argument('--all', action='store_true', help='every workspace ws ls finds')
@@ -322,7 +328,8 @@ def cmd_review_prepare(place: Place, args) -> int:
 def cmd_inbox_add(place: Place, args) -> int:
     text = sys.stdin.read() if args.text == '-' else args.text
     return written(args, actions.add_item(store.find(place, args.task), args.type, args.title, args.gate, args.blocks,
-                                          args.refs, args.evidence, args.supersedes, text, args.range))
+                                          args.refs, args.evidence, args.supersedes, text, args.range, args.who,
+                                          args.commands))
 
 
 def cmd_inbox_list(place: Place, args) -> int:
@@ -330,7 +337,7 @@ def cmd_inbox_list(place: Place, args) -> int:
     if args.json:
         say(dump({'version': views.VERSION, 'items': found}))
     else:
-        say('\n'.join(views.item_line(i) for i in found) or 'no open items')
+        say('\n'.join(line for i in found for line in (views.item_line(i), *approvals.lines(i))) or 'no open items')
     return 0
 
 

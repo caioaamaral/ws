@@ -304,7 +304,8 @@ def refuse_task_question(place: Place, registry: dict, name: str) -> None:
         to = f'SendMessage to {lead}' if lead else f"SendMessage to the lead's name, from ws task show {task}"
         raise ClaudeError(f'{said}. A worker never asks the user: send the question to the lead ({to}), who answers it '
                           'or puts it in the inbox.')
-    raise ClaudeError(f'{said}: ws task inbox add {task} --type <gate|contract|decision-batch|criterion> --title '
+    raise ClaudeError(f'{said}: ws task inbox add {task} --type <gate|contract|decision-batch|criterion|approval> '
+                      '--title '
                       f'"<the question>" --text "<what it asks>". A question outside a gate becomes a decision '
                       f'(ws task decision add {task} ...) that goes in one decision-batch.')
 

@@ -138,7 +138,7 @@ lead, take over without reading a transcript.
 kind: inbox
 id: i7
 task: robots-sim/bridge-v2
-type: contract                       # gate | contract | subtask-proposal | decision-batch
+type: contract                       # gate | contract | subtask-proposal | decision-batch | criterion | approval
 gate: G2                             # for a gate item only
 title: Add a DVL message type
 from: robots-sim/bridge:s1-ros-adapter    # the session that raised it

@@ -209,7 +209,8 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
                      'question your reply ends on.')
     else:
         lines.append('- You ask the user only through the inbox: '
-                     f'`ws task inbox add {task.id} --type <gate|contract|decision-batch|criterion> --title "<t>" '
+                     f'`ws task inbox add {task.id} --type <gate|contract|decision-batch|criterion|approval> '
+                     '--title "<t>" '
                      '--blocks <id>... --refs <id>... --text "<what it asks>"`. A question outside a gate becomes a '
                      f'decision (`ws task decision add {task.id}`) that goes in one `decision-batch`. Not with '
                      'AskUserQuestion, not with `ws claude brief ask`, not as a question your reply ends on. A worker '
@@ -224,6 +225,11 @@ def start_context(place: Place, session_id: str, registry: dict) -> str | None:
         lines.append(f'- As the lead you write plan.md and decisions/ (`ws task decision add {task.id} --title "<t>"`), '
                      f'and open the gates (`ws task inbox add {task.id} --type gate --gate G<N> ...`); the user\'s '
                      'answers reach you as requests.')
+    lines.append('- A risky command that needs the user\'s yes (a force-push, a history rewrite): '
+                 + ('send your lead the exact command and why; the lead opens an `approval` item.' if sid else
+                    f'`ws task inbox add {task.id} --type approval --for <s<N>|lead> --command \'<line>\' --title '
+                    '"<t>" --text "<why, and what is lost>"`.')
+                 + ' Run it only once the item is approved; the usual permission prompt still comes.')
     lines += ['', f'`{place.short_rel(task.file)}`:', '', store.split(task.file.read_text())[0].strip()]
     if sid and task.has(sid):
         lines += ['', f'`{place.short_rel(task.path(sid))}`:', '', store.split(task.path(sid).read_text())[0].strip()]

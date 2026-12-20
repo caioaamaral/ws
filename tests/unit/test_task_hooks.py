@@ -89,7 +89,7 @@ def describe_session_start():
     def it_tells_the_lead_to_ask_only_through_the_inbox(world):
         text = task_block(start(world, 'f-lead'))
         assert ('You ask the user only through the inbox: `ws task inbox add renderer/bridge --type '
-                '<gate|contract|decision-batch|criterion>') in text
+                '<gate|contract|decision-batch|criterion|approval>') in text
         assert '`decision-batch`' in text and 'A worker never asks the user' in text and '--side' not in text
 
     def it_says_to_record_the_pr_done_waits_for(world):

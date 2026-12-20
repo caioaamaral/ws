@@ -142,7 +142,7 @@ call PASS none Bash "$(bash_ 'ws task asks renderer/bridge')"
 question=$(jq -n '{questions: [{question: "Which type?", header: "Type", multiSelect: false,
   options: [{label: "float", description: "x"}, {label: "double", description: "y"}]}]}')
 call BLOCK lead AskUserQuestion "$question"
-grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion>' "$sandbox/err" \
+grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion|approval>' "$sandbox/err" \
   || { echo "FAIL: the lead's refusal names the inbox command ($(cat "$sandbox/err"))"; failed=1; }
 call BLOCK worker AskUserQuestion "$question"
 grep -q 'a worker never asks the user: send the question to the lead (SendMessage to robots-sim:lead)' "$sandbox/err" \

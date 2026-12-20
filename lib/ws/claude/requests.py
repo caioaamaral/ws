@@ -53,7 +53,7 @@ def handling(place: Place, fork: dict | None) -> str:
                 'puts it in the inbox; start it once the lead answers. ')
     return (f'You lead the task {task}: do what a request asks when it falls within the task and is yours to decide, '
             "without asking in this session. What needs the user's yes goes in the task's inbox "
-            f'(`ws task inbox add {task} --type <gate|contract|decision-batch|criterion> --title "<t>" --text "<what '
+            f'(`ws task inbox add {task} --type <gate|contract|decision-batch|criterion|approval> --title "<t>" --text "<what '
             'it asks>"`); start it once the user approves the item. ')
 
 

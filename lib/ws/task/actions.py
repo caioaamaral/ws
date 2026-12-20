@@ -475,7 +475,8 @@ def check_ref(task: Task, ref: str, what: str) -> None:
 
 
 def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[str], refs: list[str],
-             evidence: list[str], supersedes: str | None, text: str | None, diff_range: str | None) -> Result:
+             evidence: list[str], supersedes: str | None, text: str | None, diff_range: str | None,
+             who: str | None = None, commands: list[str] | None = None) -> Result:
     if kind not in store.ITEM_TYPES:
         raise TaskError(f'ws task inbox add: --type is one of {", ".join(store.ITEM_TYPES)}')
     if (kind == 'gate') != bool(gate):
@@ -488,6 +489,13 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         raise TaskError('ws task inbox add: a decision-batch lists its decisions in --refs (d<N>...)')
     if diff_range and not re.fullmatch(r'.+@[^@\s]+\.\.[^@\s]+', diff_range):
         raise TaskError('ws task inbox add: --range is <repo path>@<base>..<head>')
+    approval = {}
+    if kind == 'approval':
+        from . import approvals
+        approval = approvals.fields(task, who, commands or [])
+        refs = refs if who == 'lead' or who in refs else [*refs, who]
+    elif who or commands:
+        raise TaskError('ws task inbox add: --for and --command go with --type approval')
     me = caller(task.place)
     now = now_iso()
     with store.locked(task.folder):
@@ -522,7 +530,7 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
         iid, path = store.new_file(task, 'i')
         item = {'kind': 'inbox', 'id': iid, 'task': task.id, 'type': kind, 'gate': gate, 'title': title.strip(),
                 'from': me, 'blocks': blocks, 'refs': refs, 'evidence': evidence, 'range': diff_range,
-                'status': 'open', 'note': '', 'created': now, 'answered': None, 'supersedes': supersedes}
+                'status': 'open', 'note': '', 'created': now, 'answered': None, 'supersedes': supersedes, **approval}
         if not diff_range:
             item.pop('range')
         store.write(path, item, (text or title).strip() + '\n', store.ITEM_FIELDS)
@@ -631,6 +639,9 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
         item, text = store.read(task.path(iid))
         if item.get('status') != 'open':
             raise TaskError(f"ws task inbox {verdict}: {iid} is {item.get('status')}; an item is answered once")
+        if item.get('type') == 'approval' and verdict == 'approve':
+            from . import approvals
+            approvals.check_user(task, iid)
         said = comments_of(task, iid, item, comments or [], from_asks or [], verdict)
         refs = [str(r) for r in views.as_list(item.get('refs'))]
         if vetoes:
@@ -706,7 +717,12 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
     told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved, said, after_g3)
     if told:
         line += f'\n{told}'
-    return Result(line, obj, unread + warnings)
+    warnings = unread + warnings
+    if item.get('type') == 'approval':
+        from . import approvals
+        told, more = approvals.tell_fork(task, iid, item, state, note, fields.get('lead'))
+        line, warnings = line + (f'\n{told}' if told else ''), warnings + more
+    return Result(line, obj, warnings)
 
 
 def settle(task: Task, moved: list[str], state: str, by: str, me: str | None, now: str) -> None:
@@ -764,6 +780,10 @@ def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict
         text.append(f"Subtasks now {'active' if state == 'approved' else 'parked'}: {', '.join(moved)}.")
     if vetoes:
         text.append(f"Vetoed: {', '.join(vetoes)}.")
+    if item.get('type') == 'approval':
+        from . import approvals
+        text += (approvals.told(task, iid, item, state, None) if item.get('fork') == lead else
+                 [f"{item.get('fork')} is told so by a request of its own."])
     if said:
         text.append('Comments on the diff:')
         text += comment_lines(task, iid, said)
