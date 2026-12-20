@@ -53,6 +53,15 @@ ws bootstrap: workspace settings (Bash(ws claude:*))
 ws bootstrap: claude-metrics' telemetry (metrics.telemetry in ~/.config/ws/config)
   ok      off (metrics.telemetry is false)
 
+ws bootstrap: the ws inbox's channel
+  note    Claude Code asks to confirm "Loading development channels" at each start of a session with its
+          inbox. Optional, to start with no question (ws never does it by itself):
+            claude plugin install ws-inbox@ws --scope user
+            sudo mkdir -p <home>
+            echo '{"channelsEnabled": true, "allowedChannelPlugins": [{"marketplace": "ws", "plugin": "ws-inbox"}]}' | sudo tee <home>/managed.json
+          <home>/managed.json is policy for every Claude Code session of this machine, and allowedChannelPlugins
+          replaces Anthropic's own list of channel plugins: add to it any of those you use.
+
 ws bootstrap: not installed (install them, then run ws bootstrap again)
   missing claude: curl -fsSL https://claude.ai/install.sh | bash
   missing gh: sudo apt install gh, then: gh auth login

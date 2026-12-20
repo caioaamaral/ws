@@ -78,7 +78,8 @@ class World:
         self.remotes.mkdir()
         gitconfig = sandbox / 'gitconfig'
         gitconfig.write_text('[user]\n\tname = ci\n\temail = ci@example.com\n[init]\n\tdefaultBranch = main\n')
-        self.env = {'HOME': str(self.home), 'PATH': str(mirror), 'LANG': 'C.UTF-8', 'GIT_CONFIG_GLOBAL': str(gitconfig),
+        self.env = {'HOME': str(self.home), 'WS_MANAGED_SETTINGS': str(self.home / 'managed.json'),
+                    'PATH': str(mirror), 'LANG': 'C.UTF-8', 'GIT_CONFIG_GLOBAL': str(gitconfig),
                     'GIT_CONFIG_NOSYSTEM': '1',
                     'WS_UV': str(executable(sandbox / 'fakes' / 'uv',
                                             FAKE_UV.format(log=sandbox / 'uv.log', tool=tool))),
