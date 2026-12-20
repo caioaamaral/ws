@@ -588,7 +588,7 @@ named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
-| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
+| `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; `ws:route`, which picks the session to resume or the entrypoint to fork for a piece of work and only answers, as a JSON route; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it

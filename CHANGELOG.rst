@@ -13,6 +13,11 @@ Unreleased
 Added
 -----
 
+- ``ws:route``, a skill of the ``ws`` plugin: it chooses where a piece of work goes, a fork to resume, an
+  entrypoint to fork with a topic and a goal, or one short question back, and ends its reply with that route as a
+  JSON object (``action`` with ``session``, ``entrypoint``, ``topic``, ``goal`` or ``question``, and ``reason``) in
+  a block fenced as ``json route``. It routes among the sessions its caller passes, or reads
+  ``ws claude list --json`` itself, and writes and starts nothing: the caller resumes or forks.
 - A role key ``made-by``: the command that makes the role's documents (``made-by = ws task new`` for the role
   ``task``). Such a role needs no template, ``ws document write`` refuses it and names the command,
   ``ws document roles`` shows it as ``made-by``, ``ws bootstrap`` writes the command as its kind's mdquill ``via``,
