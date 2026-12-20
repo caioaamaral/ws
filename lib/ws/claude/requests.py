@@ -18,6 +18,7 @@ from typing import Callable
 from . import bounds, sessions
 from ..lib import frontmatter
 from ..lib.files import FileLock, atomic_write, lock_path
+from .briefs import lead_of
 from .place import ClaudeError, Place, stem
 from .registry import is_done, load
 from .text import first_line, now_iso, utc_seconds
@@ -26,16 +27,42 @@ STATES = ('pending', 'taken', 'done', 'declined')
 CLAUDE_CLEANUP_DAYS = 30
 FIELDS = ('for', 'from', 'asked', 'state', 'now', 'title', 'taken', 'taken_by', 'done', 'declined', 'reason')
 
-NOTICE = (
-    'Requests other sessions left for you while you were not running. For each one, tell the user what it asks and '
-    'propose how you would do it; start only once the user agrees. Close each one you were given: '
-    '`ws claude request --done <id>` once its work is done, `ws claude request --decline <id> --reason "<why>"` if it '
-    'will not be done.')
+LEFT = 'Requests other sessions left for you while you were not running. '
+PROPOSE = 'For each one, tell the user what it asks and propose how you would do it; start only once the user agrees. '
+CLOSE = ('Close each one you were given: `ws claude request --done <id>` once its work is done, '
+         '`ws claude request --decline <id> --reason "<why>"` if it will not be done.')
+NOTICE = LEFT + PROPOSE + CLOSE
 
 DONE_NOTICE = (
     'Your goal is done. Decide with the user whether a request belongs to it: take it by giving yourself a new goal '
     '(`ws claude scope --goal "<one line>"`); otherwise decline it with the reason given below, which tells the asker '
     'to ask a new fork.')
+
+
+def handling(place: Place, fork: dict | None) -> str:
+    """What a session does with the requests it is given: propose in the chat and wait for the user's yes; a fork on
+    a task never asks there (ADR 0003, D5), so its lead uses the task's inbox and a worker asks the lead."""
+    if not fork or not fork.get('task'):
+        return PROPOSE
+    task, subtask = fork['task'], fork.get('subtask') or ''
+    if subtask:
+        lead = lead_of(place, task) or '<lead>'
+        return (f'You work on {subtask} of the task {task}: do what a request asks when it falls within your subtask, '
+                'without asking in this session. Anything else, and anything that needs the user\'s yes, goes to your '
+                f'lead first (`ws claude request {lead} "<question>"`, or SendMessage to `{lead}`), who answers it or '
+                'puts it in the inbox; start it once the lead answers. ')
+    return (f'You lead the task {task}: do what a request asks when it falls within the task and is yours to decide, '
+            "without asking in this session. What needs the user's yes goes in the task's inbox "
+            f'(`ws task inbox add {task} --type <gate|contract|decision-batch|criterion> --title "<t>" --text "<what '
+            'it asks>"`); start it once the user approves the item. ')
+
+
+def done_handling(place: Place, fork: dict | None) -> str:
+    """DONE_NOTICE, for a fork on a task decided without the user in the chat."""
+    if not fork or not fork.get('task'):
+        return DONE_NOTICE
+    who = f'with your lead (`{lead_of(place, fork["task"]) or "<lead>"}`)' if fork.get('subtask') else 'yourself'
+    return DONE_NOTICE.replace('with the user', who)
 
 
 def as_object(place: Place, path: Path) -> dict | None:
@@ -314,11 +341,11 @@ def for_start(place: Place, session_id: str) -> str | None:
         return None
     folder = place.requests_dir / stem(name)
     fork = registry['forks'].get(session_id)
-    lines = [NOTICE]
+    lines = [LEFT + handling(place, fork) + CLOSE]
     decline = '<why>'
     if is_done(fork):
         decline = done_reason(fork)
-        lines.append(DONE_NOTICE)
+        lines.append(done_handling(place, fork))
     notices = len(lines)
     started = sessions.process_started_at((sessions.running(place).get(session_id) or {}).get('pid'))
     for path in sorted(p for p in folder.glob('*.md') if not p.name.startswith('.')):

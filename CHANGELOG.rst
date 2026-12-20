@@ -124,6 +124,9 @@ Changed
   one is numbered (``bridge-s1-adapter-2``). A topic given by hand still wins; a fork without ``--task`` still needs
   one.
 
+- In a fork on a task, the notice that comes with requests (the start hook's and the ws inbox's) no longer says to
+  propose the work in the chat and wait for the user: the lead is sent to the task's inbox (``ws task inbox add``), a
+  worker to its lead. A session outside a task gets the same notice as before.
 - ``ws claude list`` and the other commands that read the transcripts' headers (name, first message, start
   folder) keep them in ``$XDG_CACHE_HOME/ws/headers.json`` (``~/.cache/ws``), keyed by the transcript's path, mtime
   and size: only a transcript that changed is read again, and one that only grew is read from where its entry

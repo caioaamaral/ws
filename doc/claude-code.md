@@ -168,7 +168,9 @@ instead.
   --done <id>` at the end, `--decline <id> --reason "<why>"` if it will not be done. Chosen because nothing runs
   without the user, and it works with no editor or window open. A request for a running session reaches it at once
   through its inbox (below); one for a running session without a live inbox is refused, and one for an entrypoint too,
-  since entrypoints are never worked in. A fork whose
+  since entrypoints are never worked in. A fork on a task ([Tasks](#tasks)) is told otherwise, here and by its inbox:
+  it does what falls within its task without asking in its session; for what needs the user's yes, the lead opens an
+  item in the task's inbox, and a worker asks its lead. A fork whose
   goal is done still gets its requests, and decides with the user: it takes one by giving itself a new goal, or
   declines it with the reason the hook hands it, which tells the asker to ask a new fork through a handoff (`ws claude
   fork <entrypoint> <topic> --prompt`). An open request (pending or taken) is kept until it is answered, whatever its

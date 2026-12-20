@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ws.claude import hooks, peers, registry, sessions
+from ws.claude import hooks, inbox, peers, registry, requests, sessions
 from ws.claude.place import Place
 from ws.context import Context
 from ws.task import actions, store
@@ -111,6 +111,54 @@ def describe_session_start():
         assert not world.env_file.exists() or 'WS_TASK' not in world.env_file.read_text()
         assert [p['name'] for p in peers.describe(world.place, 'f-plain', registry.load(world.place.registry_file))[1]] \
             == ['rs:s2']
+
+
+def describe_the_requests_a_session_is_given():
+    """The start hook's notice and the ws inbox's: a task fork never proposes in the chat (ADR 0003, D5)."""
+    @pytest.fixture
+    def told(world, monkeypatch):
+        monkeypatch.setattr(requests.sessions, 'process_started_at', lambda pid: None)
+        actions.set_lead(world.task, 'rs:lead', lambda name: False)
+
+        def both(session_id):
+            name = registry.load(world.place.registry_file)['forks'][session_id]['name']
+            requests.ask(world.place, name, 'Do it', False, queue=True)
+            return requests.for_start(world.place, session_id), inbox.notice(world.place, session_id)
+        return both
+
+    def it_sends_a_worker_to_its_lead(told):
+        for text in told('f-1'):
+            assert 'ws claude request rs:lead "<question>"' in text and 'SendMessage to `rs:lead`' in text
+            assert 'once the user agrees' not in text and 'tell the user' not in text
+            assert 'ws task inbox add' not in text and '--decline <id>' in text
+
+    def it_sends_the_lead_to_the_inbox(told):
+        for text in told('f-lead'):
+            assert 'ws task inbox add renderer/bridge --type' in text
+            assert 'once the user agrees' not in text and 'tell the user' not in text
+
+    def it_keeps_the_proposal_in_the_chat_outside_a_task(told):
+        at_start, running = told('f-plain')
+        assert at_start.startswith(requests.NOTICE + '\n') and running == inbox.NOTICE
+        assert requests.PROPOSE in at_start and requests.PROPOSE in running
+
+    def it_decides_a_request_of_a_done_fork_without_the_user(world, told):
+        reg = registry.load(world.place.registry_file)
+        for session_id in ('f-1', 'f-lead', 'f-plain'):
+            reg['forks'][session_id]['status'] = 'done'
+        registry.save(reg, world.place.registry_file)
+        assert 'Decide with your lead (`rs:lead`) whether' in told('f-1')[0]
+        assert 'Decide yourself whether' in told('f-lead')[0]
+        assert requests.DONE_NOTICE in told('f-plain')[0]
+
+    @pytest.mark.parametrize('session_id', ['f-1', 'f-lead', 'f-plain'])
+    def it_names_the_channel_whether_or_not_a_plugin_starts_it(world, session_id):
+        text = inbox.notice(world.place, session_id)
+        assert '<channel> events whose source names ws-inbox' in text and 'source="' not in text
+
+    def it_starts_the_inbox_when_the_registry_does_not_read(world):
+        world.place.registry_file.write_text('{"forks": ')
+        assert inbox.notice(world.place, 'f-1') == inbox.NOTICE
 
 
 def describe_brief_questions():
