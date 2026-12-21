@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Stop hook: a fork on a subtask stops only once its bounds' tests pass and its handoff notes are written.
+"""Stop hook: a task fork never ends its turn on a question to the user, and a worker stops only once its bounds'
+tests pass and its handoff notes are written.
 
-Acts only in a worker of a task (`WS_TASK` set and `WS_SUBTASK` not empty, as `ws claude fork --task --subtask` sets
-them) whose subtask is not parked; the lead and every other session stop freely. It blocks the stop
-(`{"decision": "block", "reason": ...}`) while:
+The question: in every task fork (`WS_TASK` set, as `ws claude fork --task` sets it), the lead included, a last reply
+whose last line ends with a question mark blocks the stop once (`{"decision": "block", "reason": ...}`): the reason
+says where the question goes instead. The lead asks the user only through the inbox (`ws task inbox add`); a worker
+never asks the user: it sends the question to the lead (SendMessage), who answers it or puts it in the inbox. A
+question inside a code block, inline code or a quote does not count. It blocks once in a row only: the stop that
+follows a question block is not checked for a question again (the state file records that block; Claude Code's
+`stop_hook_active` would not do, since it follows the worker's blocks too). The reply is the event's
+`last_assistant_message`, else the last assistant message of `transcript_path`.
+
+The rest acts only in a worker of a task (`WS_SUBTASK` not empty too, as `ws claude fork --task --subtask` sets it)
+whose subtask is not parked; the lead and every other session stop freely. It blocks the stop while:
 
   - the subtask file's "Handoff notes" section is empty (HTML comments do not count);
   - the bounds' tests fail. The command is the subtask's `test` field (`ws task subtask propose|approve --test`), run
@@ -16,7 +25,8 @@ The escape: after WS_TASK_STOP_BLOCKS consecutive blocks (default 3) the next st
 user saying what is still missing; the count starts again at the next stop that passes or is let through. Claude
 Code also ends a turn after eight blocks in a row whatever a hook says. WS_TASK_STOP=off turns the hook off,
 WS_TASK_TEST_TIMEOUT (seconds, default 600) bounds one test run; a run past it counts as failing. The counts and the
-last passing state are kept in $XDG_STATE_HOME/ws/task-stop/<session id>.json.
+last passing state, and whether the last block was a question's, are kept in
+$XDG_STATE_HOME/ws/task-stop/<session id>.json.
 """
 import fnmatch
 import hashlib
@@ -147,6 +157,73 @@ def run_tests(command, root, environ):
     return done.returncode == 0, tail
 
 
+def last_reply(event):
+    """The text of the turn's last reply: the event's own copy, else the transcript's last assistant message."""
+    if isinstance(event.get('last_assistant_message'), str):
+        return event['last_assistant_message']
+    text = ''
+    try:
+        with open(event.get('transcript_path') or '', errors='ignore') as transcript:
+            for line in transcript:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                message = entry.get('message') if isinstance(entry, dict) else None
+                if entry.get('type') != 'assistant' or not isinstance(message, dict):
+                    continue
+                content = message.get('content')
+                parts = [content] if isinstance(content, str) else [
+                    c.get('text', '') for c in content or [] if isinstance(c, dict) and c.get('type') == 'text']
+                if any(p.strip() for p in parts):
+                    text = '\n'.join(parts)
+    except OSError:
+        return ''
+    return text
+
+
+def ends_on_question(text):
+    """Whether the reply's last line of prose ends with a question mark: code blocks, inline code and quotes left
+    out."""
+    lines, fence = [], None
+    for line in text.splitlines():
+        mark = re.match(r'\s*(`{3,}|~{3,})', line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
+            continue
+        if mark:
+            fence = mark.group(1)
+            continue
+        if re.match(r'\s*>', line):
+            continue
+        lines.append(re.sub(r'(`+).*?\1', '', line))
+    prose = [line.strip() for line in lines if line.strip()]
+    return bool(prose) and prose[-1].rstrip('*_)"\'\u201d ').endswith(('?', '\uff1f'))
+
+
+def question_reason(task, subtask, root, environ):
+    """Where the question goes instead: the inbox for the lead, the lead for a worker."""
+    if not subtask:
+        return (f'Your reply ends on a question to the user. You lead the task {task}: the lead asks the user only '
+                f'through the inbox: `ws task inbox add {task} --type <gate|contract|decision-batch|criterion> ...`. '
+                'A question outside a gate becomes a decision (`ws task decision add`) that goes in one '
+                'decision-batch. Move the question there, then end the turn on a reply that asks nothing.')
+    lead = ''
+    try:
+        folder = task_folder(root, task, environ)
+        for name in ('task.trailer.md', 'task.md'):
+            if (folder / name).is_file():
+                lead = fields_and_body((folder / name).read_text())[0].get('lead') or ''
+                break
+    except OSError:
+        pass
+    to = f'the lead, {lead},' if isinstance(lead, str) and lead else 'the lead (its name: `ws task show ' + task + '`)'
+    return (f'Your reply ends on a question to the user. You work on {subtask} of the task {task}: a worker never asks '
+            f'the user: send the question to {to} by SendMessage; the lead answers it or puts it in the inbox. Then '
+            'end the turn on a reply that asks nothing.')
+
+
 def load(path):
     try:
         return json.loads(path.read_text())
@@ -165,7 +242,19 @@ def decide(event, environ):
     """(what to print, or None to stop quietly)."""
     task, subtask = environ.get('WS_TASK') or '', environ.get('WS_SUBTASK') or ''
     root = Path(environ.get('CLAUDE_PROJECT_DIR') or event.get('cwd') or '.')
-    if not task or not subtask or environ.get('WS_TASK_STOP') == 'off' or not (root / '.ws' / 'config').is_file():
+    if not task or environ.get('WS_TASK_STOP') == 'off' or not (root / '.ws' / 'config').is_file():
+        return None
+    session = re.sub(r'[^A-Za-z0-9._-]', '_', event.get('session_id') or 'unknown')
+    state_home = Path(environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state')
+    state_file = state_home / 'ws' / 'task-stop' / f'{session}.json'
+    state = load(state_file)
+    if state.pop('asked', False):   # the last stop was a question block: this one goes on to the other checks
+        save(state_file, state)
+    elif ends_on_question(last_reply(event)):
+        state['asked'] = True
+        save(state_file, state)
+        return {'decision': 'block', 'reason': question_reason(task, subtask, root, environ)}
+    if not subtask:
         return None
     folder = task_folder(root, task, environ) / 'subtasks'
     path = folder / f'{subtask}.trailer.md'   # trackable (mdtrack), else plain
@@ -181,10 +270,6 @@ def decide(event, environ):
         return None
     if fields.get('status') == 'parked':
         return None
-    session = re.sub(r'[^A-Za-z0-9._-]', '_', event.get('session_id') or 'unknown')
-    state_home = Path(environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state')
-    state_file = state_home / 'ws' / 'task-stop' / f'{session}.json'
-    state = load(state_file)
 
     missing = []
     if not notes(body):
