@@ -331,7 +331,7 @@ def assign(task: Task, sid: str, key: str) -> Result:
         holder = fields.get('fork')
         if holder == name:
             raise TaskError(f"ws task subtask assign: {sid} is {name}'s already")
-        if holder and not is_done(registry)(holder):
+        if holder and not is_done(registry, place)(holder):
             raise TaskError(f'ws task subtask assign: {holder} works on {sid}; end it first (ws claude scope --done, '
                             'from it) before it goes to another fork')
         fields['fork'] = name

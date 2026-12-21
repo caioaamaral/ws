@@ -44,6 +44,14 @@ def sub(place, sid):
     return frontmatter.read((place.root / 'tasks/renderer/bridge/subtasks' / f'{sid}.md').read_text())[0]
 
 
+def started(place, name):
+    """Gives the fork of a name the transcript Claude Code writes at its first message."""
+    [sid] = [sid for sid, f in forks(place).items() if f.get('name') == name]
+    transcript = place.project / f'{sid}.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text(json.dumps({'type': 'custom-title', 'customTitle': name}) + '\n')
+
+
 def describe_fork_with_a_task():
     def it_takes_the_subtasks_bounds_and_records_both_sides(place):
         started = fork.fork(place, args_of(topic='s1', task='bridge', subtask='s1'), lambda q: False, print)
@@ -65,6 +73,7 @@ def describe_fork_with_a_task():
         with pytest.raises(ClaudeError, match='proposed'):
             fork.fork(place, args_of(task='bridge', subtask='s2'), lambda q: False, print)
         fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        started(place, 'robots-sim:a')
         with pytest.raises(ClaudeError, match='works on s1'):
             fork.fork(place, args_of(topic='b', task='bridge', subtask='s1'), lambda q: False, print)
         with pytest.raises(ClaudeError, match='no subtask s9'):
@@ -78,6 +87,48 @@ def describe_fork_with_a_task():
             registry.save(data, place.registry_file)
         fork.fork(place, args_of(topic='b', task='bridge', subtask='s1'), lambda q: False, print)
         assert sub(place, 's1')['fork'] == 'robots-sim:b'
+
+    def it_lets_another_fork_take_over_from_one_never_started(place):
+        fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        fork.fork(place, args_of(topic='b', task='bridge', subtask='s1'), lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:b'
+        fork.fork(place, args_of(topic='la', task='bridge', lead=True), lambda q: False, print)
+        fork.fork(place, args_of(topic='lb', task='bridge', lead=True), lambda q: False, print)
+        task_md = frontmatter.read((place.root / 'tasks/renderer/bridge/task.md').read_text())[0]
+        assert task_md['lead'] == 'robots-sim:lb'
+
+    def it_forks_again_under_the_name_of_one_never_started(place):
+        fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        [old] = forks(place)
+        fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        [new] = forks(place)
+        assert new != old and sub(place, 's1')['fork'] == 'robots-sim:a'
+
+    def it_refuses_a_handoff_started_after_another_fork_took_its_subtask(place):
+        inside = Place(Context.from_environ({'HOME': str(place.home), 'CLAUDE_CODE_SESSION_ID': 'x'},
+                                            target=str(place.root)), place.root)
+        fork.fork(inside, args_of(topic='a', task='bridge', subtask='s1', prompt='go'), lambda q: False, print)
+        assert not sub(place, 's1').get('fork')     # a handoff alone holds nothing
+        fork.fork(place, args_of(topic='b', task='bridge', subtask='s1'), lambda q: False, print)
+        started(place, 'robots-sim:b')
+        with pytest.raises(ClaudeError, match='robots-sim:b works on s1'):
+            fork.fork(place, args_of(topic='a', handoff=str(place.root / '.ws/agents/handoffs/a.md')),
+                      lambda q: False, print)
+        assert sub(place, 's1')['fork'] == 'robots-sim:b'
+
+    def it_lists_a_fork_never_started(place):
+        fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        [line] = [line for line in listing.table(place, False) if 'robots-sim:a' in line]
+        assert 'fork of robots-sim' in line and 'never started' in line
+
+    def it_lists_a_fork_marked_done_without_a_transcript_as_done(place):
+        fork.fork(place, args_of(topic='a', task='bridge', subtask='s1'), lambda q: False, print)
+        with registry.lock(place.registry_file):
+            data = registry.load(place.registry_file)
+            next(iter(data['forks'].values())).update(status='done', done='2026-12-15')
+            registry.save(data, place.registry_file)
+        [line] = [line for line in listing.table(place, False) if 'robots-sim:a' in line]
+        assert 'done 2026-12-15' in line and 'never started' not in line
 
     def it_needs_a_subtask_or_lead_with_a_task_and_a_task_with_them(place):
         with pytest.raises(ClaudeError, match='--subtask s<N>'):

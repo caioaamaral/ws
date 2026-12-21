@@ -26,10 +26,14 @@ class Prepared:
         return f"{self.task.id} {self.subtask}: {self.fields.get('title') or ''}".strip()
 
 
-def is_done(registry: dict):
-    """A function telling whether the fork of a name no longer holds its place: marked done, or gone."""
+def is_done(registry: dict, place: Place):
+    """A function telling whether the fork of a name no longer holds its place: marked done, gone, or never started
+    (no transcript and not running: quit before its first message, it can neither work nor end itself)."""
+    from ..claude.sessions import unstarted_forks
+    unstarted = unstarted_forks(place, registry)
+
     def done(name: str) -> bool:
-        forks = [f for f in registry['forks'].values() if f.get('name') == name]
+        forks = [f for sid, f in registry['forks'].items() if f.get('name') == name and sid not in unstarted]
         return not forks or all(f.get('status') == 'done' for f in forks)
     return done
 
@@ -47,7 +51,7 @@ def prepare(place: Place, task_key: str | None, subtask: str | None, lead: bool,
         fields = store.read(task.file)[0]
         if fields.get('status') in ('done', 'closed'):
             raise ClaudeError(f"ws claude: the task {task.id} is {fields['status']}")
-        done = is_done(registry)
+        done = is_done(registry, place)
         if lead:
             if fields.get('lead') and not done(fields['lead']):
                 raise ClaudeError(f"ws claude: {task.id} has the lead {fields['lead']}; end it first (ws claude scope "
@@ -81,9 +85,9 @@ def record(prepared: Prepared, name: str, registry: dict) -> None:
     """After the fork is in the registry: the subtask names it in `fork`, or task.md in `lead`."""
     try:
         if prepared.lead:
-            actions.set_lead(prepared.task, name, is_done(registry))
+            actions.set_lead(prepared.task, name, is_done(registry, prepared.task.place))
         else:
-            actions.set_fork(prepared.task, prepared.subtask, name, is_done(registry))
+            actions.set_fork(prepared.task, prepared.subtask, name, is_done(registry, prepared.task.place))
     except TaskError as error:
         raise ClaudeError(str(error))
 

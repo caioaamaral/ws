@@ -146,6 +146,13 @@ Changed
 Fixed
 -----
 
+- A fork quit before its first message (a ``sessions.json`` entry with no transcript and no running process) kept
+  its subtask, or its task's lead, for good: ``ws claude fork --task`` and ``ws task subtask assign`` refused every
+  other fork, and a new fork under the same name, with "end it first", which no session could do. Such a fork now
+  holds nothing, and ``ws claude list`` shows it as ``never started`` instead of hiding it. A fork started but not
+  yet running (between ``ws claude fork`` and Claude Code's first file) can lose its subtask the same way; a handoff
+  not started holds nothing, as before, and starting it once another fork has the subtask is refused, naming that
+  fork.
 - ``ws bootstrap <url>`` left its staging folder ``~/ws/.bootstrap.XXXXXX`` behind when the clone failed or the
   clone could not be placed; it is now removed whatever happened. Those an earlier run left stay: remove them by
   hand.

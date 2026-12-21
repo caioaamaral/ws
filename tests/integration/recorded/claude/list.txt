@@ -8,6 +8,7 @@ sh:light                   fork of renderer/shadows       running (idle, pid 999
 renderer:plans             fork of renderer               running (waiting, pid 99999999)  1d ago   0.0 MB  f0000000
 (no name)                  fork of renderer (inferred)    stale                            4d ago   0.0 MB  a0000000
 renderer:old               fork of renderer               done 2026-10-01                  20d ago  0.0 MB  f0000000
+renderer:new               fork of renderer               never started                    -        -       f0000000
 notes                      session                        active                           1d ago   0.0 MB  a0000000
 (no name)                  legacy (started in docs)       stale                            40d ago  0.0 MB  b0000000
 --- stderr
