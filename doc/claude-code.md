@@ -230,7 +230,7 @@ the next, so the brief stays whole, and checks every write against the format.
   session of a workspace, about a dozen lines: at the end of a turn that moved its goal, `set --done --next`; every
   question its reply asks the user, `ask` (with options, a recommendation, a link, `--side` for one off the goal);
   a side turn leaves done and next as they are; no Claude Code question tool, whose answer must be typed in the
-  terminal. The goal is the session's `ws claude scope --goal`, never written twice.
+  terminal. A task fork's notice has no `ask` line: it asks only as [Tasks](#tasks) says. The goal is the session's `ws claude scope --goal`, never written twice.
 - **What the user's answers do:** a tool records them in the brief (`answer`), types them into the session as one
   prompt, `Answers to your brief of <time>:` then `<id>: <answer>`, and marks them `delivered`; the session's next
   `set` clears the questions delivered. Answers kept in the brief are never lost: `show` lists them.
@@ -382,8 +382,11 @@ handoff written for the fork carries `task`, `subtask` and `lead`, and its start
 and the items answered `changes` that wait for it to supersede them)
 to its context, with how task work is asked and answered. Its peers list first every running fork of the same task,
 overlap or not, with its subtask's id, status and title, then the peers by overlap, those already listed left out.
-Its blocking questions go to the inbox: `ws claude brief ask` without `--side` is refused with the command to use,
-and a smaller question is the lead's. `claude-metrics` records `task` and `subtask` in every event of the session.
+The context says the rule of every task fork: the lead asks the user only through the inbox
+(`ws task inbox add <task> --type <gate|contract|decision-batch|criterion> ...`), and a question outside a gate
+becomes a decision that goes in one `decision-batch`; a worker never asks the user: it sends the question to the lead
+(SendMessage), who answers it or puts it in the inbox. Neither asks with AskUserQuestion, `ws claude brief ask` or a
+question its reply ends on ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `claude-metrics` records `task` and `subtask` in every event of the session.
 
 #### The lead, the reviewer and the hooks
 
@@ -431,8 +434,14 @@ folder, Write, Edit and NotebookEdit stay inside the session's bounds (its `path
 the workspace are not its business. In Bash it checks only writes into the task folder (redirections, `tee`, `sed -i`,
 `cp`, `mv`, `rm`, `touch`), since commands write build trees and logs no bounds name.
 
-**The stop hook** (`task-stop.py`) acts in a fork on a subtask that is not parked. It blocks the stop while the
-subtask's "Handoff notes" are empty or the bounds' tests fail. The tests are the subtask's `test` command, run with
+**The stop hook** (`task-stop.py`) keeps every task fork, the lead included, from ending its turn on a question to
+the user: a last reply whose last line of prose ends with a question mark (code blocks, inline code and quotes left
+out) blocks the stop once, and the reason gives the rule. The lead asks the user only through the inbox
+(`ws task inbox add`); a worker never asks the user: it sends the question to the lead (SendMessage), who answers it
+or puts it in the inbox. The stop that follows a block (Claude Code's `stop_hook_active`) is not checked for a
+question again, so the hook blocks once in a row at most.
+
+In a fork on a subtask that is not parked, it also blocks the stop while the subtask's "Handoff notes" are empty or the bounds' tests fail. The tests are the subtask's `test` command, run with
 bash from the workspace root; without one, `ws ci` with the jobs the workspace's own `ci/triggers` names for the
 subtask's paths; without either, the notes alone count. A passing run is kept against the git state (HEAD, status and
 diff) of the repositories the paths lie in, and not repeated while it holds. After three blocks in a row
@@ -628,7 +637,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep, Glob) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)), and any reading of the asks ([the review page](#the-review-page)). `ws/hooks/test-task-guard.sh` checks it. |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
-| `Stop` | `ws/hooks/task-stop.py` | In a fork on a subtask, blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
+| `Stop` | `ws/hooks/task-stop.py` | In every task fork, blocks once a stop whose last reply ends on a question, with the inbox rule; in a fork on a subtask, also blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
 ## For tools: the JSON list, requests and handoffs
