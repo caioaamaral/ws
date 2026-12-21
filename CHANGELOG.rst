@@ -118,6 +118,13 @@ Added
   and written as they are, and numbering counts both names. ``show --json`` gives the task's own file as
   ``task.file``; ``path`` is unchanged. The task guard and the Stop hook take ``<name>.trailer.md`` as
   ``<name>.md``, and the skill ``ws:lead`` answers a note with ``mdnotes reply``, never resolving it.
+- Waits: a task fork waiting on the user in its own session shows in ``ws task inbox list`` (``waiting in their
+  session:``, and ``waits`` in its JSON), ``ws task show`` (``waits``) and ``ws task list --json`` (``waiting``). The
+  new hook ``task-wait.py`` records three kinds, one per session in ``$XDG_STATE_HOME/ws/waits/``: a permission dialog
+  left open, a call auto mode refused (``PermissionDenied``), and a turn that ended on a question. Each ends when the
+  fork gets past it; a session that ended or is not running keeps a refusal or a question as ``ended``, to answer by
+  resuming it. ``ws task wait clear <task> <session>`` lets one go. The stop hook's question rule moves into
+  ``hooks/shared/reply.py``, which both hooks read.
 
 Changed
 -------

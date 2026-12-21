@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import TaskError, actions, approvals, asks, diff, prs, store, views, worktrees
+from . import TaskError, actions, approvals, asks, diff, prs, store, views, waits, worktrees
 from ..claude.place import ClaudeError, Place
 
 DESCRIPTION = """Tasks above forks: one goal with acceptance criteria, split into subtasks that forks do, and an
@@ -154,6 +154,13 @@ def parser() -> argparse.ArgumentParser:
     sub = command(commands, 'asks', "the asks of a task's items, or of one item, oldest first", cmd_asks, read=True)
     sub.add_argument('task')
     sub.add_argument('item', metavar='i<N>', nargs='?')
+
+    wait = commands.add_parser('wait', help='a task fork waiting on the user in its own session (the hook task-wait.py)')
+    actions_wait = wait.add_subparsers(dest='action', metavar='<action>', required=True)
+    sub = command(actions_wait, 'clear', "remove a session's wait: a refusal the user will not approve, an ended wait "
+                  'the user will not resume', cmd_wait_clear)
+    sub.add_argument('task')
+    sub.add_argument('session', help="the fork's name or session id")
 
     inbox = commands.add_parser('inbox', help='the items waiting for the user')
     actions_in = inbox.add_subparsers(dest='action', metavar='<action>', required=True)
@@ -333,11 +340,18 @@ def cmd_inbox_add(place: Place, args) -> int:
 
 
 def cmd_inbox_list(place: Place, args) -> int:
-    found = views.open_items([t for p in places(place, args.all) for t in store.every(p)])
+    tasks = [t for p in places(place, args.all) for t in store.every(p)]
+    found, waiting = views.open_items(tasks), waits.of_tasks(tasks)
     if args.json:
-        say(dump({'version': views.VERSION, 'items': found}))
+        say(dump({'version': views.VERSION, 'items': found, 'waits': waiting}))
     else:
-        say('\n'.join(line for i in found for line in (views.item_line(i), *approvals.lines(i))) or 'no open items')
+        say(views.inbox_text(found, waiting))
+    return 0
+
+
+def cmd_wait_clear(place: Place, args) -> int:
+    line, removed = waits.clear(store.find(place, args.task), args.session)
+    say(dump({'version': views.VERSION, 'removed': removed}) if args.json else line)
     return 0
 
 

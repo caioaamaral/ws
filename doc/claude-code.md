@@ -382,7 +382,8 @@ the fork assigned gets a request saying so.
 | `ws task review prepare <task> s<N> --range <repo>@<base>..<head> [--json]` | The reviewer's worktree: a detached git worktree at `<head>`, `scratchpads/<package>/wt-review-<name>-s<N>-<short head>` (reused while it is at that head), and the test command to run there. Prints the path, then `run: cd <cwd> && <test>`; `--json` prints `{task, subtask, path, repo, base, head, reused, test, cwd, source, run}` ([the reviewer](#the-lead-the-reviewer-and-the-hooks)). |
 | `ws task review prepare <task> [s<N>] --clean` | Removes the task's review worktrees (of one subtask with `s<N>`). |
 | `ws task inbox add <task> --type <type> --title "<t>" [--gate G<N>] [--blocks <id>...] [--refs <id>...] [--evidence <path>...] [--supersedes i<N>] [--text "<what it asks>"] [--range <repo>@<base>..<head>] [--for s<N>\|lead --command '<line>'...]` | Opens an item: `gate` (with `--gate`), `contract`, `subtask-proposal`, `decision-batch` (its decisions in `--refs`) `criterion` (the criteria it changes in `--refs`) or `approval` (the commands in `--command`, whose fork runs them in `--for`). `--supersedes` names an item of the same type answered `changes`. |
-| `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first; then, marked "(with the lead)", the items answered `changes` that nothing supersedes yet. |
+| `ws task inbox list [--all] [--json]` | The open items, gates first (G0 to G3), then by how many active or proposed subtasks they hold back, then oldest first; then, marked "(with the lead)", the items answered `changes` that nothing supersedes yet; then, under `waiting in their session:`, the task forks waiting on the user in their own session ([the waits hook](#the-lead-the-reviewer-and-the-hooks)). |
+| `ws task wait clear <task> <session>` | Removes the wait of a fork (its name or id): a refusal the user will not approve, an ended wait the user will not resume. Prints what it removed, or that there was none. |
 | `ws task inbox diff <task> i<N> [--json]` | The item's `range` as hunks, each line with its numbers in the old and the new file ([the review page](#the-review-page)); exit 1 "no diff" without a range. |
 | `ws task inbox approve <task> i<N> [--note "<n>"] [--veto d<N>]... [--comment "<file>:<n>=<text>"]... [--from-ask <n>=a<N>]...` | Approves an item, once, with the review's comments. |
 | `ws task inbox changes <task> i<N> [--note "<n>"] [--comment ...]... [--from-ask ...]...` | Asks for changes, with a note, comments or both; the item waits with the lead until a new one supersedes it. |
@@ -479,6 +480,25 @@ subtask's paths; without either, the notes alone count. A passing run is kept ag
 diff) of the repositories the paths lie in, and not repeated while it holds. After three blocks in a row
 (`WS_TASK_STOP_BLOCKS`), the next stop goes through and the user is told what is missing; `WS_TASK_STOP=off` turns it
 off, `WS_TASK_TEST_TIMEOUT` (600 s) bounds a run.
+
+**The waits hook** (`task-wait.py`) records that a task fork, the lead or a worker, waits on the user in its own
+session, where nobody looks, so `ws task inbox list`, `ws task show` and the Tasks view show it. One wait per session,
+in `$XDG_STATE_HOME/ws/waits/<session id>.json`, of three kinds:
+
+- `permission`: a permission dialog left open, written at `PermissionRequest` and shown once its `Notification`
+  (`permission_prompt`) comes, about 6 s later; it ends at the next `PostToolUse`, `PostToolUseFailure`, `Stop`,
+  `Interrupt` or `UserPromptSubmit`.
+- `denied`: a call auto mode refused (`PermissionDenied`, which raises no dialog). It ends only when the same call
+  goes through (the user approved it in `/permissions`, "Recently blocked", and the fork retried it), or with
+  `ws task wait clear`. A wait written over it keeps it, and it comes back when that one ends.
+- `question`: a turn that ended on a question, by the stop hook's rule (`hooks/shared/reply.py`). It ends when the
+  fork works again (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`) or its next stop asks nothing.
+
+`SessionEnd` drops a `permission` wait and marks the others `ended`; a reader takes a wait whose session is not
+running as ended too, and an ended wait is answered by resuming the session (`SessionStart` with source `resume`
+takes `ended` back). A wait is not shown once the fork's subtask is `done` or `parked`, nor the lead's once the task is
+`done`. The hook does nothing outside a task fork, never blocks anything, and `WS_TASK_WAIT=off` turns it off.
+`ws/hooks/test-task-wait.sh` checks it.
 
 #### The review page
 
@@ -670,6 +690,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
 | `Stop` | `ws/hooks/task-stop.py` | In every task fork, blocks once a stop whose last reply ends on a question, with the inbox rule; in a fork on a subtask, also blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
+| `PermissionRequest`, `Notification` (`permission_prompt`), `PermissionDenied`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `Interrupt`, `UserPromptSubmit`, `SessionStart` (`resume`), `SessionEnd` | `ws/hooks/task-wait.py` | In a fork on a task, records that it waits on the user in its own session (a dialog, a refused call, a question) and when that ends ([the waits hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-wait.sh` checks it. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 
 ## For tools: the JSON list, requests and handoffs
@@ -970,6 +991,13 @@ printed by `ws task ask --json` with `"version": 1`:
 **The inbox:** `ws task inbox list --json` prints `{"version": 1, "items": [<item>...]}`, the open items of the
 workspace's tasks (every workspace's with `--all`), sorted gates first (G0 to G3), then by `blocked_count`, largest
 first, then oldest first; after them, sorted the same way, the items with `with_lead` true (`status` `changes`).
+Next to `items`, `waits` lists the task forks waiting on the user in their own session ([the waits
+hook](#the-lead-the-reviewer-and-the-hooks)), oldest first, each `{session_id, session, role, subtask, task, workspace,
+workspace_root, kind, what, ended, since}`: `role` `lead` or `worker` (`subtask` `null` for the lead), `kind`
+`permission`, `denied` or `question`, `what` one line of at most 200 characters (the tool and its input, with auto
+mode's reason for `denied`, or the question), `ended` true when the session ended or is not running (resume it to
+answer). `ws task show --json` has the task's own `waits`, and each task of `ws task list --json` its `waiting`, how
+many there are.
 
 **Writes:** each prints one line and exits 0, or prints the reason on stderr and exits 1 (2 for a wrong use); with
 `--json` it prints the object it wrote, with `"version": 1` (a task, a subtask, a decision, an item). The window
