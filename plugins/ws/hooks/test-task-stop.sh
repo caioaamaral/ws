@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # task-stop.py in a sandbox workspace: a worker stops only with its handoff notes written and its tests passing; a
 # passing run is not repeated while the repository does not change; the escape after three blocks; the ci triggers
-# when the subtask has no test command; the lead, a parked subtask and a session without a task stop freely; a trackable subtask file is read the same;
+# when the subtask has no test command; the lead, a parked subtask and a session without a task stop freely; a done
+# subtask runs no test and is asked once for its wrap-up, and so is the lead once its merging task is done; a trackable subtask file is read the same;
 # a task fork, the lead included, whose last reply ends on a question is blocked once, told where the question goes.
 set -uo pipefail
 hook=$(cd "$(dirname "$0")" && pwd)/task-stop.py
@@ -72,7 +73,11 @@ subtask '' "$test_line" parked
 stop pass
 before=$(wc -l <"$runs")
 subtask '' "$test_line" done
-stop pass                                      # done: its fork stops, its test not run
+stop block                                     # done: its test not run; asked once for the wrap-up (issue 0022)
+[[ $last == *'ws:wrap-up'* && $last == *'waiting for the user to close'* ]] ||
+  { echo "FAIL: a done subtask asks for the wrap-up ($last)"; failed=1; }
+stop pass                                      # asked once: then its fork stops
+stop pass
 [[ $(wc -l <"$runs") == "$before" ]] || { echo 'FAIL: a done subtask'"'"'s test was run'; failed=1; }
 subtask '' "$test_line"
 stop pass WS_SUBTASK=
@@ -150,13 +155,20 @@ session=w-1 ask block $'Notes written.\n\nShall I push it?' true WS_SUBTASK=s1  
 # a fork given the subtask by `ws task subtask assign`, without WS_SUBTASK: found by its name in the registry
 mkdir -p "$w/.claude"
 echo '{"forks": {"f-1": {"name": "robots-sim/renderer:fix"}}}' >"$w/.claude/sessions.json"
-assigned() {  # assigned <fork> <status> <notes>
-  printf -- '---\nkind: subtask\nid: s2\nfork: %s\npaths: ["src/a/**"]\nstatus: %s\n---\n# s2\n\n## Handoff notes\n\n%s\n' \
-    "$1" "$2" "$3" >"$t/subtasks/s2.md"
+assigned() {  # assigned <fork> <status> <notes> [<test field line>]
+  printf -- '---\nkind: subtask\nid: s2\nfork: %s\npaths: ["src/a/**"]\n%sstatus: %s\n---\n# s2\n\n## Handoff notes\n\n%s\n' \
+    "$1" "${4:+$4$'\n'}" "$2" "$3" >"$t/subtasks/s2.md"
 }
 assigned robots-sim/renderer:fix active ''
 stop block WS_TASK= WS_SUBTASK=
 [[ $last == *'s2 of the task renderer/bridge'* && $last == *'s2.md'* ]] || { echo "FAIL: assigned, names s2 ($last)"; failed=1; }
+assigned robots-sim/renderer:fix active 'Done.'
+stop pass WS_TASK= WS_SUBTASK=
+assigned robots-sim/renderer:fix active 'Done.' 'test: "echo s2 >> '"$runs"'; false"'
+before=$(wc -l <"$runs")
+stop block WS_TASK= WS_SUBTASK=                # its test runs, and fails
+[[ $(wc -l <"$runs") -gt $before && $last == *'tests of your bounds fail (s2 of renderer/bridge)'* ]] ||
+  { echo "FAIL: an assigned fork's test runs ($last)"; failed=1; }
 assigned robots-sim/renderer:fix active 'Done.'
 stop pass WS_TASK= WS_SUBTASK=
 # its reply ends on a question: blocked once, sent to the lead of the task its subtask belongs to
@@ -166,8 +178,13 @@ session=f-1 ask block $'Done.\n\nShall I push it?' false WS_TASK= WS_SUBTASK=
 session=f-1 ask pass $'Done.\n\nShall I push it?' true WS_TASK= WS_SUBTASK=   # once in a row only
 assigned robots-sim/renderer:other active ''
 stop pass WS_TASK= WS_SUBTASK=                 # another fork's
-assigned robots-sim/renderer:fix done ''
-stop pass WS_TASK= WS_SUBTASK=                 # done: no longer the fork's to finish
+assigned robots-sim/renderer:fix done '' 'test: "echo s2 >> '"$runs"'; false"'
+before=$(wc -l <"$runs")
+stop block WS_TASK= WS_SUBTASK=                # done: its test not run; asked once for the wrap-up
+[[ $last == *'s2 of the task renderer/bridge is done'* && $last == *'ws:wrap-up'* ]] ||
+  { echo "FAIL: an assigned fork's done subtask asks for the wrap-up ($last)"; failed=1; }
+stop pass WS_TASK= WS_SUBTASK=                 # asked once: then the fork stops
+[[ $(wc -l <"$runs") == "$before" ]] || { echo 'FAIL: an assigned done subtask'"'"'s test was run'; failed=1; }
 rm "$t/subtasks/s2.md" "$w/.claude/sessions.json"
 
 # the fork's checkout, a worktree of src/a in the bounds, is what both kinds of test see at src/a
@@ -204,5 +221,35 @@ fork_subtask 'test: "true"'
 stop escape PATH="$nobwrap"                     # passing, still told (a systemMessage)
 [[ $last == *'no bwrap'*'scratchpads/renderer/wt-fix'* ]] || { echo "FAIL: no bwrap, said on a pass ($last)"; failed=1; }
 
-[[ $failed == 0 ]] && echo 'task-stop.py: notes, tests, the cache, the escape, the triggers, who is checked, the question, assigned forks, the fork'"'"'s checkout'
+# the lead: a merging task is checked with ws task prs first, the wrap-up asked once it is done
+lead_task() { printf -- '---\nkind: task\nname: bridge\nstatus: %s\nlead: robots-sim/renderer:bridge\n---\n# bridge\n' \
+  "$1" >"$t/task.md"; }
+mkdir -p "$sandbox/lead-bin"
+printf '#!/bin/sh\necho "$*" >>%s\n[ -f %s ] && sed -i "s/^status: merging/status: done/" %s\nexit 0\n' \
+  "$sandbox/prs-calls" "$sandbox/prs-merged" "$t/task.md" >"$sandbox/lead-bin/ws"
+chmod +x "$sandbox/lead-bin/ws"
+lead() {  # lead <expected: block|pass>: the lead's Stop event (session l-1), the fake ws on its PATH
+  local out
+  out=$(echo '{"session_id": "l-1", "last_assistant_message": "Done."}' |
+    env -i PATH="$sandbox/lead-bin:/usr/bin:/bin" HOME="$sandbox" XDG_STATE_HOME="$sandbox/state" \
+      CLAUDE_PROJECT_DIR="$w" WS_HOME="$sandbox" WS_TASK=renderer/bridge WS_SUBTASK= "$hook")
+  [[ $1 == block && $out == *'"decision": "block"'* || $1 == pass && -z $out ]] ||
+    { echo "FAIL ($LINENO): the lead, expected $1: $out"; failed=1; }
+  last=$out
+}
+lead_task active
+lead pass
+[[ ! -e $sandbox/prs-calls ]] || { echo 'FAIL: ws task prs run for an active task'; failed=1; }
+lead_task merging
+lead pass                                      # a PR still open: still merging
+grep -qx -- "-C $w task prs renderer/bridge" "$sandbox/prs-calls" ||
+  { echo "FAIL: ws task prs ($(cat "$sandbox/prs-calls"))"; failed=1; }
+touch "$sandbox/prs-merged"
+lead block                                     # the last PR merged: done, and the wrap-up asked
+[[ $last == *'task renderer/bridge is done'* && $last == *'ws:wrap-up'* ]] ||
+  { echo "FAIL: the lead's wrap-up ($last)"; failed=1; }
+lead pass
+lead pass
+
+[[ $failed == 0 ]] && echo 'task-stop.py: notes, tests, the cache, the escape, the triggers, who is checked, the question, assigned forks, the fork'"'"'s checkout, the wrap-up'
 exit $failed

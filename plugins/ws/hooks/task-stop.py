@@ -31,11 +31,17 @@ tests run (bwrap, the rest of the machine as it is), so both kinds of test, whic
 checkout and not the package's own; its paths count for the triggers as the repository's. Without bwrap the tests run
 on the paths as they are.
 
+The end: once the task is `done` (lead) or the worker's subtask is `done`, the hook checks nothing more: the first
+stop after it is blocked once, asking for the skill `ws:wrap-up` and a last reply that says the session is finished and
+waits for the user to close it; later stops go through. While the task is `merging`, the lead's and an active worker's
+stops first run `ws task prs <task>` (at most 60 s, its failures ignored), which marks the task done once no PR holds it
+back.
+
 The escape: after WS_TASK_STOP_BLOCKS consecutive blocks (default 3) the next stop goes through, with a message to the
 user saying what is still missing; the count starts again at the next stop that passes or is let through. Claude
 Code also ends a turn after eight blocks in a row whatever a hook says. WS_TASK_STOP=off turns the hook off,
-WS_TASK_TEST_TIMEOUT (seconds, default 600) bounds one test run; a run past it counts as failing. The counts and the
-last passing state, and whether the last block was a question's, are kept in
+WS_TASK_TEST_TIMEOUT (seconds, default 600) bounds one test run; a run past it counts as failing. The counts, the
+last passing state, whether the last block was a question's and the wrap-ups asked are kept in
 $XDG_STATE_HOME/ws/task-stop/<session id>.json, the overlay's mount points next to it.
 """
 import fnmatch
@@ -310,8 +316,8 @@ def session_name(root, session_id):
     return name if isinstance(name, str) else ''
 
 
-def assigned(root, name, environ):
-    """[(task, subtask, path)] of the active subtasks whose `fork` is `name`, in every task of the workspace."""
+def assigned(root, name, environ, status='active'):
+    """[(task, subtask, path)] of the subtasks in `status` whose `fork` is `name`, in every task of the workspace."""
     home = Path(environ.get('WS_HOME') or Path.home() / 'ws')
     pattern = git_config(root / '.ws' / 'config', 'role.task.path') or git_config(home / '.ws' / 'config',
                                                                                   'role.task.path')
@@ -322,7 +328,7 @@ def assigned(root, name, environ):
     for path in sorted(root.glob(pattern.replace('<package>', '*').replace('<name>', '*') + '/subtasks/*.md')):
         match = shape.fullmatch(path.relative_to(root).as_posix())
         read = read_subtask(path) if match else None
-        if read and read[0].get('fork') == name and read[0].get('status') == 'active':
+        if read and read[0].get('fork') == name and read[0].get('status') == status:
             found.append((f"{match['package']}/{match['name']}", match['sid'], path))
     return found
 
@@ -384,6 +390,64 @@ def check(root, task, subtask, path, fields, body, state, scratch, environ):
     return missing, said
 
 
+def task_status(root, task, environ):
+    """The task's `status` field, '' when its file cannot be read."""
+    folder = task_folder(root, task, environ)
+    for name in ('task.trailer.md', 'task.md'):
+        try:
+            text = (folder / name).read_text()
+        except OSError:
+            continue
+        trailer = list(re.finditer(r'^<!-- trailer v1\r?$', text, re.M))
+        status = fields_and_body(text[:trailer[-1].start()] if trailer else text)[0].get('status')
+        return status if isinstance(status, str) else ''
+    return ''
+
+
+def check_prs(root, task, environ):
+    """`ws task prs <task>`: reads the PRs of a `merging` task again, and marks it done once none holds it back."""
+    ws = find_ws(environ)
+    if not ws:
+        return
+    try:
+        subprocess.run([ws, '-C', str(root), 'task', 'prs', task], cwd=root, capture_output=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def wrap_up(state, state_file, ended):
+    """The one block that asks a finished session for its wrap-up: `ended` is [(task, subtask)], subtask '' for the
+    lead's task; None once each was asked."""
+    asked = state.get('wrapped') if isinstance(state.get('wrapped'), list) else []
+    new = [(t, s) for t, s in ended if f'{t} {s}'.strip() not in asked]
+    if not new:
+        return None
+    state['wrapped'] = asked + [f'{t} {s}'.strip() for t, s in new]
+    save(state_file, state)
+    if new[0][1]:
+        what = ' and '.join(f'{s} of the task {t}' for t, s in new) + (' are done' if len(new) > 1 else ' is done')
+    else:
+        what = f'The task {new[0][0]} is done: no PR of its subtasks is open'
+    return {'decision': 'block',
+            'reason': f'{what}, so there is nothing left to check or to build. Run the skill `ws:wrap-up` now, then end '
+                      'the turn on a last reply that says you are finished and are waiting for the user to close this '
+                      'session. Do not end the session yourself and do not start other work.'}
+
+
+def finished(root, state, state_file, environ, ended):
+    """The wrap-up block of a session with nothing left to check: the lead (WS_TASK, no WS_SUBTASK) once its task is
+    done; a worker once its subtasks are, WS_SUBTASK's and those assigned to it by name (`ended`); None otherwise."""
+    task, subtask = environ.get('WS_TASK') or '', environ.get('WS_SUBTASK') or ''
+    if task and not subtask:
+        return wrap_up(state, state_file, [(task, '')]) if task_status(root, task, environ) == 'done' else None
+    if task:
+        read = read_subtask(subtask_path(task_folder(root, task, environ) / 'subtasks', subtask))
+        if read and read[0].get('status') == 'done' and (task, subtask) not in ended:
+            ended = [(task, subtask)] + ended
+    return wrap_up(state, state_file, ended)
+
+
 def decide(event, environ):
     """(what to print, or None to stop quietly)."""
     root = Path(environ.get('CLAUDE_PROJECT_DIR') or event.get('cwd') or '.')
@@ -391,10 +455,14 @@ def decide(event, environ):
         return None
     task, subtask = environ.get('WS_TASK') or '', environ.get('WS_SUBTASK') or ''
     mine = owned(root, event, environ)
-    if not task and not mine:
+    ended = []   # the done subtasks assigned to it by name, for its wrap-up; never the lead's
+    if not mine and not (task and not subtask):
+        name = session_name(root, event.get('session_id') or '')
+        ended = [m[:2] for m in assigned(root, name, environ, 'done')] if name else []
+    if not task and not mine and not ended:
         return None
     if not task:   # a fork assigned its subtask: the question goes where that subtask's worker sends it
-        task, subtask = mine[0][:2]
+        task, subtask = (mine or ended)[0][:2]
     session = re.sub(r'[^A-Za-z0-9._-]', '_', event.get('session_id') or 'unknown')
     state_home = Path(environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state')
     state_file = state_home / 'ws' / 'task-stop' / f'{session}.json'
@@ -405,8 +473,11 @@ def decide(event, environ):
         state['asked'] = True
         save(state_file, state)
         return {'decision': 'block', 'reason': question_reason(task, subtask, root, environ)}
-    if not mine:
-        return None
+    lead = bool(environ.get('WS_TASK')) and not environ.get('WS_SUBTASK')
+    if (mine or lead) and task_status(root, task, environ) == 'merging':
+        check_prs(root, task, environ)   # the lead's or an active worker's: may mark the task done
+    if not mine:   # nothing left to check: a finished session is asked once for its wrap-up
+        return finished(root, state, state_file, environ, ended)
 
     missing, said = [], []
     for task, subtask, path, fields, body in mine:

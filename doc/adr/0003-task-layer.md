@@ -238,7 +238,13 @@ ws task prs <task>                         reads them with gh; a merging task wi
 
 A command moves the task from `merging` to `done`, not `show`: a read writes nothing, and the window polls `show
 --json`, which would call GitHub at every poll. A PR closed without a merge does not hold the task, or a dropped one
-would hold it forever. Nothing watches GitHub, so a merge is noticed at the next command that reads it.
+would hold it forever. Nothing watches GitHub, so a merge is noticed at the next command that reads it; while the
+task is `merging`, the stop hook of the lead and of each active fork runs `ws task prs` at every stop.
+
+Once a fork's subtask is done, or the lead's task, its stop hook checks nothing more and blocks one stop to ask for the
+skill `ws:wrap-up`; the session then says it is finished and waits for the user to close it, never ending itself. A
+done subtask's tests are not run again: its worktree may be gone once its PR is merged, and its test could only
+fail.
 
 ### D7: Peers MUST be computed within the task first, then from overlapping bounds as today
 
