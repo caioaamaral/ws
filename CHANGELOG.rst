@@ -167,6 +167,11 @@ Fixed
   by hand; each command now records one round per file it changed, ``ws task <command>``. A note mdnotes wrote while
   a command rewrote the file was lost; the write now starts again when the file changed meanwhile. A failed
   ``mdtrack init`` left the files the command had made (a plain subtask, an empty item); they are now removed.
+- ``ws task``: a note mdnotes wrote in the instant between a command's last check and its rename was still lost.
+  ``store.write`` now holds the trailer lock, the ``flock`` on the file's folder that mdtrailer, mdnotes and mdtrack
+  take from mdtrailer 0.3.0 on, from its read to its rename. A note written meanwhile waits and is kept. The lock is
+  taken without mdtrailer, so it holds whatever version is installed; with older tools, the retry above stays. It
+  waits up to ``MDTRAILER_LOCK_WAIT`` seconds (10), then fails with nothing written.
 - ``ws bootstrap <url>`` left its staging folder ``~/ws/.bootstrap.XXXXXX`` behind when the clone failed or the
   clone could not be placed; it is now removed whatever happened. Those an earlier run left stay: remove them by
   hand.

@@ -303,9 +303,11 @@ reads a file without it, and each write puts it back byte for byte. Without `mdt
 started before, the files stay plain `<name>.md`; `ws task` reads and writes both, and `mdtrack init <file>`
 converts one by hand. Every rule below holds for both names. Each command records one mdtrack round per trackable
 file whose text it changed, `ws task <command>` (for example `ws task inbox approve`), its files sharing one round id,
-so `mdtrack check` finds nothing changed by hand. A note mdnotes writes while a command rewrites the file is kept: the
-write starts again when the file changed since it was read. A command that fails, `mdtrack init` included, removes
-the files it made, so no half-made task, subtask or item stays behind.
+so `mdtrack check` finds nothing changed by hand. A note mdnotes writes while a command rewrites the file is kept:
+each write holds the trailer lock, the `flock` on the file's folder that mdtrailer's tools take too (mdtrailer 0.3.0
+on), from its read to its rename, waiting up to `MDTRAILER_LOCK_WAIT` seconds (10); with an older mdnotes, the write
+starts again when the file changed since it was read. A command that fails, `mdtrack init` included, removes the
+files it made, so no half-made task, subtask or item stays behind.
 
 **The gates:** G0 spec (`task.md` before any fork works on it), G1 decomposition (`plan.md` and the subtasks it
 proposes), G2 contracts (`contracts/`, frozen once approved), G3 integration (the result against every criterion,
