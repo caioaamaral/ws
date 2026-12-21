@@ -6,6 +6,7 @@ entry; the subtask file names it in `fork`, task.md in `lead`.
 """
 from __future__ import annotations
 
+import re
 import shlex
 
 from . import TaskError, actions, store, views
@@ -24,6 +25,26 @@ class Prepared:
         if self.lead:
             return f'lead of the task {self.task.id}: {store.read(self.task.file)[0].get("goal") or ""}'.strip()
         return f"{self.task.id} {self.subtask}: {self.fields.get('title') or ''}".strip()
+
+    @property
+    def topic(self) -> str:
+        """The topic of a fork started with no topic: `<task-name>-lead` for the lead, `<task-name>-<id>-<title>` for a
+        subtask's fork, the title cut at a word to at most 30 characters."""
+        name = self.task.id.split('/')[-1]
+        if self.lead:
+            return f'{name}-lead'
+        return '-'.join(part for part in (name, self.subtask, title_words(self.fields.get('title') or '')) if part)
+
+
+def title_words(title: str, limit: int = 30) -> str:
+    """A title as topic words: lower case, an apostrophe dropped (subtask's, subtasks), every other run of
+    non-alphanumerics one dash, cut after the last whole word that fits in `limit` (the first word cut short when
+    even it is longer)."""
+    words = re.sub(r'[^a-z0-9]+', '-', re.sub(r"['\u2019]", '', title.lower())).strip('-')
+    if len(words) <= limit:
+        return words
+    cut = words[:limit + 1].rfind('-')
+    return words[:cut] if cut > 0 else words[:limit]
 
 
 def is_done(registry: dict, place: Place):

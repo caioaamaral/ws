@@ -128,8 +128,13 @@ ws task subtask assign <task> s<N> --fork <session name|id>
 Once a subtask is `active` (G1, its proposal, or your approval), fork its worker:
 
 ```sh
-ws claude fork <entrypoint> <topic> --task <task> --subtask s<N> --prompt -   # its brief on stdin
+ws claude fork <entrypoint> --task <task> --subtask s<N> --prompt -   # its brief on stdin
 ```
+
+Leave the topic out: the fork is named `<entrypoint>:<task-name>-s<N>-<title>`, the task's name without its package
+and the subtask's title in lower case, cut at a word to 30 characters (`robots-sim:bridge-s1-expose-the-lidar`), so
+every fork says which task it works on. A topic given by hand still wins; the lead's own fork is `<task-name>-lead`.
+The next fork after a done one gets a number (`-2`).
 
 The brief names the subtask, its criteria, its contracts and its test command; never your own reasoning or
 transcript. It also carries the rule, in these words: "You never ask the user: send the question to the lead

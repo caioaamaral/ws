@@ -2,13 +2,15 @@ exit 0
 --- stdout
 usage: ws claude fork [-h] [--name NAME] [--goal GOAL] [--paths GLOB [GLOB ...]] [--handoff FILE]
                       [--prompt TEXT] [--task TASK] [--subtask s<N>] [--lead] [--start] [--print]
-                      entrypoint topic
+                      entrypoint [topic]
 
 positional arguments:
   entrypoint            e.g. robots-sim or robots-sim/renderer
   topic                 short topic; the session is named <entrypoint>:<topic>, e.g. robots-
                         sim/renderer:shadows (a topic that already has a colon is used as the
-                        whole name; an entrypoint with a tag names its forks <tag>:<topic>)
+                        whole name; an entrypoint with a tag names its forks <tag>:<topic>). With
+                        --task it may be left out: <task-name>-<id>-<title> for a subtask, <task-
+                        name>-lead for the lead
 
 options:
   -h, --help            show this help message and exit

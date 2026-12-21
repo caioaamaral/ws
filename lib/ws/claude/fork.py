@@ -60,6 +60,23 @@ def task_arg(args) -> str | None:
     return getattr(args, 'task', None)
 
 
+def free_topic(place: Place, entrypoint: str, entry: dict, topic: str, registry: dict) -> str:
+    """A task fork's default topic, numbered (`-2`, `-3`...) while forks that are all done hold its name, so the
+    next fork on a subtask (or the next lead) gets a name of its own. A fork never started gives its name up, and one
+    not done keeps it, for the refusal that follows."""
+    unstarted = set(sessions.unstarted_forks(place, registry))
+
+    def holders(candidate: str) -> list[dict]:
+        name = fork_name(entrypoint, entry, candidate)
+        return [f for sid, f in registry['forks'].items() if f.get('name') == name and sid not in unstarted]
+
+    candidate, number = topic, 1
+    while (held := holders(candidate)) and all(f.get('status') == 'done' for f in held):
+        number += 1
+        candidate = f'{topic}-{number}'
+    return candidate
+
+
 def fork(place: Place, args, confirm, say) -> Exec | list[str]:
     """Starts a fork (an Exec), or returns the lines to print: the start line (--print), or the handoff written
     from inside a session. `confirm` asks the user a yes or no; `say` prints a line at once."""
@@ -71,21 +88,25 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
     if not entry:
         names = ', '.join(sorted(registry['entrypoints'])) or 'none'
         raise ClaudeError(f'ws claude: no entrypoint {args.entrypoint} (have: {names})')
-    name = args.name or fork_name(args.entrypoint, entry, args.topic)
     handoff = None
     if args.handoff:
         handoff = (place.root / args.handoff).resolve() if not Path(args.handoff).is_absolute() else Path(args.handoff)
         if not handoff.is_file():
             raise ClaudeError(f'ws claude: no handoff {args.handoff}')
-    unstarted = {sid for sid, f in sessions.unstarted_forks(place, registry).items() if f.get('name') == name}
-    if name in {f.get('name') for sid, f in registry['forks'].items() if sid not in unstarted}:
-        raise ClaudeError(f'ws claude: a session named {name} exists; resume it with: ws claude resume {name}')
     written_goal, written_paths = handoffs.defaults(place, handoff) if handoff else (None, None)
     if handoff and not task_arg(args):
         args.task, args.subtask, args.lead = handoffs.task_defaults(handoff)
     from ..task import session as task_session
     on_task = task_session.prepare(place, task_arg(args), getattr(args, 'subtask', None),
                                    bool(getattr(args, 'lead', False)), registry)
+    if not args.topic:
+        if not on_task:
+            raise ClaudeError('ws claude: fork needs a topic (only a fork with --task names itself)')
+        args.topic = on_task.topic if args.name else free_topic(place, args.entrypoint, entry, on_task.topic, registry)
+    name = args.name or fork_name(args.entrypoint, entry, args.topic)
+    unstarted = {sid for sid, f in sessions.unstarted_forks(place, registry).items() if f.get('name') == name}
+    if name in {f.get('name') for sid, f in registry['forks'].items() if sid not in unstarted}:
+        raise ClaudeError(f'ws claude: a session named {name} exists; resume it with: ws claude resume {name}')
     goal = args.goal or written_goal or (handoffs.goal_of(handoff) if handoff else None) or (
         first_line(args.prompt, 100) if args.prompt else None) or (on_task.goal if on_task else None)
     if args.print:

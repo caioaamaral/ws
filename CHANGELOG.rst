@@ -114,6 +114,12 @@ Added
 Changed
 -------
 
+- ``ws claude fork --task <task> --subtask s<N>`` without a topic names the fork ``<task-name>-s<N>-<title>``
+  (``bridge-s1-adapter``: the subtask's title in lower case, cut at a word to 30 characters), and ``--lead``
+  ``<task-name>-lead``, so a fork's name says which task it works on. While done forks hold that name, the next
+  one is numbered (``bridge-s1-adapter-2``). A topic given by hand still wins; a fork without ``--task`` still needs
+  one.
+
 - ``ws claude list`` and the other commands that read the transcripts' headers (name, first message, start
   folder) keep them in ``$XDG_CACHE_HOME/ws/headers.json`` (``~/.cache/ws``), keyed by the transcript's path, mtime
   and size: only a transcript that changed is read again, and one that only grew is read from where its entry
