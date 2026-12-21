@@ -385,7 +385,9 @@ def main(context, argv: list[str]) -> int:
         top.print_help()
         return 0
     try:
-        return args.func(place, args)
+        command = ' '.join(['ws task', args.command] + ([args.action] if getattr(args, 'action', None) else []))
+        with store.running(command, place.context.environ):   # the message of the rounds its writes record
+            return args.func(place, args)
     except (TaskError, ClaudeError) as error:
         sys.stdout.flush()
         print(error, file=sys.stderr)

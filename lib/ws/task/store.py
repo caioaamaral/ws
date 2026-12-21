@@ -8,21 +8,28 @@ one of that name in the workspace.
 (`track`), and their trailer, where MdNotes keeps the notes, is written by mdtrack, mdnotes and mdtrailer only. `read`
 leaves it out and `write` puts it back as it is on disk. A file named `<name>.md` (a task written before, or made
 without mdtrack installed) is read and written the same way, and stays plain.
+
+A command's writes run in a block of the task folder's lock (`locked`), which keeps what the block did: when it ends,
+each trackable file whose document it changed gets one mdtrack round, `ws task <command>` (`running` names it), the
+files of one block sharing a round id; when it fails, the files it made are removed, so a command leaves its new files
+whole or not at all.
 """
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import fcntl
 import os
 import re
+import secrets
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from . import TaskError
 from ..claude.place import Place
 from ..lib import frontmatter
-from ..lib.files import atomic_write
 
 DEFAULT_PATH = 'tasks/<package>/<name>/'
 GATES = {'G0': 'spec', 'G1': 'decomposition', 'G2': 'contracts', 'G3': 'integration'}
@@ -51,6 +58,7 @@ NAME = re.compile(r'[a-z0-9][a-z0-9._-]*\Z')
 SUFFIX = '.trailer.md'
 TRAILER = re.compile(r'^<!-- trailer v1\r?$', re.M)   # the marker line, exactly (mdtrailer's format)
 TRAILER_END = re.compile(r'(?:\A|\n)-->\r?\n?\Z')   # the file's last line, exactly
+TRIES = 5   # how often `write` starts again when another tool changed the file while it wrote
 
 
 def named(folder: Path, stem: str) -> Path:
@@ -150,16 +158,87 @@ def check_name(what: str, value: str) -> None:
                         'underscores)')
 
 
+class Changes:
+    """What one locked block did: the files it made, and the document each trackable file it wrote had before."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.made: list[Path] = []
+        self.before: dict[Path, str] = {}
+
+    def undo(self) -> None:
+        """Removes the files the block made, under either name, then the folders inside the task folder it left
+        empty. The task folder and its `.lock` stay: another command may be waiting on that lock, and once it gets it
+        it must find the folder, and the lock file every later command opens (a folder with no task.md is no task)."""
+        for path in self.made:
+            for each in (path, path.with_name(path.name[:-len('.md')] + SUFFIX)):
+                with contextlib.suppress(FileNotFoundError):
+                    each.unlink()
+        for folder in sorted({p.parent for p in self.made} - {self.folder}, key=lambda p: -len(p.parts)):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+    def record(self) -> None:
+        """One mdtrack round for each trackable file whose document the block changed, under one round id."""
+        message, environ = _running.get()
+        mdtrack = shutil.which('mdtrack', path=environ.get('PATH', ''))
+        changed = [p for p, before in self.before.items() if p.is_file() and split(p.read_text())[0] != before]
+        if not mdtrack or not changed:
+            return
+        round_id = f'ws-task-{secrets.token_hex(4)}'
+        failed = []
+        for path in changed:
+            done = subprocess.run([mdtrack, 'commit', '-m', message, '--round', round_id, str(path)],
+                                  capture_output=True, text=True, env=environ)
+            if done.returncode:
+                failed.append(f'{path}: {done.stderr.strip() or done.stdout.strip()}')
+        if failed:
+            raise TaskError('ws task: mdtrack commit failed, the change is written without its round: '
+                            + '; '.join(failed))
+
+
+_changes: Changes | None = None   # the locked block running; blocks never nest (a second flock would wait forever)
+_running = contextvars.ContextVar('running', default=('ws task', os.environ))
+
+
 @contextlib.contextmanager
-def locked(folder: Path):
-    """Holds the task folder's lock (`.lock`) while its files are read, checked and written."""
-    folder.mkdir(parents=True, exist_ok=True)
-    fd = os.open(folder / '.lock', os.O_RDWR | os.O_CREAT, 0o644)
+def running(command: str, environ):
+    """Names the command whose writes follow (the message of their rounds) and the environment mdtrack runs in."""
+    token = _running.set((command, dict(environ)))
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
+        _running.reset(token)
+
+
+@contextlib.contextmanager
+def locked(folder: Path):
+    """Holds the task folder's lock (`.lock`) while its files are read, checked and written. When the block ends, the
+    trackable files it changed get their round; when it fails, the files it made are removed."""
+    global _changes
+    folder.mkdir(parents=True, exist_ok=True)
+    fd = os.open(folder / '.lock', os.O_RDWR | os.O_CREAT, 0o644)
+    changes = _changes = Changes(folder)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        except BaseException:
+            changes.undo()
+            with contextlib.suppress(TaskError):
+                changes.record()
+            raise
+        changes.record()
+    finally:
+        _changes = None
         os.close(fd)  # closing releases the lock
+
+
+def create(path: Path) -> None:
+    """Creates an empty file with O_EXCL (FileExistsError when it is there), removed again if the block fails."""
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    if _changes is not None:
+        _changes.made.append(path)
 
 
 def split(text: str) -> tuple[str, str]:
@@ -183,12 +262,29 @@ def read(path: Path) -> tuple[dict, str]:
 
 def write(path: Path, fields: dict, body: str, order) -> None:
     """Writes a file whole, through a temporary file renamed over it; the trailer the file has on disk follows the new
-    text byte for byte."""
+    text byte for byte. mdnotes writes the trailer without the task's lock: when the file changed between the read and
+    a last check just before the rename, the write starts again from the file as it is then, so a note added meanwhile
+    is kept. Only a write landing between that check and the rename is still lost; closing it needs a lock that
+    mdtrailer's tools take too."""
     text = frontmatter.write(fields, body, order)
-    trailer = split(path.read_text())[1] if path.is_file() else ''
-    if trailer:
-        text = text.rstrip('\n') + '\n\n' + trailer
-    atomic_write(path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(TRIES):
+        old = path.read_text() if path.is_file() else ''
+        document, trailer = split(old)
+        if _changes is not None and path.name.endswith(SUFFIX):
+            _changes.before.setdefault(path, document)
+        fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+        try:
+            with os.fdopen(fd, 'w') as out:
+                out.write(text.rstrip('\n') + '\n\n' + trailer if trailer else text)
+            os.chmod(temporary, path.stat().st_mode & 0o7777 if path.is_file() else 0o644)
+            if (path.read_text() if path.is_file() else '') == old:
+                os.replace(temporary, path)
+                return
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
+    raise TaskError(f'ws task: {path} kept changing while ws task wrote it ({TRIES} tries): run the command again')
 
 
 def track(place: Place, path: Path) -> Path:
@@ -201,6 +297,8 @@ def track(place: Place, path: Path) -> Path:
         return path
     done = subprocess.run(['mdtrack', 'init', str(path)], capture_output=True, text=True, env=environ)
     trackable = path.with_name(path.name[:-len('.md')] + SUFFIX)
+    if _changes is not None and trackable.is_file():
+        _changes.before.setdefault(trackable, split(trackable.read_text())[0])   # init's round holds the text
     if done.returncode or not trackable.is_file():
         raise TaskError(f'ws task: mdtrack init {place.short(path)}: {done.stderr.strip() or done.stdout.strip()}')
     return trackable
@@ -234,7 +332,7 @@ def take(folder: Path, prefix: str) -> tuple[str, Path]:
             number += 1
             continue
         try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+            create(path)
             return f'{prefix}{number}', path
         except FileExistsError:
             number += 1
