@@ -92,6 +92,10 @@ def describe_session_start():
                 '<gate|contract|decision-batch|criterion>') in text
         assert '`decision-batch`' in text and 'A worker never asks the user' in text and '--side' not in text
 
+    def it_says_to_record_the_pr_done_waits_for(world):
+        assert 'ws task subtask pr renderer/bridge s1 <package>#<n>' in start(world, 'f-1')
+        assert 'ws task subtask pr ' not in start(world, 'f-lead')
+
     def it_lists_the_tasks_peers_first_whatever_their_bounds(world):
         text = start(world, 'f-1')
         task_block = text.index('Sessions running now on the same task')

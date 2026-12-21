@@ -148,6 +148,8 @@ Re-read the task (step 1) and update `plan.md` when:
 
 - a subtask is done (`ws task subtask done` by its fork, or its request): what it changes for the others, which
   subtasks can start now, whether a gate is due;
+- a subtask's fork posts its PR: check that it is recorded (`ws task show <task>` names each subtask's PRs), else record
+  it (`ws task subtask pr <task> s<N> <package>#<n>`): a subtask is done, and the task too, only once it is merged;
 - a contract changes: which subtasks depend on it, which need a `contract` item for the user;
 - the user answers an item with `changes`: what their note and comments ask (pass each comment to the fork whose
   subtask owns that file), and the new item that supersedes it: the same type (and gate),
@@ -184,7 +186,14 @@ A review made before its item exists is attached when you open it (`--evidence`)
 spec and G1 holds no code, so neither gets a review. Recording a review removes its worktree; once G3 is approved,
 `ws task review prepare --clean <task>` removes any left from reviews that never got recorded.
 
-## 7. Checks
+## 7. After G3: the merges
+
+G3 approved makes the task `merging` while a subtask's PR is open, not done. `ws task show <task>` lists the PRs still
+open; merging is the user's, never yours. When one is merged, run `ws task prs <task>`: it reads the PRs with `gh`,
+asks the fork of each merged one to mark its subtask done, and marks the task done once none is open. Until then the
+forks stay available for what the user's review of a PR asks.
+
+## 8. Checks
 
 `ws task show <task>` lists what you changed; `lint-markdown` on `plan.md` and every decision you wrote (skill
 `linter:markdown`).

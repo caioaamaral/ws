@@ -13,6 +13,10 @@ Unreleased
 Added
 -----
 
+- ``ws task subtask pr`` records the pull requests a subtask waits for, and ``ws task prs`` reads them with ``gh``. A
+  subtask is done only once its PRs are merged (``subtask done`` refuses before), and the approval of G3 makes a task
+  ``merging``, a new status, until none is open, then ``done``. ``ws task show`` lists the PRs still open; its JSON
+  gains ``prs`` (a subtask's), ``prs_open`` and ``done`` (the task's).
 - ``ws:route``, a skill of the ``ws`` plugin: it chooses where a piece of work goes, a fork to resume, an
   entrypoint to fork with a topic and a goal, or one short question back, and ends its reply with that route as a
   JSON object (``action`` with ``session``, ``entrypoint``, ``topic``, ``goal`` or ``question``, and ``reason``) in

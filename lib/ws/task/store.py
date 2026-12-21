@@ -26,19 +26,20 @@ from ..lib.files import atomic_write
 
 DEFAULT_PATH = 'tasks/<package>/<name>/'
 GATES = {'G0': 'spec', 'G1': 'decomposition', 'G2': 'contracts', 'G3': 'integration'}
-TASK_STATES = ('spec', 'active', 'done', 'closed')
+TASK_STATES = ('spec', 'active', 'merging', 'done', 'closed')
 GATE_STATES = ('pending', 'open', 'approved', 'changes')
 SUBTASK_STATES = ('proposed', 'active', 'done', 'parked')
 ITEM_TYPES = ('gate', 'contract', 'subtask-proposal', 'decision-batch', 'criterion')
 ITEM_STATES = ('open', 'approved', 'changes', 'parked')
+PR_STATES = ('open', 'merged', 'closed')
 DECISION_STATES = ('taken', 'vetoed')
 VERDICTS = ('pass', 'changes', 'escalate')
 SEVERITIES = ('high', 'medium', 'low')
 
-TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance', 'gates', 'created', 'closed',
-               'reason')
+TASK_FIELDS = ('kind', 'name', 'package', 'goal', 'lead', 'status', 'acceptance', 'gates', 'created', 'done',
+               'closed', 'reason')
 SUBTASK_FIELDS = ('kind', 'id', 'title', 'parent', 'fork', 'paths', 'test', 'status', 'why', 'proposed_by', 'item',
-                  'created', 'answered', 'note', 'done')
+                  'created', 'answered', 'note', 'prs', 'done')
 ITEM_FIELDS = ('kind', 'id', 'task', 'type', 'gate', 'title', 'from', 'blocks', 'refs', 'evidence', 'range', 'status',
                'note', 'comments', 'created', 'answered', 'answered_by', 'vetoed', 'supersedes', 'superseded_by')
 DECISION_FIELDS = ('id', 'title', 'subtask', 'status', 'by', 'created', 'vetoed')

@@ -261,8 +261,11 @@ def answer_subtask(task: Task, sid: str, verdict: str, note: str | None, test: s
 
 
 def subtask_done(task: Task, sid: str) -> Result:
-    """The owning fork, or the lead, marks its subtask done; a session that is neither is refused."""
+    """The owning fork, or the lead, marks its subtask done; a session that is neither is refused, and so is a subtask
+    with a PR still open, or one `gh` cannot read. The last one ends a `merging` task."""
+    from . import prs
     place = task.place
+    unread = prs.refresh(task, sid)[1]
     me = caller(place)
     lead = store.read(task.file)[0].get('lead')
     with store.locked(task.folder):
@@ -272,9 +275,15 @@ def subtask_done(task: Task, sid: str) -> Result:
         if me and me not in (fields.get('fork'), lead):
             raise TaskError(f"ws task subtask done: {sid} belongs to {fields.get('fork') or 'no fork'}; only its fork "
                             'or the lead marks it done')
+        still = [pr['ref'] for pr in views.prs_of(fields) if pr['state'] == 'open']
+        if still:
+            raise TaskError(f"ws task subtask done: {sid} waits for its PR to be merged: {', '.join(still)}"
+                            + ''.join(f'\n{line}' for line in unread))
         fields.update(status='done', done=now_iso())
         store.write(task.path(sid), fields, body, store.SUBTASK_FIELDS)
-    return Result(f'subtask {sid} of {task.id}: done', views.subtask_object(task, sid, fields, body, None))
+    lines, warnings = prs.finish(task)
+    return Result('\n'.join([f'subtask {sid} of {task.id}: done'] + lines),
+                  views.subtask_object(task, sid, fields, body, None), warnings)
 
 
 def fork_named(task: Task, key: str, registry: dict) -> str:
@@ -602,7 +611,8 @@ def item_fields(task: Task, iid: str, verb: str) -> tuple[dict, str]:
 def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[str],
            comments: list[str] | None = None, from_asks: list[str] | None = None) -> Result:
     """The user's answer to an inbox item: approve, changes or park, with the review's comments on the lines of its
-    diff. Approving a gate sets it approved (G0 makes the task active, G3 done); approving a subtask-proposal or a G1
+    diff. Approving a gate sets it approved (G0 makes the task active, G3 merging while a subtask's PR is open, else
+    done); approving a subtask-proposal or a G1
     makes its proposed subtasks active, parking it parks them; a veto marks a decision of the batch vetoed. Then the
     task's lead gets a request saying so, with the comments."""
     if not re.fullmatch(r'i\d+', iid or '') or not task.has(iid):
@@ -613,6 +623,11 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
         raise TaskError('ws task inbox changes: --note or --comment says what to change')
     me, now = caller(task.place), now_iso()
     state = {'approve': 'approved', 'changes': 'changes', 'park': 'parked'}[verdict]
+    from . import prs
+    asked_for = store.read(task.path(iid))[0]
+    ends = verdict == 'approve' and asked_for.get('gate') == 'G3' and asked_for.get('status') == 'open'
+    unread = prs.refresh(task)[1] if ends else []   # gh is read before the lock is taken
+    after_g3 = []
     with store.locked(task.folder):
         item, text = store.read(task.path(iid))
         if item.get('status') != 'open':
@@ -635,7 +650,17 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
                 if gate == 'G0' and fields.get('status') == 'spec':
                     fields['status'] = 'active'
                 if gate == 'G3' and fields.get('status') in ('spec', 'active'):
-                    fields['status'] = 'done'
+                    still = [f"{pr['ref']} ({pr['subtask']})" for pr in prs.waiting(task)]
+                    if still:
+                        fields['status'] = 'merging'
+                        after_g3 = [f"The task is merging: it is done once these PRs are merged: {', '.join(still)}."]
+                    else:
+                        fields.update(status='done', done=now)
+                        after_g3 = ['The task is done.']
+                    bare = [i for i, f, _ in views.items(task, 's') if f.get('status') == 'active'
+                            and not views.prs_of(f)]
+                    if bare:
+                        after_g3.append(f"Still active, with no PR recorded (ws task subtask pr): {', '.join(bare)}.")
             elif verdict == 'changes':
                 gates[gate].update(status='changes', at=now)
             else:
@@ -678,10 +703,11 @@ def answer(task: Task, iid: str, verdict: str, note: str | None, vetoes: list[st
     if gate and changed_task:
         line += f"; {gate} {gates[gate]['status']}"
     obj = views.item_object(task, iid, *store.read(task.path(iid)))
-    told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved, said)
+    line += ''.join(f'\n{each}' for each in after_g3)
+    told, warnings = tell_lead(task, fields.get('lead'), me, iid, item, state, note, vetoes, moved, said, after_g3)
     if told:
         line += f'\n{told}'
-    return Result(line, obj, warnings)
+    return Result(line, obj, unread + warnings)
 
 
 def settle(task: Task, moved: list[str], state: str, by: str, me: str | None, now: str) -> None:
@@ -720,9 +746,10 @@ def comment_lines(task: Task, iid: str, said: list[dict]) -> list[str]:
 
 
 def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict, state: str, note: str | None,
-              vetoes: list[str], moved: list[str], said: list[dict] | None = None) -> tuple[str | None, list[str]]:
-    """Sends the task's lead a request with the answer and the review's comments, through `ws claude request`: its
-    ws inbox when it runs with one, else a request file it takes at its next start. (what to print, warnings)."""
+              vetoes: list[str], moved: list[str], said: list[dict] | None = None,
+              after: list[str] | None = None) -> tuple[str | None, list[str]]:
+    """Sends the task's lead a request with the answer, the review's comments and what follows (`after`), through
+    `ws claude request`: its ws inbox when it runs with one, else a request file it takes at its next start. (what to print, warnings)."""
     if not lead:
         return None, [f'ws task: {task.id} has no lead, so no request was sent (fork one: ws claude fork <entrypoint> '
                       f'<topic> --task {task.id} --lead)']
@@ -741,6 +768,7 @@ def tell_lead(task: Task, lead: str | None, me: str | None, iid: str, item: dict
     if said:
         text.append('Comments on the diff:')
         text += comment_lines(task, iid, said)
+    text += after or []
     text.append(f'Read it with `ws -C {task.place.root} task show {task.id}`.')
     try:
         return requests.ask(task.place, lead, '\n'.join(text), False, queue=True), []

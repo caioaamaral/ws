@@ -7,6 +7,7 @@
 # kept from the task's forks, and a review comment turned from an ask reaching the lead; the reviewer's worktree at a
 # range's head, its test command, removed once the review is recorded; the criteria changed by the user and refused
 # to the lead, a subtask given to another fork, an item answered with changes listed with the lead until superseded;
+# a subtask's PR (a fake gh) holding it and the task back until it is merged;
 # task.md, the subtasks and the items made trackable by a fake mdtrack, their trailer kept through every write. Each command's cases are specs: tests/unit/test_task*.py and tests/integration/test_task_demo.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
@@ -21,7 +22,9 @@ cat >"$sandbox/bin/mdtrack" <<'EOF'
 [[ $1 == init ]] || exit 2
 new=${2%.md}.trailer.md; mv "$2" "$new"; printf '\n<!-- trailer v1\n# history\n## first version\n-->\n' >>"$new"
 EOF
-chmod +x "$sandbox/bin/mdtrack"
+# A fake gh: the state of every PR is the content of $sandbox/pr-state; the real one never runs here.
+printf '#!/bin/sh\ncat "%s"\n' "$sandbox/pr-state" >"$sandbox/bin/gh"
+chmod +x "$sandbox/bin/mdtrack" "$sandbox/bin/gh"
 mkdir -p "$sandbox/w/.ws" && git config -f "$sandbox/w/.ws/config" workspace.name robots-sim
 git config -f "$sandbox/w/.ws/config" claude.channel false
 # Every input ws resolves a workspace from points at the sandbox; never at a real workspace.
@@ -190,5 +193,17 @@ mt review add bridge --subtask s1 --range "$repo@HEAD~1..$node_head" --verdict p
 mt review prepare bridge --clean | grep -q 'removed 1 review worktree' || fail 'review prepare --clean'
 [[ -z $(ls scratchpads/renderer) && $(git -C "$repo" worktree list | wc -l) == 1 ]] || fail 'every review worktree gone'
 
-((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes, subtask test, review run'
+# --- the PRs: a subtask and the task are done only once they are merged
+echo OPEN >"$sandbox/pr-state"
+CLAUDE_CODE_SESSION_ID=$driver mt subtask pr bridge s1 someone/driver#12 >/dev/null || fail 'subtask pr'
+CLAUDE_CODE_SESSION_ID=$driver mt subtask done bridge s1 >/dev/null 2>&1 && fail 'done is refused while the PR is open'
+mt inbox approve bridge i7 >/dev/null || fail 'approve G3'
+[[ $(mt show bridge --json | jq_ '(d["task"]["status"], d["task"]["prs_open"][0]["ref"])') == \
+   "('merging', 'someone/driver#12')" ]] || fail "G3 with a PR open: merging ($(mt show bridge))"
+mt show bridge | grep -qx '  s1  someone/driver#12' || fail 'show lists the PR still open'
+echo MERGED >"$sandbox/pr-state"
+mt prs bridge | grep -q '^task renderer/bridge: done$' || fail 'prs: every PR merged, the task is done'
+CLAUDE_CODE_SESSION_ID=$driver mt subtask done bridge s1 >/dev/null || fail 'done once the PR is merged'
+
+((status)) || echo '   a task, its gates, a lead and two forks, a proposal approved, a review, show/list/inbox JSON, the hook, the review page, the review worktree, the criteria, assign, supersedes, subtask test, review run, the PRs and merging'
 exit $status

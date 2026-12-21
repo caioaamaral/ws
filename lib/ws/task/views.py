@@ -48,6 +48,18 @@ def acceptance_of(fields: dict) -> list[dict]:
     return [{'id': c['id'], 'text': c['text']} for c in criteria_of(fields) if not c.get('dropped')]
 
 
+def prs_of(fields: dict) -> list[dict]:
+    """The pull requests a subtask records, as {ref, state}; the state is the last one `gh` gave (ws.task.prs)."""
+    return [{'ref': str(pr['ref']), 'state': pr.get('state') if pr.get('state') in store.PR_STATES else 'open'}
+            for pr in as_list(fields.get('prs')) if isinstance(pr, dict) and pr.get('ref')]
+
+
+def open_prs(subtasks: list[tuple[str, dict, str]]) -> list[dict]:
+    """The open PRs of the subtasks that are not parked, as {subtask, ref}."""
+    return [{'subtask': sid, 'ref': pr['ref']} for sid, fields, _ in subtasks if fields.get('status') != 'parked'
+            for pr in prs_of(fields) if pr['state'] == 'open']
+
+
 def items(task: Task, prefix: str) -> list[tuple[str, dict, str]]:
     """(id, fields, body) of every item of one kind, in number order; a file that does not read is left out."""
     out = []
@@ -146,8 +158,11 @@ def task_object(task: Task, full: bool = False) -> dict:
         'subtasks': counts(subtasks),
         'inbox_open': open_items,
         'inbox_with_lead': sum(1 for _, f, _ in every_item if with_lead(f)),
+        'prs_open': open_prs(subtasks),
         'created': fields.get('created'),
     }
+    if fields.get('done'):
+        out['done'] = fields['done']
     if fields.get('closed'):
         out['closed'] = fields['closed']
         out['reason'] = fields.get('reason')
@@ -169,6 +184,7 @@ def subtask_object(task: Task, item_id: str, fields: dict, body: str, known: Ses
         'why': fields.get('why') or '',
         'proposed_by': fields.get('proposed_by') or None,
         'item': fields.get('item') or None,
+        'prs': prs_of(fields),
         'created': fields.get('created'),
         'notes': section(body, 'Handoff notes'),
         'path': str(task.path(item_id)),
@@ -361,7 +377,13 @@ def show_text(shown: dict) -> str:
     for s in shown['subtasks']:
         session = f", {s['session']['state']}" if s['session'] else ''
         parent = f" (from {s['parent']})" if s['parent'] else ''
-        lines.append(f"  {s['id']}  {s['status']}  {s['title']}{parent}; fork: {s['fork'] or 'none'}{session}")
+        prs = ''.join(f"; PR {pr['ref']} {pr['state']}" for pr in s['prs'])
+        lines.append(f"  {s['id']}  {s['status']}  {s['title']}{parent}; fork: {s['fork'] or 'none'}{session}{prs}")
+    if task['prs_open']:
+        lines.append('PRs still open:')
+        lines += [f"  {pr['subtask']}  {pr['ref']}" for pr in task['prs_open']]
+    elif task['status'] == 'merging':
+        lines.append(f"no PR is open any more: ws task prs {task['id']} marks the task done")
     if shown['decisions']:
         lines.append('decisions:')
         lines += [f"  {d['id']}  {d['status']}  {d['title']}" for d in shown['decisions']]
