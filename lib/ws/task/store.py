@@ -6,7 +6,8 @@ one of that name in the workspace.
 
 `task.md`, the subtasks and the inbox items are trackable files, `<name>.trailer.md`: `mdtrack init` makes each one
 (`track`), and their trailer, where MdNotes keeps the notes, is written by mdtrack, mdnotes and mdtrailer only. `read`
-leaves it out and `write` puts it back as it is on disk. A file named `<name>.md` (a task written before, or made
+leaves it out and `write` puts it back as it is on disk, under the trailer lock those tools take too
+(`trailer_locked`). A file named `<name>.md` (a task written before, or made
 without mdtrack installed) is read and written the same way, and stays plain.
 
 A command's writes run in a block of the task folder's lock (`locked`), which keeps what the block did: when it ends,
@@ -18,13 +19,16 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import errno
 import fcntl
 import os
 import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import TaskError
@@ -261,31 +265,75 @@ def read(path: Path) -> tuple[dict, str]:
         raise TaskError(f'ws task: {path} is gone')
 
 
+NO_LOCKS = (errno.ENOLCK, errno.EOPNOTSUPP, errno.EINVAL, errno.EBADF)
+_warned: set[Path] = set()
+
+
+@contextlib.contextmanager
+def trailer_locked(path: Path):
+    """Holds the trailer lock of `path`: flock on the folder that holds it, at its real place, the lock mdtrailer,
+    mdnotes and mdtrack take around their own read and rename (mdtrailer 0.3.0 on). Taken here without mdtrailer, so
+    it holds whatever version is installed. Waits up to MDTRAILER_LOCK_WAIT seconds (10), then fails with nothing
+    written; on a filesystem without locks, writes without one. Never held while ws runs mdtrack, which takes it
+    itself: a second flock from this process would wait for the first."""
+    folder = Path(os.path.realpath(path)).parent   # the real file's folder, the one mdtrailer's tools lock
+    environ = _running.get()[1]
+    given = environ.get('MDTRAILER_LOCK_WAIT', '10')
+    try:
+        wait = max(float(given), 0)
+    except ValueError:
+        raise TaskError(f'ws task: MDTRAILER_LOCK_WAIT is a number of seconds, not {given!r}')
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        end = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise TaskError(f'ws task: {path}: another writer has held the lock of {path.parent} for '
+                                    f'{wait:g} s; nothing was written, run the command again')
+                time.sleep(0.05)
+            except OSError as e:
+                if e.errno not in NO_LOCKS:
+                    raise
+                if folder not in _warned:
+                    _warned.add(folder)
+                    print(f'ws task: {path.parent}: this filesystem takes no locks; writing without one',
+                          file=sys.stderr)
+                break
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
 def write(path: Path, fields: dict, body: str, order) -> None:
-    """Writes a file whole, through a temporary file renamed over it; the trailer the file has on disk follows the new
-    text byte for byte. mdnotes writes the trailer without the task's lock: when the file changed between the read and
-    a last check just before the rename, the write starts again from the file as it is then, so a note added meanwhile
-    is kept. Only a write landing between that check and the rename is still lost; closing it needs a lock that
-    mdtrailer's tools take too."""
+    """Writes a file whole, through a temporary file renamed over it, under the trailer lock (`trailer_locked`) from
+    the read to the rename, so a note mdnotes writes meanwhile waits and is kept; the trailer the file has on disk
+    follows the new text byte for byte. An mdnotes older than the lock writes without it: for that one, when the
+    file changed between the read and a last check just before the rename, the write starts again from the file as
+    it is then."""
     text = frontmatter.write(fields, body, order)
     path.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(TRIES):
-        old = path.read_text() if path.is_file() else ''
-        document, trailer = split(old)
-        if _changes is not None and path.name.endswith(SUFFIX):
-            _changes.before.setdefault(path, document)
-        fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
-        try:
-            with os.fdopen(fd, 'w') as out:
-                out.write(text.rstrip('\n') + '\n\n' + trailer if trailer else text)
-            os.chmod(temporary, path.stat().st_mode & 0o7777 if path.is_file() else 0o644)
-            if (path.read_text() if path.is_file() else '') == old:
-                os.replace(temporary, path)
-                return
-        finally:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(temporary)
-    raise TaskError(f'ws task: {path} kept changing while ws task wrote it ({TRIES} tries): run the command again')
+    with trailer_locked(path):
+        for _ in range(TRIES):
+            old = path.read_text() if path.is_file() else ''
+            document, trailer = split(old)
+            if _changes is not None and path.name.endswith(SUFFIX):
+                _changes.before.setdefault(path, document)
+            fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+            try:
+                with os.fdopen(fd, 'w') as out:
+                    out.write(text.rstrip('\n') + '\n\n' + trailer if trailer else text)
+                os.chmod(temporary, path.stat().st_mode & 0o7777 if path.is_file() else 0o644)
+                if (path.read_text() if path.is_file() else '') == old:
+                    os.replace(temporary, path)
+                    return
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary)
+        raise TaskError(f'ws task: {path} kept changing while ws task wrote it ({TRIES} tries): run the command again')
 
 
 def track(place: Place, path: Path) -> Path:

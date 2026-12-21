@@ -1,11 +1,15 @@
 """ws.task with trackable files: task.md, the subtasks and the inbox items made `<name>.trailer.md` by mdtrack, their
 trailer kept byte for byte, a task written before still read, and the paths ws task show gives; a round recorded for
 each file a command changes, a note written meanwhile kept, and nothing left of a command whose mdtrack init fails."""
+import contextlib
+import errno
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -61,9 +65,9 @@ def tools(tmp_path):
 def ws(root, tools, capsys):
     """Runs `ws task <args> --json` with the fake mdtrack on PATH (`mdtrack=False`: without it): the JSON; with
     `fails=<text>`, the fake's init fails on a path holding it, and the command must fail: its stderr."""
-    def run(*args, mdtrack=True, fails=None, path=None):
+    def run(*args, mdtrack=True, fails=None, path=None, env=None):
         environ = {'HOME': str(root.parent.parent), 'WS_HOME': str(root.parent),
-                   'PATH': path or (str(tools) if mdtrack else str(tools.parent / 'none'))}
+                   'PATH': path or (str(tools) if mdtrack else str(tools.parent / 'none')), **(env or {})}
         if fails:
             environ['FAKE_INIT_FAILS'] = fails
         code = cli.main(Context.from_environ(environ, target=str(root)), [*args, '--json'])
@@ -255,6 +259,108 @@ def describe_a_failed_init():
         out, err = second[0].communicate(timeout=30)
         assert second[0].returncode == 0, err
         assert store.read(folder_of(root) / 'task.trailer.md')[0]['goal'] == 'second'
+
+
+def write_notes(path, count):
+    """Another writer of a trailer file, as mdnotes is from mdtrailer 0.3.0 on, <count> times: takes the flock of the
+    file's folder on a descriptor of its own (flock separates descriptors, even in one process), reads the file, adds
+    a note to its trailer and renames the new text over it."""
+    for i in range(count):
+        with held(path):
+            text = path.read_text()
+            at = text.rindex('-->')
+            temporary = path.with_name(f'.writer-{i}')
+            temporary.write_text(text[:at] + f'## n{i}\nquote: lidar\n- user: note {i}\n' + text[at:])
+            os.replace(temporary, path)
+
+
+@contextlib.contextmanager
+def held(path):
+    """Holds the trailer lock of `path`, as another writer would."""
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def describe_the_trailer_lock():
+    def it_waits_for_another_writer_and_keeps_the_note_it_wrote(ws, root):
+        started(ws)
+        subtask = folder_of(root) / 'subtasks' / 's1.trailer.md'
+        done = []
+        with held(subtask):
+            before = subtask.read_text()
+            writer = threading.Thread(target=lambda: done.append(ws('subtask', 'approve', 'bridge', 's1')))
+            writer.start()
+            time.sleep(0.5)
+            assert subtask.read_text() == before, 'ws task wrote while another writer held the lock'
+            document, _ = store.split(before)
+            subtask.write_text(document.rstrip('\n') + '\n\n' + NOTES)   # mdnotes, while ws task waits
+        writer.join(10)
+        assert done
+        text = subtask.read_text()
+        assert text.endswith('\n\n' + NOTES) and 'status: active' in text
+
+    def it_gives_up_and_writes_nothing(ws, root):
+        started(ws)
+        subtask = folder_of(root) / 'subtasks' / 's1.trailer.md'
+        before = subtask.read_text()
+        with held(subtask):
+            err = ws('subtask', 'approve', 'bridge', 's1', env={'MDTRAILER_LOCK_WAIT': '0.2'}, fails='-')
+        assert f'ws task: {subtask}: another writer has held the lock of {subtask.parent} for 0.2 s; nothing was ' \
+               'written, run the command again' in err
+        assert subtask.read_text() == before
+
+    def it_keeps_a_note_written_between_its_last_check_and_its_rename(ws, root, monkeypatch):
+        started(ws)
+        subtask = folder_of(root) / 'subtasks' / 's1.trailer.md'
+        ws('subtask', 'approve', 'bridge', 's1')
+        document, _ = store.split(subtask.read_text())
+        subtask.write_text(document.rstrip('\n') + '\n\n<!-- trailer v1\n# notes\n-->\n')
+        replace, writers = os.replace, []
+
+        def note_then_replace(source, target):   # mdnotes writing its note right before ws task's rename
+            if threading.current_thread() is threading.main_thread() and target == subtask and not writers:
+                writers.append(threading.Thread(target=write_notes, args=(subtask, 1)))
+                writers[0].start()
+                writers[0].join(0.5)   # it writes now, unless the trailer lock makes it wait for this write
+            return replace(source, target)
+        monkeypatch.setattr(os, 'replace', note_then_replace)
+        ws('subtask', 'test', 'bridge', 's1', 'make test')
+        assert writers
+        writers[0].join(10)
+        text = subtask.read_text()
+        assert 'note 0' in text, 'the note written before the rename is lost'
+        assert 'make test' in text
+
+    def it_locks_the_folder_of_a_linked_file_at_its_real_place(ws, root, tmp_path):
+        started(ws)
+        subtask = folder_of(root) / 'subtasks' / 's1.trailer.md'
+        elsewhere = tmp_path / 'elsewhere'
+        elsewhere.mkdir()
+        real = elsewhere / 's1.trailer.md'
+        real.write_text(subtask.read_text())
+        subtask.unlink()
+        subtask.symlink_to(real)
+        with held(real):
+            err = ws('subtask', 'approve', 'bridge', 's1', env={'MDTRAILER_LOCK_WAIT': '0.2'}, fails='-')
+        assert f'another writer has held the lock of {subtask.parent} for 0.2 s' in err
+        assert subtask.is_symlink() and 'status: proposed' in real.read_text()
+
+    def it_writes_without_the_lock_on_a_filesystem_that_takes_none(ws, root, monkeypatch, capsys):
+        started(ws)
+        flock = fcntl.flock
+
+        def no_folder_locks(fd, operation):   # the task lock (a file) still works; the folder refuses
+            if os.path.isdir(f'/proc/self/fd/{fd}'):
+                raise OSError(errno.EOPNOTSUPP, 'not supported')
+            return flock(fd, operation)
+        monkeypatch.setattr(store.fcntl, 'flock', no_folder_locks)
+        monkeypatch.setattr(store, '_warned', set())
+        ws('subtask', 'approve', 'bridge', 's1')
+        assert 'status: active' in (folder_of(root) / 'subtasks' / 's1.trailer.md').read_text()
 
 
 def describe_split():
