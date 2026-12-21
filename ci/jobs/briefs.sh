@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Briefs (`ws claude brief`): set, ask, drop and show keep the questions from one call to the next; every write is
 # checked; read, answer, delivered and seen for the window; version 1 files read; `ws claude rename` moves the brief
-# and the requests. A /rename taken by the hook and the start notice are specs: tests/unit/test_claude_briefs.py.
+# and the requests; a fork on a task asks nothing in its brief. A /rename taken by the hook and the start notice are specs: tests/unit/test_claude_briefs.py.
 set -uo pipefail
 ws=$WS_TOOL/bin/ws
 [[ -f $ws ]] || { echo "   missing $ws"; exit 1; }
@@ -17,7 +17,9 @@ cd "$sandbox" || exit 1
 cat > .claude/sessions.json <<'JSON'
 {"entrypoints": {"ws": {"id": "e-ws", "scope": "workspace"}},
  "forks": {"f-a": {"name": "ws:a", "entrypoint": "ws", "goal": "the goal of a"},
-           "f-b": {"name": "ws:b", "entrypoint": "ws", "goal": "the goal of b"}}}
+           "f-b": {"name": "ws:b", "entrypoint": "ws", "goal": "the goal of b"},
+           "f-w": {"name": "ws:w", "entrypoint": "ws", "goal": "g", "task": "ws/t", "subtask": "s1"},
+           "f-l": {"name": "ws:l", "entrypoint": "ws", "goal": "g", "task": "ws/t"}}}
 JSON
 
 status=0
@@ -67,6 +69,17 @@ echo '{"version": 1, "session": "ws:old", "brief": {"goal": "g", "done": "d", "n
 mc brief read "$v1" | python3 -c 'import json,sys; b=json.load(sys.stdin)[0]["brief"]; sys.exit(not (b["version"] == 2 and b["done"] == "d" and b["questions"][0]["text"] == "T?"))' \
   || fail 'a version 1 brief is read as version 2'
 
+# --- a fork on a task: the user is asked only through the task's inbox, so no brief question, --side included
+for side in '' --side; do
+  out=$(CLAUDE_CODE_SESSION_ID=f-w mc brief ask 'Which?' $side 2>&1) && fail "a worker's brief question ($side)"
+  grep -q 'A worker never asks the user: send the question to the lead' <<<"$out" || fail "the worker's refusal ($out)"
+  out=$(CLAUDE_CODE_SESSION_ID=f-l mc brief ask 'Which?' $side 2>&1) && fail "the lead's brief question ($side)"
+  grep -q 'ws task inbox add ws/t --type' <<<"$out" || fail "the lead's refusal ($out)"
+done
+[[ ! -e $sandbox/.ws/agents/briefs/ws--w.json && ! -e $sandbox/.ws/agents/briefs/ws--l.json ]] \
+  || fail 'a refused question writes no brief'
+CLAUDE_CODE_SESSION_ID=f-w mc brief set --done 'a step' >/dev/null || fail 'a fork on a task still sets its brief'
+
 # --- rename moves the brief, and the session's requests
 unset CLAUDE_CODE_SESSION_ID
 mc request ws:a 'a request for a' >/dev/null || fail 'a request for the session to rename'
@@ -78,5 +91,5 @@ moved=$sandbox/.ws/agents/briefs/ws--renamed.json
 [[ -e $moved && ! -e $brief ]] || fail 'rename moves the brief'
 python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["session"] != "ws:renamed")' "$moved" || fail 'rename rewrites session'
 
-((status)) || echo '   brief set, ask, drop, show, the format check, read, answer, delivered, seen, version 1 and rename checked'
+((status)) || echo '   brief set, ask, drop, show, the format check, read, answer, delivered, seen, version 1, rename and task forks checked'
 exit $status

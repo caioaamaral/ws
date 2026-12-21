@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 
 from . import bounds, names, peers
-from .briefs import NOTICE as BRIEF_NOTICE
+from .briefs import notice as brief_notice
 from .place import Place
 from .registry import entry_ids, is_done, load
 
@@ -61,7 +61,7 @@ def on_peers(place: Place, stdin: str) -> str | None:
         return output(name, bounds.DONE_NOTICE)
     text, found = peers.describe(place, session_id, registry)
     if name == 'SessionStart':
-        text += '\n' + BRIEF_NOTICE + '\n' + FORK_NOTICE
+        text += '\n' + brief_notice(registry['forks'].get(session_id)) + '\n' + FORK_NOTICE
         on_task = task_session.start_context(place, session_id, registry)
         if on_task:
             text += '\n\n' + on_task

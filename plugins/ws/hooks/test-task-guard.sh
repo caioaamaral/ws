@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # task-guard.py in a sandbox workspace with a task: what a worker, the lead and a session without a task may write,
-# through Write, Edit, MultiEdit, NotebookEdit and Bash, and that no fork on the task reads the asks (Read, Grep,
-# Glob, Bash). Prints PASS or BLOCK per call and checks it.
+# through Write, Edit, MultiEdit, NotebookEdit and Bash, that no fork on the task reads the asks (Read, Grep, Glob,
+# Bash), and that none asks the user with AskUserQuestion. Prints PASS or BLOCK per call and checks it.
 set -uo pipefail
 hook=$(cd "$(dirname "$0")" && pwd)/task-guard.py
 sandbox=$(mktemp -d)
@@ -16,7 +16,7 @@ cat >"$w/.claude/sessions.json" <<'EOF'
            "f-lead": {"name": "robots-sim:lead", "paths": ["**", "tasks/renderer/bridge/**"]}}}
 EOF
 gates='{"G0": {"status": "approved"}, "G1": {"status": "approved"}, "G2": {"status": "open"}, "G3": {"status": "pending"}}'
-printf -- '---\nkind: task\nname: bridge\ngates: %s\n---\n# bridge\n' "$gates" >"$t/task.md"
+printf -- '---\nkind: task\nname: bridge\nlead: robots-sim:lead\ngates: %s\n---\n# bridge\n' "$gates" >"$t/task.md"
 printf -- '---\nkind: subtask\nid: s1\nstatus: active\n---\n# s1\n\n## Handoff notes\n\n<!-- notes -->\n' >"$t/subtasks/s1.md"
 printf -- '---\nkind: subtask\nid: s2\nstatus: active\n---\n# s2\n\n## Handoff notes\n' >"$t/subtasks/s2.md"
 printf -- '---\nkind: inbox\nid: i1\nstatus: open\n---\nWhat it asks.\n' >"$t/inbox/i1.md"
@@ -137,6 +137,18 @@ call BLOCK lead Edit "$(edit "$t/inbox/i1/asks/a1.md" '## Answer' '## Answer x')
 grep -q "the user's asks" "$sandbox/err" || { echo 'FAIL: the refusal says why'; failed=1; }
 call PASS none Read "$(read_ "$t/inbox/i1/asks/a1.md")"
 call PASS none Bash "$(bash_ 'ws task asks renderer/bridge')"
+
+# AskUserQuestion: the user is asked only through the task's inbox; the refusal names the command for the role
+question=$(jq -n '{questions: [{question: "Which type?", header: "Type", multiSelect: false,
+  options: [{label: "float", description: "x"}, {label: "double", description: "y"}]}]}')
+call BLOCK lead AskUserQuestion "$question"
+grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion>' "$sandbox/err" \
+  || { echo "FAIL: the lead's refusal names the inbox command ($(cat "$sandbox/err"))"; failed=1; }
+call BLOCK worker AskUserQuestion "$question"
+grep -q 'a worker never asks the user: send the question to the lead (SendMessage to robots-sim:lead)' "$sandbox/err" \
+  || { echo "FAIL: the worker's refusal names the lead ($(cat "$sandbox/err"))"; failed=1; }
+call BLOCK worker2 AskUserQuestion "$question"
+call PASS none AskUserQuestion "$question"
 
 # trackable files (<name>.trailer.md): the same rules, and G2 read from task's trackable file
 trailer=$'\n<!-- trailer v1\n# history\nabc\n-->\n'

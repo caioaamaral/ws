@@ -100,11 +100,18 @@ def describe_brief_questions():
                                      link=None, side='--side' in extra)
         return briefs.command(world.place, registry.load(world.place.registry_file), args)
 
-    def it_refuses_a_question_of_a_task_fork_with_the_command_to_use(world):
+    @pytest.mark.parametrize('extra', [(), ('--side',)])
+    def it_refuses_every_question_of_a_worker_naming_the_lead(world, extra):
         from ws.claude.place import ClaudeError
-        with pytest.raises(ClaudeError, match=r'ws task inbox add renderer/bridge .* --blocks s1'):
-            _ask(world, 'rs:s1')
+        with pytest.raises(ClaudeError, match=r'A worker never asks the user: send the question to the lead'):
+            _ask(world, 'rs:s1', *extra)
 
-    def it_takes_a_side_question_and_any_from_a_fork_without_a_task(world):
-        assert _ask(world, 'rs:s1', '--side') == 'q1'
+    @pytest.mark.parametrize('extra', [(), ('--side',)])
+    def it_refuses_every_question_of_the_lead_naming_the_inbox(world, extra):
+        from ws.claude.place import ClaudeError
+        with pytest.raises(ClaudeError, match=r'ws task inbox add renderer/bridge --type <gate\|contract\|'):
+            _ask(world, 'rs:lead', *extra)
+
+    def it_takes_any_question_from_a_fork_without_a_task(world):
         assert _ask(world, 'rs:plain') == 'q1'
+        assert _ask(world, 'rs:plain', '--side') == 'q2'
