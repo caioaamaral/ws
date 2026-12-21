@@ -12,14 +12,26 @@ from pathlib import Path
 
 from . import requests, sessions
 from ..lib.files import atomic_write
-from .place import Place, stem
+from .place import ClaudeError, Place, stem
+from .registry import load
 
 CHANNEL = 'ws-inbox'
-NOTICE = (
-    'Requests other sessions leave for you while you run arrive as <channel source="ws-inbox"> events, already '
-    'marked taken. For each one, tell the user what it asks and propose how you would do it; start only once the user '
-    'agrees. Close it as its text says: `ws claude request --done <id>` once its work is done, '
-    '`ws claude request --decline <id> --reason "<why>"` if it will not be done.')
+# Claude Code names a plugin's channel `plugin:<plugin>:<server>`, so the source is named, not quoted whole.
+ARRIVE = (f'Requests other sessions leave for you while you run arrive as <channel> events whose source names '
+          f'{CHANNEL}, already marked taken. ')
+CLOSE = ('Close it as its text says: `ws claude request --done <id>` once its work is done, '
+         '`ws claude request --decline <id> --reason "<why>"` if it will not be done.')
+NOTICE = ARRIVE + requests.PROPOSE + CLOSE
+
+
+def notice(place: Place, session_id: str) -> str:
+    """The channel's instructions for a session: NOTICE, or the task's way of asking for a fork on a task. A registry
+    that does not read gives NOTICE, so the inbox still starts."""
+    try:
+        fork = load(place.registry_file)['forks'].get(session_id)
+    except (OSError, ValueError, KeyError, ClaudeError):
+        return NOTICE
+    return ARRIVE + requests.handling(place, fork) + CLOSE
 
 
 def channel_on(place: Place) -> bool:
@@ -132,7 +144,7 @@ def serve(place: Place, session_id: str, stdin=None, stdout=None, stderr=None) -
                 send({'jsonrpc': '2.0', 'id': mid, 'result': {
                     'protocolVersion': (message.get('params') or {}).get('protocolVersion', '2024-11-05'),
                     'capabilities': {'experimental': {'claude/channel': {}}},
-                    'serverInfo': {'name': CHANNEL, 'version': '1'}, 'instructions': NOTICE}})
+                    'serverInfo': {'name': CHANNEL, 'version': '1'}, 'instructions': notice(place, session_id)}})
                 try:
                     atomic_write(mark, f'{os.getpid()}\n')
                 except OSError as error:  # no file: has_channel refuses requests, the start hook still hands them over

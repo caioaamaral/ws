@@ -292,6 +292,8 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
         'diff': diff_of(task, fields.get('range')),
         'vetoed': [str(v) for v in as_list(fields.get('vetoed'))],
         'comments': comments_of(fields),
+        'fork': fields.get('fork') or None,
+        'commands': [str(c) for c in as_list(fields.get('commands'))],
         'asks': asked.get(item_id, []),
     }
 
@@ -368,6 +370,7 @@ def item_line(item: dict, with_task: bool = True) -> str:
 
 
 def show_text(shown: dict) -> str:
+    from . import approvals
     task = shown['task']
     lines = [f"{task['id']}  {task['status']}  {gate_line(task['gates'])}", f"  goal: {task['goal']}",
              f"  lead: {task['lead'] or 'none'}", f"  folder: {task['path']}"]
@@ -388,7 +391,8 @@ def show_text(shown: dict) -> str:
         lines.append('decisions:')
         lines += [f"  {d['id']}  {d['status']}  {d['title']}" for d in shown['decisions']]
     lines.append('inbox:' if shown['inbox'] else 'inbox empty')
-    lines += [f'  {item_line(i, with_task=False)}' for i in shown['inbox']]
+    for item in shown['inbox']:
+        lines += [f'  {item_line(item, with_task=False)}', *approvals.lines(item)]
     if shown['reviews']:
         lines.append('reviews:')
         lines += [f"  {r['id']}  {r['verdict'] or '?'}  item {r['item'] or '-'}" for r in shown['reviews']]

@@ -99,7 +99,8 @@ A fork that finds work outside its subtask proposes one (`ws task subtask propos
 | touches a contract, adds a dependency, or spans several packages | leave its item open for the user; add to its text what you know and what you recommend |
 | out of the task's scope (`task.md`'s "Out of scope") | `ws task subtask park <task> s<N> --note "<why>"` |
 
-You ask the user only through the inbox: `ws task inbox add <task> --type <gate|contract|decision-batch|criterion> ...`.
+You ask the user only through the inbox:
+`ws task inbox add <task> --type <gate|contract|decision-batch|criterion|approval> ...`.
 A question outside a gate becomes a decision (`ws task decision add`) that goes in one `decision-batch`. Never
 AskUserQuestion, `ws claude brief ask` or a question your reply ends on: the user checks the inbox and nothing else.
 A worker never asks the user: it sends the question to you (SendMessage), and you answer it, by a request
@@ -115,6 +116,19 @@ ws task inbox add <task> --type criterion --title "<what changes>" --refs a<N> \
 ```
 
 The user applies it (`ws task criterion add|set|drop ... --item i<N>`, which approves the item), and you get a request.
+
+A risky command that needs the user's yes (a force-push, a history rewrite) is approved in the inbox too. The worker
+sends you the exact commands and why; check them against the repository, then open the item:
+
+```sh
+ws task inbox add <task> --type approval --for s<N> --title "<what it does>" \
+  --command 'git -C <dir> push --force-with-lease=<branch>:<old sha> <remote> <new sha>:refs/heads/<branch>' \
+  --text "<why, and what is lost on the remote>"
+```
+
+`--for lead` is for a command of your own. `--command` repeats, one simple command each, and a force-push names both
+commits in full. No session can approve such an item, yours included. The answer goes to that fork as a request, and
+the fork still meets the usual permission prompt: the item records the yes, it grants nothing.
 
 When a fork did a subtask's work along with its own (or the subtask's fork is done and another carries it on), give
 it the subtask, so someone writes its handoff notes and marks it done; a fork may own several:

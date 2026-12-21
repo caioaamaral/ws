@@ -261,7 +261,8 @@ class Guard:
             return Refused(f"the user is asked only through the task's inbox, and a worker never asks the user: send "
                            f'the question to the lead ({to}), who answers it or puts it in the inbox')
         return Refused("the user is asked only through the task's inbox: ws task inbox add "
-                       f'{self.task} --type <gate|contract|decision-batch|criterion> --title "<the question>" --text '
+                       f'{self.task} --type <gate|contract|decision-batch|criterion|approval> --title "<the question>" '
+                       '--text '
                        f'"<what it asks>". A question outside a gate becomes a decision (ws task decision add {self.task} '
                        '...) that goes in one decision-batch')
 

@@ -206,7 +206,8 @@ def question_reason(task, subtask, root, environ):
     """Where the question goes instead: the inbox for the lead, the lead for a worker."""
     if not subtask:
         return (f'Your reply ends on a question to the user. You lead the task {task}: the lead asks the user only '
-                f'through the inbox: `ws task inbox add {task} --type <gate|contract|decision-batch|criterion> ...`. '
+                f'through the inbox: `ws task inbox add {task} '
+                '--type <gate|contract|decision-batch|criterion|approval> ...`. '
                 'A question outside a gate becomes a decision (`ws task decision add`) that goes in one '
                 'decision-batch. Move the question there, then end the turn on a reply that asks nothing.')
     lead = ''

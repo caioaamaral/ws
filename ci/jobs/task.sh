@@ -116,7 +116,7 @@ for side in '' --side; do
     || fail "the worker's refusal names the lead ($out)"
   out=$(CLAUDE_CODE_SESSION_ID=$lead python3 "$ws" claude brief ask 'Which type?' $side 2>&1) \
     && fail "the lead asks no brief question ($side)"
-  grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion>' <<<"$out" \
+  grep -q 'ws task inbox add renderer/bridge --type <gate|contract|decision-batch|criterion|approval>' <<<"$out" \
     || fail "the lead's refusal names the inbox command ($out)"
 done
 
