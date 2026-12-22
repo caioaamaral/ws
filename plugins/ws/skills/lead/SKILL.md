@@ -205,7 +205,11 @@ spec and G1 holds no code, so neither gets a review. Recording a review removes 
 G3 approved makes the task `merging` while a subtask's PR is open, not done. `ws task show <task>` lists the PRs still
 open; merging is the user's, never yours. When one is merged, run `ws task prs <task>`: it reads the PRs with `gh`,
 asks the fork of each merged one to mark its subtask done, and marks the task done once none is open. Until then the
-forks stay available for what the user's review of a PR asks.
+forks stay available for what the user's review of a PR asks. While the task is `merging`, your stop hook runs
+`ws task prs` for you at each stop.
+
+Once a subtask is done, its fork's stop hook asks it once for the skill `ws:wrap-up`. Once the task is done, yours does
+the same: wrap up, then end on a reply that says you are finished and wait for the user to close the session.
 
 ## 8. Checks
 

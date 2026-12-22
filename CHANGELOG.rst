@@ -25,6 +25,9 @@ Added
   fork, such as a force-push, which must name the commit it replaces and the commit it pushes. No Claude Code session
   can approve one. The answer is sent to the fork, which still meets the usual permission prompt. Items have ``fork``
   and ``commands`` in their JSON.
+- The stop hook of a task fork asks once for the skill ``ws:wrap-up`` when the fork's subtask is done, or for the
+  lead when the task is, then lets the session wait for the user to close it. While the task is ``merging``, the
+  lead's and the active forks' stops first run ``ws task prs``.
 - ``ws:route``, a skill of the ``ws`` plugin: it chooses where a piece of work goes, a fork to resume, an
   entrypoint to fork with a topic and a goal, or one short question back, and ends its reply with that route as a
   JSON object (``action`` with ``session``, ``entrypoint``, ``topic``, ``goal`` or ``question``, and ``reason``) in
@@ -174,6 +177,9 @@ Changed
 Fixed
 -----
 
+- A fork whose subtask is done is no longer held by that subtask's test, which nobody may change any more and which
+  cannot pass once the fork's worktree is removed after the merge: the stop hook checks neither the tests nor the
+  handoff notes of a done subtask, its own or one assigned to it, and asks for the wrap-up instead.
 - A fork quit before its first message (a ``sessions.json`` entry with no transcript and no running process) kept
   its subtask, or its task's lead, for good: ``ws claude fork --task`` and ``ws task subtask assign`` refused every
   other fork, and a new fork under the same name, with "end it first", which no session could do. Such a fork now

@@ -505,12 +505,19 @@ out) blocks the stop once, and the reason gives the rule. The lead asks the user
 or puts it in the inbox. The stop that follows a block (Claude Code's `stop_hook_active`) is not checked for a
 question again, so the hook blocks once in a row at most.
 
-In a fork on a subtask that is not parked, it also blocks the stop while the subtask's "Handoff notes" are empty or the bounds' tests fail. The tests are the subtask's `test` command, run with
+In a fork on a subtask that is neither parked nor done, it also blocks the stop while the subtask's "Handoff notes" are empty or the bounds' tests fail. The tests are the subtask's `test` command, run with
 bash from the workspace root; without one, `ws ci` with the jobs the workspace's own `ci/triggers` names for the
 subtask's paths; without either, the notes alone count. A passing run is kept against the git state (HEAD, status and
 diff) of the repositories the paths lie in, and not repeated while it holds. After three blocks in a row
 (`WS_TASK_STOP_BLOCKS`), the next stop goes through and the user is told what is missing; `WS_TASK_STOP=off` turns it
 off, `WS_TASK_TEST_TIMEOUT` (600 s) bounds a run.
+
+Once a fork's subtask is `done` (its own or one assigned to it), or for the lead its task, the hook checks nothing more
+(no tests, no notes): the first stop after it is blocked once, asking for the skill `ws:wrap-up` and a last reply that
+says the session is finished and waits for the user to close it; the stops after it go through, and the session never
+ends itself. While the task is
+`merging`, the lead's stops and those of a fork whose subtask is active first run `ws task prs <task>` (60 s at most),
+so the last merge marks the task done without anyone running it.
 
 **The waits hook** (`task-wait.py`) records that a task fork, the lead or a worker, waits on the user in its own
 session, where nobody looks, so `ws task inbox list`, `ws task show` and the Tasks view show it. One wait per session,
@@ -721,7 +728,7 @@ each (`run.sh --warn`) says so to the user, and the program's own failure never 
 | `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit, Bash, Read, Grep, Glob) | `ws/hooks/task-guard.py` | In a session on a task (`WS_TASK`), refuses a write the task's owners table does not give it ([the guard](#the-lead-the-reviewer-and-the-hooks)), and any reading of the asks ([the review page](#the-review-page)). `ws/hooks/test-task-guard.sh` checks it. |
 | `SessionStart` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook`, `... claude refresh --hook`, `... claude request --hook`, `... document --session-hook` | The session's goal, bounds and peers, how to keep its brief, and how to ask for a fork (its whole brief at once); its name for its shell commands, through `$CLAUDE_ENV_FILE`: `WS_SESSION_NAME`, which `mdtrack` and `mdnotes` (0.2.0 on) sign with; for a fork on a task, `WS_TASK` and `WS_SUBTASK` there too, its task, subtask and open inbox items, and its task's peers first ([Tasks](#tasks)); the refresh requests of its entrypoint; the requests other sessions left for it, marked taken; a warning, to the session and the user, when no document kinds are around the workspace ([the content guide](workspace-content.md#a-workspace-with-no-instance-around-it)). |
 | `UserPromptSubmit` | `ws -C "$CLAUDE_PROJECT_DIR" claude peers --hook` | Speaks again when the peers change, or while goal and bounds are still inherited; follows a `/rename` (registry and brief; the session's shell commands get the new name at its next start, since Claude Code gives `$CLAUDE_ENV_FILE` to `SessionStart` hooks only), or says once why it did not; in a done session, says only that its goal is done. Each `ws` hook ends with `|| true`: a hook never blocks a prompt, even in a project that is not a workspace. |
-| `Stop` | `ws/hooks/task-stop.py` | In every task fork, blocks once a stop whose last reply ends on a question, with the inbox rule; in a fork on a subtask, also blocks the stop until its tests pass and its handoff notes are written, three times in a row at most ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
+| `Stop` | `ws/hooks/task-stop.py` | In every task fork, blocks once a stop whose last reply ends on a question, with the inbox rule; in a fork on a subtask, also blocks the stop until its tests pass and its handoff notes are written, three times in a row at most; once the subtask (or for the lead the task) is done, blocks one stop to ask for `ws:wrap-up` ([the stop hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-stop.sh` checks it. |
 | `PermissionRequest`, `Notification` (`permission_prompt`), `PermissionDenied`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `Interrupt`, `UserPromptSubmit`, `SessionStart` (`resume`), `SessionEnd` | `ws/hooks/task-wait.py` | In a fork on a task, records that it waits on the user in its own session (a dialog, a refused call, a question) and when that ends ([the waits hook](#the-lead-the-reviewer-and-the-hooks)). `ws/hooks/test-task-wait.sh` checks it. |
 | `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Notification`, `SessionEnd` | `claude-metrics hook` | Records the event into the workspace's `metrics/raw/hooks/`, without the prompt's text; records the status line's cache when it changed; copies the transcript at `SessionEnd` and `PreCompact` ([claude-metrics](claude-metrics.md)). |
 

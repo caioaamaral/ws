@@ -117,7 +117,14 @@ one task of a long session ends while the goal still covers more; not when the u
 Unsure: ask the user before marking it. A done session is no one's peer; the user gives it a new goal or closes it.
 Say in the report that you marked it done.
 
-## 7. Record the session's metrics
+## 7. A fork of a task: wait for the user
+
+In a fork of a task (`WS_TASK` set), the stop hook asks for this skill once, when the fork's subtask is done (or, for
+the lead, the task), which is only once its PRs are merged. Its goal is then reached: mark it done (step 6). After the
+metrics, end on a last reply that says the session is finished and is waiting for the user to close it. Do not end the
+session yourself, and do not start other work; the hook lets the stops after this one through.
+
+## 8. Record the session's metrics
 
 Last, so the record holds the whole session: copy the transcripts into the workspaces' metrics, build the tables and
 read what the session spent of the plan ([claude-metrics](../../../../doc/claude-metrics.md)). Claude Code deletes
