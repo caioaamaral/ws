@@ -173,6 +173,11 @@ Changed
   once per run (``peers.Shared``) instead of once per running session: the peers of 50 running sessions took 3.5 s
   of the list, now 0.4 s. The output is the same; ``peers.of`` and ``peers.describe`` take the shared reads as an
   optional argument.
+- A task's folder moves from the session that wrote the task to its lead, so a note on a task's files reaches the
+  lead, not the writer. ``ws task new``, run from a session, adds ``tasks/<package>/<name>/**`` to that session's
+  bounds. ``ws claude fork --lead`` drops each bound inside the task's folder from every fork that is not the task's
+  own, when the lead is offered and again when it starts. For a wider bound (``**``, ``tasks/**``) it prints a
+  "still holds" line with the ``ws claude scope --set-paths`` command that narrows it.
 
 Fixed
 -----

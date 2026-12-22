@@ -116,7 +116,9 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
     # Asked from inside a session: write a handoff for the user (or a ws window) to start, since a session cannot
     # open an interactive Claude Code in its own place. --start overrides; setups never get here.
     if inside_session(place) and not args.start:
-        return write_handoff(place, args, name, goal, handoff, entry, registry)
+        lines = write_handoff(place, args, name, goal, handoff, entry, registry)
+        # The lead's fork is offered: the task's folder is the lead's from now on, not the writer's.
+        return lines + (task_session.hand_over(place, on_task.task) if on_task and on_task.lead else [])
     if entry.get('refresh_requests'):
         say(style(describe_requests(args.entrypoint, entry['refresh_requests']), '33'))
         if confirm('refresh it before forking?'):
@@ -159,6 +161,8 @@ def fork(place: Place, args, confirm, say) -> Exec | list[str]:
         save(registry, place.registry_file)
     if on_task:
         task_session.record(on_task, name, registry)
+        if on_task.lead:
+            said += task_session.hand_over(place, on_task.task)
     # The handoff's version as written, before ws marks it started (which changes it).
     handoff_version = blob_hash(handoff) if handoff else None
     if handoff:

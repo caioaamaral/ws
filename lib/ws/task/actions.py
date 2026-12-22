@@ -64,8 +64,14 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
         store.track(place, folder / 'task.md')
     task = Task(place, package, name, folder)
     warnings = [f'ws task new: {", ".join(clash)} has the same name: give {task.id} in full'] if clash else []
-    return Result(f'task {task.id}: {place.short(task.file)} (status spec; open G0 with: ws task inbox add {task.id} '
-                  '--type gate --gate G0 --title "<what to approve>")', views.task_object(task), warnings)
+    from .session import claim
+    try:
+        claimed = claim(place, task)
+    except ClaudeError as error:
+        claimed, warnings = [], warnings + [f'ws task new: the bounds of this session stay as they were: {error}']
+    return Result('\n'.join([f'task {task.id}: {place.short(task.file)} (status spec; open G0 with: ws task inbox add '
+                             f'{task.id} --type gate --gate G0 --title "<what to approve>")'] + claimed),
+                  views.task_object(task), warnings)
 
 
 def change_task(task: Task, change) -> dict:
