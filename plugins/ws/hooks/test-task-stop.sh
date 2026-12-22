@@ -70,6 +70,10 @@ stop pass                                      # no test field, no triggers: the
 # who is not checked
 subtask '' "$test_line" parked
 stop pass
+before=$(wc -l <"$runs")
+subtask '' "$test_line" done
+stop pass                                      # done: its fork stops, its test not run
+[[ $(wc -l <"$runs") == "$before" ]] || { echo 'FAIL: a done subtask'"'"'s test was run'; failed=1; }
 subtask '' "$test_line"
 stop pass WS_SUBTASK=
 out=$(echo '{"session_id": "x"}' | env -i PATH=/usr/bin:/bin CLAUDE_PROJECT_DIR="$w" "$hook")
@@ -143,6 +147,62 @@ session=w-1 ask block $'Notes written.\n\nShall I push it?' true WS_SUBTASK=s1
 session=w-1 ask block $'Notes written.\n\nShall I push it?' true WS_SUBTASK=s1    # not again: on to the notes
 [[ $last == *'Handoff notes'* && $last != *SendMessage* ]] || { echo "FAIL: one question block ($last)"; failed=1; }
 
-[[ $failed == 0 ]] && echo 'task-stop.py: notes, tests, the cache, the escape, the triggers, who is checked, the question'
+# a fork given the subtask by `ws task subtask assign`, without WS_SUBTASK: found by its name in the registry
+mkdir -p "$w/.claude"
+echo '{"forks": {"f-1": {"name": "robots-sim/renderer:fix"}}}' >"$w/.claude/sessions.json"
+assigned() {  # assigned <fork> <status> <notes>
+  printf -- '---\nkind: subtask\nid: s2\nfork: %s\npaths: ["src/a/**"]\nstatus: %s\n---\n# s2\n\n## Handoff notes\n\n%s\n' \
+    "$1" "$2" "$3" >"$t/subtasks/s2.md"
+}
+assigned robots-sim/renderer:fix active ''
+stop block WS_TASK= WS_SUBTASK=
+[[ $last == *'s2 of the task renderer/bridge'* && $last == *'s2.md'* ]] || { echo "FAIL: assigned, names s2 ($last)"; failed=1; }
+assigned robots-sim/renderer:fix active 'Done.'
+stop pass WS_TASK= WS_SUBTASK=
+# its reply ends on a question: blocked once, sent to the lead of the task its subtask belongs to
+session=f-1 ask block $'Done.\n\nShall I push it?' false WS_TASK= WS_SUBTASK=
+[[ $last == *SendMessage* && $last == *'robots-sim/renderer:bridge'* && $last == *'s2 of the task renderer/bridge'* ]] ||
+  { echo "FAIL: an assigned fork's question goes to the lead ($last)"; failed=1; }
+session=f-1 ask pass $'Done.\n\nShall I push it?' true WS_TASK= WS_SUBTASK=   # once in a row only
+assigned robots-sim/renderer:other active ''
+stop pass WS_TASK= WS_SUBTASK=                 # another fork's
+assigned robots-sim/renderer:fix done ''
+stop pass WS_TASK= WS_SUBTASK=                 # done: no longer the fork's to finish
+rm "$t/subtasks/s2.md" "$w/.claude/sessions.json"
 
+# the fork's checkout, a worktree of src/a in the bounds, is what both kinds of test see at src/a
+git -C "$w/src/a" worktree add -q -b fix "$w/scratchpads/renderer/wt-fix" 2>/dev/null
+touch "$w/scratchpads/renderer/wt-fix/only-in-fork"
+fork_subtask() {  # fork_subtask [<test field line>]
+  printf -- '---\nkind: subtask\nid: s1\npaths: ["src/a/**", "scratchpads/renderer/wt-fix/**"]\n%sstatus: active\n---\n# s1\n\n## Handoff notes\n\nDone.\n' \
+    "${1:+$1$'\n'}" >"$t/subtasks/s1.md"
+}
+if bwrap --dev-bind / / -- true 2>/dev/null; then
+  fork_subtask 'test: "test -f src/a/only-in-fork && git -C src/a rev-parse --abbrev-ref HEAD | grep -qx fix"'
+  stop pass                                    # the subtask's test, with the worktree at src/a
+  [[ ! -e $w/src/a/only-in-fork ]] || { echo 'FAIL: the mount wrote into src/a'; failed=1; }
+  printf '#!/bin/sh\n[ -f %s ]\n' "$w/src/a/only-in-fork" >"$sandbox/bin/ws"
+  printf 'src/a/*    alpha\n' >"$w/ci/triggers"
+  printf -- '---\nkind: subtask\nid: s1\npaths: ["scratchpads/renderer/wt-fix/**"]\nstatus: active\n---\n# s1\n\n## Handoff notes\n\nDone.\n' \
+    >"$t/subtasks/s1.md"
+  stop pass                                    # the ci/triggers jobs of the worktree's paths, as src/a's, there too
+  rm "$sandbox/ci-ok"; rm "$w/scratchpads/renderer/wt-fix/only-in-fork"
+  stop block
+  [[ $last == *"scratchpads/renderer/wt-fix at src/a"* ]] || { echo "FAIL: says where it ran ($last)"; failed=1; }
+  touch "$w/scratchpads/renderer/wt-fix/only-in-fork"
+else
+  echo 'task-stop.py: bwrap cannot make a sandbox here; the mount is not tested'
+fi
+# without bwrap: the tests run on src/a as it is, and the output says so
+nobwrap=$sandbox/nobwrap
+mkdir -p "$nobwrap"
+for tool in bash git python3 env; do ln -sf "$(command -v $tool)" "$nobwrap/$tool"; done
+fork_subtask 'test: "test -f src/a/only-in-fork"'
+stop block PATH="$nobwrap"
+[[ $last == *'no bwrap, so the tests ran on src/a'* ]] || { echo "FAIL: no bwrap, said in a block ($last)"; failed=1; }
+fork_subtask 'test: "true"'
+stop escape PATH="$nobwrap"                     # passing, still told (a systemMessage)
+[[ $last == *'no bwrap'*'scratchpads/renderer/wt-fix'* ]] || { echo "FAIL: no bwrap, said on a pass ($last)"; failed=1; }
+
+[[ $failed == 0 ]] && echo 'task-stop.py: notes, tests, the cache, the escape, the triggers, who is checked, the question, assigned forks, the fork'"'"'s checkout'
 exit $failed

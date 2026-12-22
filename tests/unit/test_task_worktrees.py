@@ -101,6 +101,7 @@ def describe_review_prepare():
         (root / 'ci' / 'triggers').write_text('src/a/* driver-tests\n')
         made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{base}..{head}')
         assert made['source'] == 'ci-triggers' and made['test'].endswith(' ci driver-tests')
+        assert made['run'] == f"cd {root} && ws task review run --worktree {made['path']} '{made['test']}'"
 
     def it_refuses_what_it_cannot_prepare(ws, root, repo):
         started(ws)
@@ -179,6 +180,33 @@ def describe_review_run():
         monkeypatch.chdir(root)
         code, _, _ = ws('review', 'run', '--worktree', made['path'], f'pwd > {made["path"]}/where')
         assert code == 0 and (wt(root, 's1', head) / 'where').read_text().strip() == str(root)
+
+    @pytest.mark.skipif(not bwrap_works(), reason='bwrap cannot make a sandbox here')
+    def it_shows_the_worktree_at_the_repositorys_path(ws, root, repo, monkeypatch):
+        started(ws)
+        path, base, head = repo
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{head}..{base}')
+        monkeypatch.chdir(root)
+        code, _, _ = ws('review', 'run', '--worktree', made['path'],
+                        f'grep -qx a src/driver/x.py && git -C src/driver rev-parse HEAD > {made["path"]}/seen '
+                        f'&& git -C {made["path"]} status --porcelain --untracked-files=no > {made["path"]}/status')
+        assert code == 0 and (wt(root, 's1', base) / 'seen').read_text().strip() == base
+        assert (wt(root, 's1', base) / 'status').read_text() == ''
+        assert (path / 'x.py').read_text() == 'b\n' and git(path, 'rev-parse', 'HEAD') == head
+
+    @pytest.mark.skipif(not bwrap_works() or not shutil.which('ws'), reason='no bwrap sandbox or no ws on PATH')
+    def it_runs_the_ci_jobs_the_triggers_name_on_the_worktree(ws, root, repo, monkeypatch):
+        started(ws)
+        _, base, head = repo
+        (root / 'ci' / 'jobs').mkdir(parents=True)
+        (root / 'ci' / 'triggers').write_text('src/a/* driver-tests\n')
+        job = root / 'ci' / 'jobs' / 'driver-tests.sh'
+        job.write_text('#!/usr/bin/env bash\ngrep -qx a "$WS_ROOT/src/driver/x.py"\n')
+        job.chmod(0o755)
+        made = data(ws, 'review', 'prepare', 'bridge', 's1', '--range', f'src/driver@{head}..{base}')
+        assert made['source'] == 'ci-triggers'
+        monkeypatch.chdir(made['cwd'])
+        assert ws('review', 'run', '--worktree', made['path'], made['test'])[0] == 0    # x.py is 'a' at base only
 
     def it_refuses_outside_a_review_worktree(ws, root, monkeypatch):
         started(ws)
