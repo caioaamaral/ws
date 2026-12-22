@@ -25,7 +25,8 @@ machines with a fake `uv` and `systemctl`, local bare repositories), made by `..
 of f8f917b. Changed since, as the fixes of `ws bootstrap <url>` changed its output: `url-clone-fails.txt` and
 `url-instance-clash.txt` leave no staging folder, and the second refuses the instance before moving any of its
 files, where bash moved those `mv -n` did not refuse. `url-empty-target.txt` is the port's own: bash moved the
-clone into `<target>/clone` and refused it. `status/`, `activate/` and `deactivate/` hold what those commands printed, one file per case of
+clone into `<target>/clone` and refused it. The section on the ws inbox's
+channel came later, with the plugin `ws-inbox`. `status/`, `activate/` and `deactivate/` hold what those commands printed, one file per case of
 `../shell_world.py`, made by `../record_shell.py` from f8f917b with a fake `bash` that keeps the start file and the
 environment `ws activate` hands it instead of opening a shell.
 

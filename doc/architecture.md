@@ -70,7 +70,7 @@ ws/
 │   ├── jobs/<job>.sh       # one check each
 │   └── lib/                # a fake claude for the session tests, the completion driver
 ├── templates/              # the built-in templates: workspace/, instance/, package/, installed by ws bootstrap
-├── plugins/                # marketplace ws: plugins ws (skills, hooks) and linter (skills)
+├── plugins/                # marketplace ws: plugins ws (skills, hooks), linter (skills), ws-inbox (channel)
 └── scripts/                # linters, mermaid rendering, git amend, network probe, session evaluation
 ```
 
@@ -203,13 +203,15 @@ built-ins, in the policy's order. What the keys mean:
 
 ### The plugins: plugins/
 
-`plugins/` is a Claude Code marketplace of type `directory`, named `ws`, with two plugins:
+`plugins/` is a Claude Code marketplace of type `directory`, named `ws`, with three plugins:
 
 - **`ws`:** the skills of the workspaces' workflow (`ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`,
   `ws:sanity`, `ws:remaining`, `ws:overview`), a skill per document role (`ws:plan`, `ws:report`, `ws:handoff`,
   `ws:issue`, `ws:pr`, see [the content guide](workspace-content.md#the-skill-of-each-role)) and the hooks (the git
   command guard, peers, refresh requests, the warning when no document kinds are around).
 - **`linter`:** `linter:markdown` and `linter:mermaid`, which run the scripts' linters.
+- **`ws-inbox`:** the ws inbox as a channel, opt-in
+  ([The inbox without its question](claude-code.md#the-inbox-without-its-question)).
 
 Each workspace declares the marketplace by the path `~/ws/.claude/plugins` and enables the plugins in its
 `.claude/settings.json`. Claude Code loads a directory marketplace's plugins in place, through the link: tested on

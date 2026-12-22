@@ -15,8 +15,9 @@ drivers for trackable files in every repository that holds one (mdtrack, mdtrail
 [lookup] dirs, and the settings every workspace holds (the allow rules). With a workspace, once per
 machine (metrics.telemetry unset in the global config): claude-metrics' telemetry, the OpenTelemetry variables added
 to Claude Code's user settings, said in yellow on stderr, and the receiver's systemd user service linked and
-started; `ws config --global metrics.telemetry false` before turns it off. ws bootstrap never commits, never
-pushes, and installs nothing outside ~/.local but that user service.
+started; `ws config --global metrics.telemetry false` before turns it off. It also prints, and never takes, the
+optional steps that start the sessions' inbox with no question (Claude Code's managed settings). ws bootstrap never
+commits, never pushes, and installs nothing outside ~/.local but that user service.
 """
 from __future__ import annotations
 
@@ -479,6 +480,13 @@ def workspace_settings(context: Context) -> None:
         out(*settings.workspace_settings(context, workspace.root))
 
 
+def inbox_channel(context: Context) -> None:
+    """How the sessions' inbox starts: with no question, or the steps the user may take for that."""
+    from ..claude import channel
+    out('', f"{PROG}: the ws inbox's channel")
+    out(*channel.steps(context))
+
+
 # --- run -----------------------------------------------------------------------------------------------------------
 
 def parse(args: list[str]) -> tuple[str, str] | None:
@@ -518,6 +526,7 @@ def bootstrap(context: Context, url: str, path: str) -> None:
     workspace_settings(context)
     if target is not None:
         telemetry(context)
+        inbox_channel(context)
     out('')
     requirements(context, kinds)
     if target is None:

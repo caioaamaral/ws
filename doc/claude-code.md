@@ -200,7 +200,8 @@ instead.
   read while written) is reported on the server's stderr and the next one goes on. While it runs, the inbox keeps its
   pid in `.ws/agents/requests/.inboxes/<session-id>`: `ws claude request` accepts a running session only when that
   process is alive and started by the session's Claude Code, so a declined warning or an inbox that failed or ended
-  counts as none. The server comes on the command line (`--mcp-config` with the JSON itself, so no workspace holds a
+  counts as none. With the plugin `ws-inbox@ws` allowed ([The inbox without its question](#the-inbox-without-its-question)),
+  the server is the plugin's; else it comes on the command line (`--mcp-config` with the JSON itself, so no workspace holds a
   `.mcp.json`), with `--dangerously-load-development-channels server:ws-inbox`: while channels are a research preview, a
   channel that is not on Claude Code's allowlist needs it, and Claude Code shows a full-screen warning at every start,
   resumes included, until someone confirms it (Enter, its default answer). `ws` sets `MCP_PROTOCOL_NEGOTIATION=legacy`
@@ -220,6 +221,31 @@ by default, read from the workspace's `.claude/settings.local.json`, its `settin
 lives as long as the sessions it names. A workspace can keep them for less, never more, with
 `claude.requests-kept-days` in its `.ws/config`. A renamed session's requests move with it. These are not the
 refresh requests of entrypoints (`ws claude refresh --request`), which live in `sessions.json`.
+
+#### The inbox without its question
+
+Claude Code asks to confirm "Loading development channels" at each start of a session with an inbox, and has no flag
+or user setting that skips it (2.1.353). It loads a channel with no question only from a plugin on its allowlist, which
+only Claude Code's managed settings, a file root writes, can extend. So the inbox is also the plugin `ws-inbox@ws`,
+and whoever wants no question allows it once per machine; `ws bootstrap` prints the steps left and never takes them:
+
+```sh
+claude plugin install ws-inbox@ws --scope user
+sudo mkdir -p /etc/claude-code
+echo '{"channelsEnabled": true, "allowedChannelPlugins": [{"marketplace": "ws", "plugin": "ws-inbox"}]}' |
+  sudo tee /etc/claude-code/managed-settings.json
+```
+
+- **What the file does besides:** it is policy for every Claude Code session of the machine, and
+  `allowedChannelPlugins` replaces Anthropic's own list of channel plugins, so any of those in use must be added to
+  it. When the file exists already, add the two keys to it instead of writing over it.
+- **What `ws` does:** with the plugin listed there and enabled (in the user's settings or the workspace's),
+  `ws claude fork` and `resume` pass `--channels plugin:ws-inbox@ws`; with either missing, the flag and its question,
+  as before.
+- **Whose inbox it is:** Claude Code starts the plugin's server in every session that has it. `ws` names the session
+  and its own process, which becomes Claude Code, in the environment (`WS_INBOX_SESSION`, `WS_INBOX_ROOT`,
+  `WS_INBOX_CLAUDE`), and the server runs the inbox only when that process started it. A Claude Code started inside the
+  session inherits the environment but is another process: its server idles, and takes no request.
 
 ### The brief
 
@@ -646,13 +672,14 @@ files exist for the user in `~/.claude/` and then apply to every project.
 
 ### The ws plugins
 
-The shared skills and hooks are two plugins in `plugins/` of this package (linked as `~/ws/.claude/plugins`), listed by a local directory marketplace
+The shared skills and hooks, and the ws inbox's channel, are three plugins in `plugins/` of this package (linked as `~/ws/.claude/plugins`), listed by a local directory marketplace
 named `ws` (`.claude-plugin/marketplace.json`):
 
 | Plugin | Skills | Enabled by |
 | --- | --- | --- |
 | `ws` | `ws:wrap-up`, `ws:amend`, `ws:presentation`, `ws:bench`, `ws:sanity`, `ws:remaining`, `ws:overview`; a skill per document role, `ws:plan`, `ws:report`, `ws:handoff`, `ws:issue`, `ws:pr` ([the content guide](workspace-content.md#the-skill-of-each-role)); `ws:lead`, a task's lead; `ws:route`, which picks the session to resume or the entrypoint to fork for a piece of work and only answers, as a JSON route; the subagents `ws:reviewer` and `ws:explainer`; and the [hooks](#hooks) | every workspace |
 | `linter` | `linter:markdown`, `linter:mermaid` | every workspace |
+| `ws-inbox` | none: the ws inbox as a channel | the user, opt-in ([The inbox without its question](#the-inbox-without-its-question)) |
 
 A workspace's `.claude/settings.json` declares the marketplace (`extraKnownMarketplaces`) and enables the plugins it
 needs (`enabledPlugins`), so they load only in sessions started there. The autoproj skills (`autoproj:build`,
@@ -736,7 +763,7 @@ are added, never renamed or dropped without a new `version`.
 
 - **A workspace:** `path` is absolute; `group` and `kind` are `null` when `.ws/config` sets none. `channel` is true
   when `ws claude fork` and `resume` start its sessions with the ws inbox (`claude.channel`, on unless false), so
-  Claude Code shows the channel's warning at their start ([Requests between sessions](#requests-between-sessions)).
+  Claude Code shows the channel's warning at their start, unless the plugin `ws-inbox@ws` is allowed ([Requests between sessions](#requests-between-sessions)).
   A workspace whose
   registry cannot be read appears as `{"name", "path", "error"}` only, so it does not hide the others.
 - **An entrypoint:** `needsRefresh` counts its refresh requests; `missing` means its session's transcript is gone.

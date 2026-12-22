@@ -45,11 +45,12 @@ ci/*                        self
 ~ws/lib/ws/documents/*      document bootstrap
 ~ws/lib/ws/@(roles|config|workspace).py document workspace package templates bootstrap
 ~ws/lib/ws/commands/document.py document bootstrap
-~ws/lib/ws/@(apply.py|claude/settings.py|commands/config.py) bootstrap
+~ws/lib/ws/@(apply.py|claude/settings.py|claude/channel.py|commands/config.py) bootstrap
 ~ws/templates/*             workspace package bootstrap templates links
 ~ws/scripts/linters/*       markdown document doc-links
 ~ws/plugins/*               plugins claude-md
 ~ws/plugins/ws/hooks/*      hooks settings sessions claude-metrics
+~ws/plugins/ws-inbox/*      unit
 ~ws/bin/claude-metrics      claude-metrics
 ~ws/lib/claude_metrics/*    claude-metrics
 ~ws/ci/*                    self

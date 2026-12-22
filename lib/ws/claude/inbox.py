@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import requests, sessions
+from . import channel, requests, sessions
 from ..lib.files import atomic_write
 from .place import ClaudeError, Place, stem
 from .registry import load
@@ -41,18 +41,23 @@ def channel_on(place: Place) -> bool:
 
 def channel_args(place: Place, session_id: str) -> tuple[list[str], dict[str, str]]:
     """(the claude arguments that give a session its inbox, the environment they need), both empty when
-    claude.channel is off. The server comes on the command line (--mcp-config with the JSON itself, so no workspace
-    holds a .mcp.json and no file is left); a channel that is not on Claude Code's allowlist needs
-    --dangerously-load-development-channels while channels are a preview, and Claude Code asks the user to confirm it
-    at every start. Both options take several values, so they go before every other argument, or they would swallow
-    the prompt. Claude Code's newer MCP handshake registers no channel: MCP_PROTOCOL_NEGOTIATION=legacy, unless set
-    already, for the session and its servers."""
+    claude.channel is off. Where the user allowed the plugin ws-inbox@ws (channel.ready), it is the server, with no
+    question at the start; the environment tells it the session and the Claude Code it is for, the process this one
+    turns into (run_exec). Elsewhere the server comes on the command line (--mcp-config with the JSON itself, so no
+    workspace holds a .mcp.json and no file is left), with --dangerously-load-development-channels, which a channel
+    that is not on Claude Code's allowlist needs and the user confirms at every start. These options take several
+    values, so they go before every other argument, or they would swallow the prompt. Claude Code's newer MCP
+    handshake registers no channel: MCP_PROTOCOL_NEGOTIATION=legacy, unless set already, for the session and its
+    servers."""
     if not channel_on(place):
         return [], {}
+    environ = {} if 'MCP_PROTOCOL_NEGOTIATION' in place.context.environ else {'MCP_PROTOCOL_NEGOTIATION': 'legacy'}
+    if channel.ready(place.context, place.root):
+        environ.update(WS_INBOX_SESSION=session_id, WS_INBOX_ROOT=str(place.root), WS_INBOX_CLAUDE=str(os.getpid()))
+        return ['--channels', f'plugin:{channel.ID}'], environ
     command = place.context.tool / 'bin' / 'ws'
     config = {'mcpServers': {CHANNEL: {'command': str(command),
                                        'args': ['-C', str(place.root), 'claude', 'inbox', session_id]}}}
-    environ = {} if 'MCP_PROTOCOL_NEGOTIATION' in place.context.environ else {'MCP_PROTOCOL_NEGOTIATION': 'legacy'}
     return (['--mcp-config', json.dumps(config, separators=(',', ':')),
              '--dangerously-load-development-channels', f'server:{CHANNEL}'], environ)
 

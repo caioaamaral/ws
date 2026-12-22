@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "ws-inbox",
+  "version": "0.1.0",
+  "description": "The ws inbox as a channel: requests other sessions leave are pushed into the running session, for the sessions ws claude fork and resume start",
+  "author": {
+    "name": "caioaamaral",
+    "email": "caioaamaral@gmail.com"
+  },
+  "mcpServers": {
+    "ws-inbox": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"]
+    }
+  },
+  "channels": [
+    {
+      "server": "ws-inbox"
+    }
+  ]
+}

@@ -13,6 +13,10 @@ Unreleased
 Added
 -----
 
+- The plugin ``ws-inbox@ws``, the ws inbox as a channel plugin: once it is installed and allowed in Claude Code's
+  managed settings, ``ws claude fork`` and ``resume`` start a session with its inbox and no "Loading development
+  channels" question. Opt-in: ``ws bootstrap`` prints the steps, which need ``sudo``, and never takes them; without
+  them, sessions start as before.
 - ``ws task subtask pr`` records the pull requests a subtask waits for, and ``ws task prs`` reads them with ``gh``. A
   subtask is done only once its PRs are merged (``subtask done`` refuses before), and the approval of G3 makes a task
   ``merging``, a new status, until none is open, then ``done``. ``ws task show`` lists the PRs still open; its JSON

@@ -16,6 +16,11 @@
       "name": "linter",
       "description": "Markdown and mermaid checks before committing or finishing (linter:markdown, linter:mermaid)",
       "source": "./linter"
+    },
+    {
+      "name": "ws-inbox",
+      "description": "The ws inbox as a channel: requests pushed into a running session (opt-in, see ws bootstrap)",
+      "source": "./ws-inbox"
     }
   ]
 }
