@@ -5,11 +5,12 @@ The shapes are a contract with the WS Sessions Tasks view (doc/claude-code.md, "
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
 
-from . import store
+from . import store, waits
 from .store import GATES, Task
 from ..claude.place import Place
 
@@ -320,13 +321,30 @@ def show(task: Task) -> dict:
         'decisions': [decision_object(task, i, f, b) for i, f, b in items(task, 'd')],
         'inbox': [item_object(task, i, f, b, subtasks, asked) for i, f, b in by_age],
         'reviews': [review_object(task, i, f) for i, f, _ in items(task, 'r')],
+        'waits': waits.of_tasks([task]),
     }
 
 
 def listing(tasks: list[Task]) -> dict:
     found = [task_object(task) for task in tasks]
+    waiting = {}
+    for wait in waits.of_tasks(tasks):   # the roots resolved: a wait may name its workspace through a link
+        key = (os.path.realpath(wait['workspace_root']), wait['task'])
+        waiting[key] = waiting.get(key, 0) + 1
+    for task in found:
+        task['waiting'] = waiting.get((os.path.realpath(task['workspace_root']), task['id']), 0)
     found.sort(key=lambda t: (-t['inbox_open'], t['name'], t['id']))
     return {'version': VERSION, 'tasks': found}
+
+
+def inbox_text(items_found: list[dict], waits_found: list[dict]) -> str:
+    """`ws task inbox list` as text: the items, then the waits."""
+    from . import approvals
+    lines = [line for i in items_found for line in (item_line(i), *approvals.lines(i))] or ['no open items']
+    if waits_found:
+        lines.append('waiting in their session:')
+        lines += [f'  {waits.line(w)}' for w in waits_found]
+    return '\n'.join(lines)
 
 
 def inbox_key(item: dict):
@@ -393,6 +411,9 @@ def show_text(shown: dict) -> str:
     lines.append('inbox:' if shown['inbox'] else 'inbox empty')
     for item in shown['inbox']:
         lines += [f'  {item_line(item, with_task=False)}', *approvals.lines(item)]
+    if shown.get('waits'):
+        lines.append('waiting:')
+        lines += [f'  {waits.line(w, with_task=False)}' for w in shown['waits']]
     if shown['reviews']:
         lines.append('reviews:')
         lines += [f"  {r['id']}  {r['verdict'] or '?'}  item {r['item'] or '-'}" for r in shown['reviews']]

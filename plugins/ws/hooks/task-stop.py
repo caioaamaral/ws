@@ -9,7 +9,8 @@ never asks the user: it sends the question to the lead (SendMessage), who answer
 question inside a code block, inline code or a quote does not count. It blocks once in a row only: the stop that
 follows a question block is not checked for a question again (the state file records that block; Claude Code's
 `stop_hook_active` would not do, since it follows the worker's blocks too). The reply is the event's
-`last_assistant_message`, else the last assistant message of `transcript_path`.
+`last_assistant_message`, else the last assistant message of `transcript_path` (shared/reply.py, which the waits
+hook task-wait.py reads it with too).
 
 The rest acts only in a worker of a task (`WS_SUBTASK` not empty too, as `ws claude fork --task --subtask` sets it)
 whose subtask is not parked; the lead and every other session stop freely. It blocks the stop while:
@@ -37,6 +38,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shared'))
+from reply import ends_on_question, last_reply  # noqa: E402  (shared with task-wait.py)
 
 
 def git_config(path, key):
@@ -155,51 +159,6 @@ def run_tests(command, root, environ):
         return False, str(error)
     tail = '\n'.join((done.stdout + done.stderr).strip().splitlines()[-25:])
     return done.returncode == 0, tail
-
-
-def last_reply(event):
-    """The text of the turn's last reply: the event's own copy, else the transcript's last assistant message."""
-    if isinstance(event.get('last_assistant_message'), str):
-        return event['last_assistant_message']
-    text = ''
-    try:
-        with open(event.get('transcript_path') or '', errors='ignore') as transcript:
-            for line in transcript:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                message = entry.get('message') if isinstance(entry, dict) else None
-                if entry.get('type') != 'assistant' or not isinstance(message, dict):
-                    continue
-                content = message.get('content')
-                parts = [content] if isinstance(content, str) else [
-                    c.get('text', '') for c in content or [] if isinstance(c, dict) and c.get('type') == 'text']
-                if any(p.strip() for p in parts):
-                    text = '\n'.join(parts)
-    except OSError:
-        return ''
-    return text
-
-
-def ends_on_question(text):
-    """Whether the reply's last line of prose ends with a question mark: code blocks, inline code and quotes left
-    out."""
-    lines, fence = [], None
-    for line in text.splitlines():
-        mark = re.match(r'\s*(`{3,}|~{3,})', line)
-        if fence:
-            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
-                fence = None
-            continue
-        if mark:
-            fence = mark.group(1)
-            continue
-        if re.match(r'\s*>', line):
-            continue
-        lines.append(re.sub(r'(`+).*?\1', '', line))
-    prose = [line.strip() for line in lines if line.strip()]
-    return bool(prose) and prose[-1].rstrip('*_)"\'\u201d ').endswith(('?', '\uff1f'))
 
 
 def question_reason(task, subtask, root, environ):

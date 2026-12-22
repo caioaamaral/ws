@@ -1,5 +1,5 @@
 {
-  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); the explainer subagent limited to Read, Grep and Glob, other asks out of its reach (explainer-guard.py); who writes which file of a task, no task fork reading the asks, and no task fork asking the user outside the inbox (task-guard.py); a subtask's fork stops only with its tests passing and its handoff notes written, and a task fork never ends its turn on a question to the user (task-stop.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
+  "description": "git/gh steering before Bash calls (git-gh.py); the reviewer subagent's shell limited to builds, tests and reading (reviewer-bash.py); the explainer subagent limited to Read, Grep and Glob, other asks out of its reach (explainer-guard.py); who writes which file of a task, no task fork reading the asks, and no task fork asking the user outside the inbox (task-guard.py); a subtask's fork stops only with its tests passing and its handoff notes written, and a task fork never ends its turn on a question to the user (task-stop.py); a task fork waiting on the user in its session recorded for the inbox (task-wait.py); peers, refresh requests and the requests left for the session (ws claude); a warning when the role skills find no document kinds (ws document); every session event recorded into the workspace's metrics/ (claude-metrics hook)",
   "hooks": {
     "PreToolUse": [
       {
@@ -32,6 +32,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-guard.py"
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -58,6 +67,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh --warn claude-metrics hook"
           }
         ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -70,6 +88,14 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
           }
         ]
       }
@@ -85,6 +111,14 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
           }
         ]
       }
@@ -147,6 +181,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
           }
         ]
+      },
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -155,6 +198,64 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh claude-metrics hook"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/task-wait.py"
           }
         ]
       }
