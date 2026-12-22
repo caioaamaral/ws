@@ -18,6 +18,12 @@ def with_lead(root):
     store.write(path, {**fields, 'lead': 'robots-sim:lead'}, body, store.TASK_FIELDS)
 
 
+def unlink(path, key):
+    """Takes one side of a supersedes link out of an item, as items made before both sides were written have it."""
+    fields, body = frontmatter.read(path.read_text())
+    store.write(path, {**fields, key: None}, body, store.ITEM_FIELDS)
+
+
 def requests_of(root, name):
     folder = root / '.ws' / 'agents' / 'requests' / name.replace(':', '--')
     return [p.read_text() for p in sorted(folder.glob('*.md'))]
@@ -195,6 +201,37 @@ def describe_supersedes():
         assert [i['id'] for i in data(ws, 'inbox', 'list')['items']] == ['i6', new['id']]
         old = next(i for i in data(ws, 'show', 'bridge')['inbox'] if i['id'] == 'i5')
         assert old['superseded_by'] == new['id'] and old['with_lead'] is False and old['status'] == 'changes'
+
+    @pytest.mark.parametrize('dropped', ['superseded_by', 'supersedes'])
+    def it_takes_the_link_from_either_side_alone(ws, root, dropped):
+        """An item superseded before both sides were written: one side of the link alone holds it."""
+        started(ws)
+        ws('inbox', 'add', 'bridge', '--type', 'contract', '--title', 'the reader', '--blocks', 's1')   # i5
+        ws('inbox', 'changes', 'bridge', 'i5', '--note', 'name the units')
+        ws('inbox', 'add', 'bridge', '--type', 'contract', '--title', 'the reader, in m', '--blocks', 's1',
+           '--supersedes', 'i5')                                                                     # i6
+        unlink(task_dir(root) / 'inbox' / ('i5.md' if dropped == 'superseded_by' else 'i6.md'), dropped)
+        assert [i['id'] for i in data(ws, 'inbox', 'list')['items']] == ['i6']
+        assert data(ws, 'list')['tasks'][0]['inbox_with_lead'] == 0
+        assert next(i for i in data(ws, 'show', 'bridge')['inbox'] if i['id'] == 'i5')['with_lead'] is False
+        code, _, err = ws('inbox', 'add', 'bridge', '--type', 'contract', '--title', 'again', '--supersedes', 'i5')
+        assert code == 1 and 'i5 is superseded by i6 already' in err
+
+    def it_leaves_out_a_gate_item_once_its_gate_is_approved(ws, root):
+        """A gate's item answered changes, its next version added with no link at all: once the gate is approved,
+        nothing more is owed for it."""
+        started(ws)
+        ws('inbox', 'add', 'bridge', '--type', 'gate', '--gate', 'G2', '--title', 'contracts')      # i5
+        ws('inbox', 'changes', 'bridge', 'i5', '--note', 'add the units')
+        ws('inbox', 'add', 'bridge', '--type', 'gate', '--gate', 'G2', '--title', 'contracts, again',
+           '--supersedes', 'i5')                                                                     # i6
+        unlink(task_dir(root) / 'inbox' / 'i5.md', 'superseded_by')
+        unlink(task_dir(root) / 'inbox' / 'i6.md', 'supersedes')
+        assert [(i['id'], i['with_lead']) for i in data(ws, 'inbox', 'list')['items']] == [('i6', False),
+                                                                                           ('i5', True)]
+        ws('inbox', 'approve', 'bridge', 'i6')
+        assert data(ws, 'inbox', 'list')['items'] == []
+        assert data(ws, 'list')['tasks'][0]['inbox_with_lead'] == 0
 
     def it_refuses_a_wrong_supersede(ws, root):
         started(ws)

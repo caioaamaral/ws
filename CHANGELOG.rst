@@ -177,6 +177,9 @@ Changed
 Fixed
 -----
 
+- ``ws task inbox list`` no longer keeps an item answered ``changes`` "with the lead" when a newer item names it in
+  ``supersedes`` without the old item naming it back, or when it is a gate's item and that gate was approved later.
+  ``ws task inbox add --supersedes`` refuses such an item, as it refuses one superseded already.
 - A fork whose subtask is done is no longer held by that subtask's test, which nobody may change any more and which
   cannot pass once the fork's worktree is removed after the merge: the stop hook checks neither the tests nor the
   handoff notes of a done subtask, its own or one assigned to it, and asks for the wrap-up instead.

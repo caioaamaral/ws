@@ -510,8 +510,10 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
             if old.get('status') != 'changes':
                 raise TaskError(f"ws task inbox add: {supersedes} is {old.get('status')}; only an item answered with "
                                 'changes is superseded')
-            if old.get('superseded_by'):
-                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {old['superseded_by']} already")
+            successor = old.get('superseded_by') or next(
+                (i for i, f, _ in views.items(task, 'i') if f.get('supersedes') == supersedes), None)
+            if successor:
+                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {successor} already")
             if old.get('type') != kind or (old.get('gate') or None) != gate:
                 was = old.get('type') + (f" {old['gate']}" if old.get('gate') else '')
                 raise TaskError(f'ws task inbox add: {supersedes} is a {was} item; the item that supersedes it is one '
