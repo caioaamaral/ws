@@ -51,6 +51,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument('task')
     sub.add_argument('--reason', help='one line: why')
 
+    sub = command(commands, 'migrate', 'make the plain files of tasks made before trackable files trackable '
+                  '(mdtrack init), so notes can be kept on them', cmd_migrate)
+    sub.add_argument('task', nargs='?', help="default: every task of the workspace")
+
     criterion = commands.add_parser('criterion', help="change task.md's acceptance criteria (the user's)")
     actions_crit = criterion.add_subparsers(dest='action', metavar='<action>', required=True)
     for verb, help_text in (('add', 'a new criterion, the next a<N> (an id is never given twice)'),
@@ -266,6 +270,16 @@ def cmd_show(place: Place, args) -> int:
 
 def cmd_close(place: Place, args) -> int:
     return written(args, actions.close(store.find(place, args.task), args.reason))
+
+
+def cmd_migrate(place: Place, args) -> int:
+    tasks = [store.find(place, args.task)] if args.task else store.every(place)
+    done = [actions.migrate(task) for task in tasks]
+    if args.json:
+        say(dump({'version': views.VERSION, 'tasks': [result.obj for result in done]}))
+    else:
+        say('\n'.join(result.line for result in done) or 'no tasks')
+    return 0
 
 
 def cmd_propose(place: Place, args) -> int:

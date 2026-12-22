@@ -101,6 +101,58 @@ def started(ws, **given):
     ws('subtask', 'propose', 'bridge', '--title', 'adapter', '--why', 'the framework side', **given)
 
 
+def describe_migrate():
+    def it_makes_every_plain_file_of_an_old_task_trackable(ws, root, tools):
+        started(ws, mdtrack=False)
+        ws('inbox', 'add', 'bridge', '--type', 'gate', '--gate', 'G0', '--title', 'the spec', mdtrack=False)
+        assert files_of(root) == ['.lock', 'inbox/i1.md', 'inbox/i2.md', 'subtasks/s1.md', 'task.md']
+        before = (folder_of(root) / 'inbox' / 'i2.md').read_text()
+        rounds(tools)
+        done = ws('migrate', 'bridge')
+        assert len(done['tasks'][0]['tracked']) == 4
+        assert files_of(root) == ['.lock', 'inbox/i1.trailer.md', 'inbox/i2.trailer.md', 'subtasks/s1.trailer.md',
+                                  'task.trailer.md']
+        assert store.split((folder_of(root) / 'inbox' / 'i2.trailer.md').read_text())[0] == before
+        assert rounds(tools) == [], "init's round holds the text: no commit after it"
+        assert ws('show', 'bridge')['task']['file'] == str(folder_of(root) / 'task.trailer.md')
+
+    def it_leaves_a_trackable_task_as_it_is(ws, root, tools):
+        started(ws)
+        text = (folder_of(root) / 'task.trailer.md').read_text()
+        assert ws('migrate')['tasks'] == [{'task': 'renderer/bridge', 'tracked': []}]
+        assert (folder_of(root) / 'task.trailer.md').read_text() == text
+
+    def it_tracks_only_what_is_still_plain(ws, root):
+        started(ws)
+        ws('inbox', 'add', 'bridge', '--type', 'gate', '--gate', 'G0', '--title', 'the spec', mdtrack=False)
+        assert ws('migrate', 'bridge')['tasks'][0]['tracked'] == [str(folder_of(root) / 'inbox' / 'i2.trailer.md')]
+
+    def it_waits_for_the_tasks_lock(ws, root, tools):
+        started(ws, mdtrack=False)
+        environ = {'HOME': str(root.parent.parent), 'WS_HOME': str(root.parent), 'PATH': str(tools)}
+        fd = os.open(folder_of(root) / '.lock', os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX)   # another ws task command holds the task
+        codes = []
+        runner = threading.Thread(target=lambda: codes.append(
+            cli.main(Context.from_environ(environ, target=str(root)), ['migrate', 'bridge'])))
+        runner.start()
+        try:
+            time.sleep(0.5)
+            assert codes == [] and (folder_of(root) / 'task.md').is_file(), 'migrate went on under another lock'
+        finally:
+            os.close(fd)   # releases the lock
+        runner.join(10)
+        assert codes == [0]
+        assert files_of(root) == ['.lock', 'inbox/i1.trailer.md', 'subtasks/s1.trailer.md', 'task.trailer.md']
+
+    def it_refuses_without_mdtrack(ws, root, capsys):
+        started(ws, mdtrack=False)
+        environ = {'HOME': str(root.parent.parent), 'WS_HOME': str(root.parent), 'PATH': str(root / 'none')}
+        assert cli.main(Context.from_environ(environ, target=str(root)), ['migrate', 'bridge']) == 1
+        assert 'mdtrack is not installed' in capsys.readouterr().err
+        assert (folder_of(root) / 'task.md').is_file()
+
+
 def describe_trackable_files():
     def it_makes_the_task_the_subtasks_and_the_items_trackable(ws, root):
         started(ws)

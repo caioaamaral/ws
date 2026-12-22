@@ -13,6 +13,8 @@ Unreleased
 Added
 -----
 
+- ``ws task migrate [<task>]`` makes the plain files of a task started before trackable files trackable, with
+  ``mdtrack init`` under the task's lock, so MdNotes can take notes on them.
 - The plugin ``ws-inbox@ws``, the ws inbox as a channel plugin: once it is installed and allowed in Claude Code's
   managed settings, ``ws claude fork`` and ``resume`` start a session with its inbox and no "Loading development
   channels" question. Opt-in: ``ws bootstrap`` prints the steps, which need ``sudo``, and never takes them; without

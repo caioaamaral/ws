@@ -68,6 +68,23 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
                   '--type gate --gate G0 --title "<what to approve>")', views.task_object(task), warnings)
 
 
+def migrate(task: Task) -> Result:
+    """Makes the plain files of a task made before ws task wrote trackable files (task.md, subtasks/s<N>.md,
+    inbox/i<N>.md) trackable, each with `mdtrack init` under the task's lock, so notes can be kept on them."""
+    if not store.has_mdtrack(task.place):
+        raise TaskError('ws task migrate: mdtrack is not installed (https://github.com/caioaamaral/mdtrack)')
+    made = []
+    with store.locked(task.folder):
+        plain = [task.file] + [task.path(i) for prefix in 'si' for i in task.ids(prefix)]
+        for path in plain:
+            if path.name.endswith(store.SUFFIX):
+                continue
+            made.append(store.track(task.place, path))
+    line = (f'task {task.id}: {len(made)} files made trackable' if made
+            else f'task {task.id}: every file is trackable already')
+    return Result(line, {'task': task.id, 'tracked': [str(p) for p in made]}, [])
+
+
 def change_task(task: Task, change) -> dict:
     """Under the task's lock: reads task.md, lets `change(fields)` edit it (an error text refuses), writes it back."""
     with store.locked(task.folder):

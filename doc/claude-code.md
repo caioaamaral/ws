@@ -328,8 +328,8 @@ holds lists and maps as one-line JSON, which `ws.lib.frontmatter` reads back.
 `s<N>.trailer.md` and `i<N>.trailer.md`, and the user can take notes on their text with MdNotes. The notes and the
 history live in a trailer after the file's last line, which only mdtrack, mdnotes and mdtrailer write: `ws task`
 reads a file without it, and each write puts it back byte for byte. Without `mdtrack` installed, or in a task
-started before, the files stay plain `<name>.md`; `ws task` reads and writes both, and `mdtrack init <file>`
-converts one by hand. Every rule below holds for both names. Each command records one mdtrack round per trackable
+started before, the files stay plain `<name>.md`; `ws task` reads and writes both, and `ws task migrate [<task>]`
+makes a task's plain files trackable (every task of the workspace without `<task>`). Every rule below holds for both names. Each command records one mdtrack round per trackable
 file whose text it changed, `ws task <command>` (for example `ws task inbox approve`), its files sharing one round id,
 so `mdtrack check` finds nothing changed by hand. A note mdnotes writes while a command rewrites the file is kept:
 each write holds the trailer lock, the `flock` on the file's folder that mdtrailer's tools take too (mdtrailer 0.3.0
@@ -397,6 +397,7 @@ the fork assigned gets a request saying so.
 | `ws task show <task> [--json]` | Everything of a task: `task.md`, the plan, contracts, subtasks with their fork's state and PRs, decisions, the inbox, reviews; then the PRs still open, as `gh` gives them now (`--json`: as last recorded, since a tool polls it). It writes nothing. |
 | `ws task prs <task> [--json]` | Reads the state of the subtasks' PRs with `gh` and records it; a `merging` task with none open is then `done`. |
 | `ws task close <task> [--reason "<why>"]` | Status `closed`. |
+| `ws task migrate [<task>]` | Makes the plain `task.md`, `s<N>.md` and `i<N>.md` of a task made before trackable files trackable, each with `mdtrack init` under the task's lock; without `<task>`, every task of the workspace. Refused without `mdtrack`. |
 | `ws task criterion add <task> "<text>" [--item i<N>]` | The user's: a new acceptance criterion, the next `a<N>`. With `--item`, approves that open `criterion` item. |
 | `ws task criterion set <task> a<N> "<text>" [--item i<N>]` | The user's: the criterion's new text. |
 | `ws task criterion drop <task> a<N> [--item i<N>]` | The user's: drops the criterion; its id is never given again. |
