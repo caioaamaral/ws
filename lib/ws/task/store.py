@@ -336,6 +336,10 @@ def write(path: Path, fields: dict, body: str, order) -> None:
         raise TaskError(f'ws task: {path} kept changing while ws task wrote it ({TRIES} tries): run the command again')
 
 
+def has_mdtrack(place: Place) -> bool:
+    return bool(shutil.which('mdtrack', path=place.context.environ.get('PATH', '')))
+
+
 def track(place: Place, path: Path) -> Path:
     """Makes a new file trackable with `mdtrack init`, which renames it `<name>.trailer.md`: the path it has then. A
     file already trackable, or mdtrack not installed, keeps its path."""

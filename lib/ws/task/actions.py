@@ -68,6 +68,23 @@ def new(place: Place, name: str, package: str, goal: str, accept: list[str]) -> 
                   '--type gate --gate G0 --title "<what to approve>")', views.task_object(task), warnings)
 
 
+def migrate(task: Task) -> Result:
+    """Makes the plain files of a task made before ws task wrote trackable files (task.md, subtasks/s<N>.md,
+    inbox/i<N>.md) trackable, each with `mdtrack init` under the task's lock, so notes can be kept on them."""
+    if not store.has_mdtrack(task.place):
+        raise TaskError('ws task migrate: mdtrack is not installed (https://github.com/caioaamaral/mdtrack)')
+    made = []
+    with store.locked(task.folder):
+        plain = [task.file] + [task.path(i) for prefix in 'si' for i in task.ids(prefix)]
+        for path in plain:
+            if path.name.endswith(store.SUFFIX):
+                continue
+            made.append(store.track(task.place, path))
+    line = (f'task {task.id}: {len(made)} files made trackable' if made
+            else f'task {task.id}: every file is trackable already')
+    return Result(line, {'task': task.id, 'tracked': [str(p) for p in made]}, [])
+
+
 def change_task(task: Task, change) -> dict:
     """Under the task's lock: reads task.md, lets `change(fields)` edit it (an error text refuses), writes it back."""
     with store.locked(task.folder):
@@ -510,8 +527,10 @@ def add_item(task: Task, kind: str, title: str, gate: str | None, blocks: list[s
             if old.get('status') != 'changes':
                 raise TaskError(f"ws task inbox add: {supersedes} is {old.get('status')}; only an item answered with "
                                 'changes is superseded')
-            if old.get('superseded_by'):
-                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {old['superseded_by']} already")
+            successor = old.get('superseded_by') or next(
+                (i for i, f, _ in views.items(task, 'i') if f.get('supersedes') == supersedes), None)
+            if successor:
+                raise TaskError(f"ws task inbox add: {supersedes} is superseded by {successor} already")
             if old.get('type') != kind or (old.get('gate') or None) != gate:
                 was = old.get('type') + (f" {old['gate']}" if old.get('gate') else '')
                 raise TaskError(f'ws task inbox add: {supersedes} is a {was} item; the item that supersedes it is one '

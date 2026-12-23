@@ -158,7 +158,7 @@ def task_object(task: Task, full: bool = False) -> dict:
         'next_gate': next((g for g, v in gates.items() if v['status'] != 'approved'), None),
         'subtasks': counts(subtasks),
         'inbox_open': open_items,
-        'inbox_with_lead': sum(1 for _, f, _ in every_item if with_lead(f)),
+        'inbox_with_lead': len(owed(task, every_item)),
         'prs_open': open_prs(subtasks),
         'created': fields.get('created'),
     }
@@ -249,14 +249,28 @@ def comments_of(fields: dict) -> list[dict]:
     return out
 
 
-def with_lead(fields: dict) -> bool:
-    """An item answered `changes` that no new item supersedes yet: the lead owes the user its next version."""
-    return fields.get('status') == 'changes' and not fields.get('superseded_by')
+def owed(task: Task, every_item: list[tuple[str, dict, str]] | None = None) -> set[str]:
+    """The ids of the items `with_lead`: answered `changes`, the lead owing the user their next version. Not owed: an
+    item another one supersedes, whichever side holds the link (an item answered before `--supersedes` existed may
+    be named only by its successor's `supersedes`), and a gate's item once that gate is approved, by any item."""
+    every_item = items(task, 'i') if every_item is None else every_item
+    gates = gates_of(store.read(task.file)[0])
+    superseded = {str(f['supersedes']) for _, f, _ in every_item if f.get('supersedes')}
+    return {iid for iid, f, _ in every_item
+            if f.get('status') == 'changes' and not f.get('superseded_by') and iid not in superseded
+            and not (f.get('type') == 'gate' and gates.get(f.get('gate'), {}).get('status') == 'approved')}
+
+
+def with_lead(task: Task, item_id: str, owed_ids: set[str] | None = None) -> bool:
+    """An item answered `changes` that the lead still owes a next version of (`owed`, read once for a list)."""
+    return item_id in (owed(task) if owed_ids is None else owed_ids)
 
 
 def item_object(task: Task, item_id: str, fields: dict, body: str,
-                subtasks: list[tuple[str, dict, str]] | None = None, asked: dict | None = None) -> dict:
-    """An inbox item; `asked` is asks.by_item() of its task, read once for a list of items."""
+                subtasks: list[tuple[str, dict, str]] | None = None, asked: dict | None = None,
+                owed_ids: set[str] | None = None) -> dict:
+    """An inbox item; `asked` is asks.by_item() of its task and `owed_ids` owed(task), read once for a list of
+    items."""
     from . import asks
     subtasks = items(task, 's') if subtasks is None else subtasks
     asked = asks.visible(task) if asked is None else asked
@@ -285,7 +299,7 @@ def item_object(task: Task, item_id: str, fields: dict, body: str,
         'answered': fields.get('answered') or None,
         'supersedes': fields.get('supersedes') or None,
         'superseded_by': fields.get('superseded_by') or None,
-        'with_lead': with_lead(fields),
+        'with_lead': with_lead(task, item_id, owed_ids),
         'body': body.strip(),
         'path': str(task.path(item_id)),
         'blocked_count': blocked_count(fields, subtasks),
@@ -311,7 +325,9 @@ def show(task: Task) -> dict:
     for path in sorted(folder.glob('*.md')) if folder.is_dir() else []:
         contracts.append({'name': path.name[:-len('.md')], 'path': str(path),
                           'frozen': gates['G2']['status'] == 'approved'})
-    by_age = sorted(items(task, 'i'), key=lambda entry: (entry[1].get('created') or '', store.number(entry[0])))
+    every_item = items(task, 'i')
+    owed_ids = owed(task, every_item)
+    by_age = sorted(every_item, key=lambda entry: (entry[1].get('created') or '', store.number(entry[0])))
     return {
         'version': VERSION,
         'task': task_object(task, full=True),
@@ -319,7 +335,7 @@ def show(task: Task) -> dict:
         'contracts': contracts,
         'subtasks': [subtask_object(task, i, f, b, known) for i, f, b in subtasks],
         'decisions': [decision_object(task, i, f, b) for i, f, b in items(task, 'd')],
-        'inbox': [item_object(task, i, f, b, subtasks, asked) for i, f, b in by_age],
+        'inbox': [item_object(task, i, f, b, subtasks, asked, owed_ids) for i, f, b in by_age],
         'reviews': [review_object(task, i, f) for i, f, _ in items(task, 'r')],
         'waits': waits.of_tasks([task]),
     }
@@ -355,13 +371,14 @@ def inbox_key(item: dict):
 
 def open_items(tasks: list[Task]) -> list[dict]:
     """The open items of the tasks, sorted gates first (G0 to G3), then by blocked_count, largest first, then oldest
-    first; after them, in the same order, the items answered `changes` that no item supersedes yet (`with_lead`)."""
+    first; after them, in the same order, the items answered `changes` the lead still owes (`with_lead`)."""
     from . import asks
     found = []
     for task in tasks:
-        subtasks, asked = items(task, 's'), asks.visible(task)
-        found += [item_object(task, i, f, b, subtasks, asked) for i, f, b in items(task, 'i')
-                  if f.get('status') == 'open' or with_lead(f)]
+        subtasks, asked, every_item = items(task, 's'), asks.visible(task), items(task, 'i')
+        owed_ids = owed(task, every_item)
+        found += [item_object(task, i, f, b, subtasks, asked, owed_ids) for i, f, b in every_item
+                  if f.get('status') == 'open' or i in owed_ids]
     return sorted(found, key=lambda item: (item['with_lead'], *inbox_key(item)))
 
 

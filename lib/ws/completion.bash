@@ -177,7 +177,7 @@ _ws_complete() {
     task)
       ((inside)) || return
       if ((position == 1)); then
-        COMPREPLY=($(compgen -W $'new\nlist\nshow\nclose\nsubtask\ndecision\ninbox\n--help' -- "$current"))
+        COMPREPLY=($(compgen -W $'new\nlist\nshow\nclose\nmigrate\nsubtask\ndecision\ninbox\n--help' -- "$current"))
       elif ((position == 2)); then
         case $command in
           subtask) COMPREPLY=($(compgen -W $'propose\napprove\npark\ndone' -- "$current")) ;;
