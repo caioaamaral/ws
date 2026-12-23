@@ -93,6 +93,7 @@ grep -q '== renderer' <<<"$out" && grep -q '== robots-sim' <<<"$out" || fail "li
 
 # --- requests ------------------------------------------------------------------------------------------------------
 reqs=$one/.ws/agents/requests/robots-sim--fresh
+rid() { sed -n 's/^request \([^ ]*\) .*/\1/p'; }  # the id `request` printed
 only_request() { ls "$reqs"/*.md 2>/dev/null | sort | tail -1; }  # the newest: ids sort by time
 # A field of a request or handoff file, read here as the format says (not through the package): the frontmatter's
 # `key: value` lines, null, true and false, JSON for quoted strings and lists; `body` for the text after it.
@@ -130,10 +131,9 @@ mc request --list --json | check_json 'request --list --json' 'len(d) == 1 and d
 mc list --json | check_json 'list --json: pending count and open requests' \
   '{s["id"]: s for s in d["workspaces"][0]["entrypoints"][0]["forks"]}["'"$unstarted"'"]["pending"] == 1 and [r["id"] for r in d["workspaces"][0]["requests"]] == ["'"$id"'"]'
 sleep 1
-out=$(mc request robots-sim:fresh 'second' --now) && second=$(basename "$(only_request)" .md)
+out=$(mc request robots-sim:fresh 'second' --now) && second=$(rid <<<"$out")
 sleep 1
-in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude request robots-sim:fresh 'third: # not a comment' >/dev/null
-third=$(basename "$(only_request)" .md)
+third=$(in_one env CLAUDE_CODE_SESSION_ID="$fk" python3 "$ws" claude request robots-sim:fresh 'third: # not a comment' | rid)
 [[ $(field "$reqs/$third.md" from) == robots-sim:lidar ]] || fail 'request from inside a session: from is its name'
 [[ $(field "$reqs/$third.md" title) == 'third: # not a comment' ]] || fail 'request: a title with ": " and " #" reads back'
 [[ $(field "$reqs/$second.md" now) == True ]] || fail 'request --now recorded'
@@ -168,11 +168,28 @@ mc request --decline "$third" --reason 'not this sprint' >/dev/null || fail 'req
 mc request --done nope >/dev/null 2>&1 && fail 'request --done of an unknown id fails'
 mc request --done "$id" --reason x >/dev/null 2>&1 && fail '--reason goes with --decline or --back only'
 mc request --list | grep -q "$id" && fail 'request --list leaves out closed requests'
-mc request robots-sim:fresh 'race' >/dev/null && race=$(basename "$(only_request)" .md)
+# four takers at once: exactly one wins, the file names it, the others lose because it is no longer pending. The
+# request is the one `request` printed, never the newest file: ids sort by the wall clock, to the second, and a
+# closed request whose id sorts later (a clock set back) is planted to show it.
+planted=$reqs/29991231T000000Z-ffff.md
+printf -- '---\nfor: robots-sim:fresh\nstate: declined\ndeclined: %s\n---\nplanted\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$planted"
+race=$(mc request robots-sim:fresh 'race' | rid)
+[[ -n $race && $race != "$(basename "$(only_request)" .md)" ]] || fail 'the race request is found by its printed id, not by file order'
 takers=()
-for _ in 1 2 3 4; do mc request --take "$race" >/dev/null 2>&1 & takers+=($!); done
-won=0; for t in "${takers[@]}"; do wait "$t" && won=$((won + 1)); done
-[[ $won == 1 ]] || fail "request --take: one of four concurrent takers wins (got $won)"
+for n in 1 2 3 4; do mc request --take "$race" --by "taker $n" >"$sandbox/taker-$n" 2>&1 & takers+=($!); done
+won=0 winner='' said=() odd=0
+for n in 1 2 3 4; do
+  wait "${takers[n - 1]}"; code=$?
+  if ((code == 0)); then won=$((won + 1)) winner="taker $n"
+  elif ! grep -q "is taken, not pending" "$sandbox/taker-$n"; then odd=1; fi
+  said+=("taker $n: exit $code, $(tr '\n' ' ' <"$sandbox/taker-$n")")
+done
+takers_said=$(printf '\n     %s' "${said[@]}")
+[[ $won == 1 ]] || fail "request --take: one of four concurrent takers wins (got $won)$takers_said"
+[[ $won != 1 || $(field "$reqs/$race.md" taken_by) == "$winner" ]] ||
+  fail "request --take: the file names the taker that won ($winner, file: $(field "$reqs/$race.md" taken_by))$takers_said"
+((odd)) && fail "request --take: a taker that lost says the request is taken, not pending$takers_said"
+rm -f "$planted"
 ls -A "$reqs" | grep -q 'tmp-' && fail 'request --take leaves no temporary file'
 mc request --done "$second" robots-sim:fresh >/dev/null 2>&1 && fail 'request --done takes no session'
 # closed requests live as long as Claude Code keeps transcripts (cleanupPeriodDays, 30 by default), or less with
@@ -443,7 +460,6 @@ mc list --json | check_json 'list --json: channel false' 'd["workspaces"][0]["ch
 git config -f "$one/.ws/config" --unset claude.channel
 # the inbox, run by a stand-in for Claude Code (a subshell, so the inbox is its child) over a pipe kept open
 inbox=$one/.ws/agents/requests/robots-sim--inbox1
-rid() { sed -n 's/^request \([^ ]*\) .*/\1/p'; }
 before=$(mc request robots-sim:inbox1 'left before' | rid)
 elsewhere=$(mc request robots-sim:inbox1 'taken elsewhere' | rid)
 mc request --take "$elsewhere" --by 'another inbox' >/dev/null || fail 'request --take for the inbox test'
